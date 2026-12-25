@@ -27,7 +27,9 @@ jobs:
       - name: Package verified sources only
         run: |
           Copy-Item -LiteralPath "$env:LOCALAPPDATA\LOTRO Voice Next\tools\uv.exe" -Destination uv.exe
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/astral-sh/uv/0.14.0/LICENSE-MIT' -OutFile uv-LICENSE.txt
+          # Keep the pinned upstream MIT notice with the sources. Normalize Git's Windows line endings.
+          $notice = (Resolve-Path -LiteralPath uv-LICENSE.txt).Path
+          [IO.File]::WriteAllText($notice, [IO.File]::ReadAllText($notice).Replace("`r`n","`n"))
           if ((Get-FileHash uv-LICENSE.txt).Hash -ne '1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3') { throw 'Unexpected uv license' }
           $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
