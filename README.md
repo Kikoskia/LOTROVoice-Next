@@ -1,3 +1,13 @@
+# LOTRO Voice Next (development branch)
+
+This fork develops locally generated, expressive, consistent NPC dialogue for LOTRO. **Experimental preview — not a stable release.**
+
+See [development preview and installation](next/README.md), [roadmap](next/ROADMAP.md), and [original upstream notes](next/UPSTREAM-README.md).
+
+The original application remains unchanged at the repository root. New development lives in `next/`.
+
+---
+
 # LOTRO Voice
 
 LOTRO Voice is a heavily modified and expanded text-to-speech system for  
@@ -5,7 +15,7 @@ LOTRO Voice is a heavily modified and expanded text-to-speech system for
 
 This project originally started from **LOTROToSpeech** by ils94, but was
 significantly reworked to focus on usability, accessibility, and a
-“just works” experience. Large portions of the logic and workflow were
+"just works" experience. Large portions of the logic and workflow were
 rewritten, and many new features were added.
 
 ## Features (Highlights)
@@ -19,7 +29,7 @@ rewritten, and many new features were added.
 
 ## Maintenance Status
 This project is **not actively maintained**.  
-I haven’t worked on it in months and don’t plan to resume development.
+I haven't worked on it in months and don't plan to resume development.
 
 Anyone is free to fork it, modify it, or take it over.
 
@@ -32,4 +42,5 @@ The code is provided as-is.
 Based on the original LOTROToSpeech project by ils94:  
 https://github.com/ils94/LOTROToSpeech
 
-— moveit124
+- moveit124
+

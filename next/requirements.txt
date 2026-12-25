@@ -1,0 +1,15 @@
+kokoro>=0.9.4,<1
+misaki[en]
+numpy
+soundfile
+pygame
+opencv-python
+mss
+pytesseract
+Pillow
+pyautogui
+keyboard
+pystray
+plyer
+tqdm
+

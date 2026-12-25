@@ -1,0 +1,4 @@
+qwen-tts
+torch
+soundfile
+numpy
