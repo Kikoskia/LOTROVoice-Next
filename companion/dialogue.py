@@ -1,41 +1,12 @@
 """Pure dialogue processing, casting and playback ordering."""
-import hashlib
 import re
 import unicodedata
 import threading
 from queue import Queue, Empty, Full
 from time import monotonic
 
-POOLS = {
-    'Any': list(range(28)), 'British': list(range(20, 28)),
-    'Dwarf': [17, 27, 14, 24, 5, 23], 'Elf': [22, 21, 25, 26, 3, 1],
-    'Hobbit': [20, 2, 18, 25, 7, 15], 'Human': [24, 16, 13, 9, 21, 23, 12, 4],
-    'Orc': [14, 17, 5, 12], 'Narrator': [26, 21],
-}
-FEMALE = set(range(11)) | set(range(20,24))
-
-
-def identity(value):
-    return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
-
-
-def cast(name, prefs, forced=None):
-    if forced is not None:
-        return forced
-    key = identity(name)
-    saved = prefs.get('assignments', {}).get(key)
-    if type(saved) is int and 0 <= saved < 28:
-        return saved
-    if not key:
-        return prefs.get('narrator', 26)
-    group = prefs.get('group', 'Any')
-    if group == 'Any':
-        group = next((k for k in POOLS if re.search(r'\b'+k.lower()+r'\b', key)), group)
-    choices = POOLS.get(group, POOLS['Any'])
-    style = prefs.get('style', 'Any')
-    if style != 'Any':
-        choices = [s for s in choices if (s in FEMALE) == (style == 'Female')] or choices
-    return choices[int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') % len(choices)]
+from ensemble import identity, cast, POOLS, FEMALE
+from performance import direct
 
 
 def clean(text):
@@ -125,10 +96,10 @@ class Pipeline:
                     except Empty:
                         break
 
-    def submit(self, text, sid, speed):
+    def submit(self, text, sid, speed, mode=None, register='Balanced', strength=1.):
         with self.lock:
             try:
-                self.jobs.put_nowait((self.serial, text, sid, speed))
+                self.jobs.put_nowait((self.serial, text, sid, speed, mode, register, strength))
                 return True
             except Full:
                 self.notify('Queue full. Use Stop to clear it, then read again.')
@@ -136,12 +107,15 @@ class Pipeline:
 
     def produce(self):
         while True:
-            serial, text, sid, speed = self.jobs.get()
+            serial, text, sid, speed, mode, register, strength = self.jobs.get()
             try:
-                for part in segments(text):
+                plan = (direct(text,speed,mode,register,strength) if mode else
+                        ((part,speed,1.,0,'') for part in segments(text)))
+                for part, rate, gain, gap, mood in plan:
                     if serial != self.serial:
                         break
-                    path = self.engine.make(part, sid, speed)
+                    path = (self.engine.make(part,sid,rate,gain,gap) if mode else
+                            self.engine.make(part,sid,rate))
                     while serial == self.serial:
                         try:
                             self.audio.put((serial, path, sid), timeout=.1)
@@ -159,3 +133,16 @@ class Pipeline:
                     self.play(path, sid, lambda: serial != self.serial, self.paused)
                 except Exception as exc:
                     self.notify('Playback error — ' + str(exc))
+
+
+def speaker_name(text):
+    """Reject obvious multi-line crops, game controls and OCR noise."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) != 1:
+        return ''
+    name = ' '.join(lines[0].split()).rstrip(':')
+    if not 2 <= len(name) <= 60 or len(name.split()) > 7 or not name[0].isalpha():
+        return ''
+    if not all(ch.isalpha() or ch in " ’'-." for ch in name) or not clean(name):
+        return ''
+    return name

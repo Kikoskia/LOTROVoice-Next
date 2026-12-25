@@ -1,22 +1,29 @@
 # LOTRO Voice Next
 
-A free Windows companion for reading English quest dialogue aloud in *The Lord of the Rings Online*. It works locally with 28 Kokoro voices, a pronunciation dictionary, manual or automatic reading and individual character assignments.
+A free Windows companion that reads visible English quest dialogue aloud in *The Lord of the Rings Online*. Choose a cast, listen to different performances and keep the same voice when a character returns. Speech runs locally after setup. No paid API, subscription or previous LOTROVoice installation is needed.
 
-**[Get the latest community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Setup and keyboard guide](companion/README.md) · [MIT-licensed companion source](companion/)**
+**[Download the community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Installation and keyboard guide](companion/README.md) · [MIT-licensed companion](companion/)**
 
-Extract **LOTROVoice-Next-Windows.zip** and double-click **Start LOTRO Voice.cmd**. Approve setup, then select **Download voices** in the app. No prior LOTROVoice installation, account or paid API is needed. If you want to listen first, download **Voice-auditions.zip** from the release page.
+## Hear it first
 
-### What works in the preview
+Extract **LOTROVoice-Listening-Room.zip** and open **Listen.html**. Compare 28 original character scenes, nine deliveries by one speaker and a common line spoken by all 211 profiles. Pin one performance and switch between two recordings. The gallery works offline and includes 248 WAV files.
 
-The Windows test workflow installs a private runtime, opens the desktop interface, checks OCR with generated English text and produces four original speech samples. The app starts speaking in short passages so it can prepare the rest of a quest during playback. The optional plugin provides names, and players can correct the casting.
+## Play with a consistent cast
 
-Live quest detection, interaction with the game, actual speaker output and frame rates still need playtesting. The companion reads a rectangle that you select with two hotkey presses. It does not automatically locate every quest window. Voice auditions and community feedback will guide future changes.
+Extract **LOTROVoice-Next-Windows.zip**, launch **Start LOTRO Voice.cmd**, approve setup and select **Download voices**. Existing users can reuse their model. See the [upgrade guide](companion/README.md#first-launch) before switching versions.
+
+- Assign a recurring voice automatically from 28 English Kokoro voices and 183 two-voice blends. Each blend combines learned styles before speech synthesis. Similar profiles can sound alike.
+- Pick a scene, adjust the pace, try a character register and save a performance. The Cast tab lets you find shared voices, change an assignment or pin a speaker.
+- Mark the dialogue with Ctrl+Shift+F7 twice. Select an optional name area with Ctrl+Shift+F6 twice, or use the name plugin. Press Ctrl+Shift+F8 to read. Ctrl+Shift+F10 stops speech.
+- Let punctuation and phrase cues shape pauses, speed and emphasis. The app preserves the wording apart from text cleanup and your pronunciation substitutions.
+
+This unsigned preview supports Windows x64 with English OCR. The Windows checks exercise a clean installation, UI interactions, text recognition and actual synthesis. Live gameplay, audio-device compatibility, name accuracy, performance and subjective delivery still need listener testing.
 
 ### Contributors
 
 The [companion](companion/) is the current Windows preview. To contribute, run its unit tests, use original text for samples, and describe your test environment in a pull request. Please keep private logs, quest recordings, personal settings, credentials and game assets out of contributions.
 
-The [research prototype](next/) contains the experimental Qwen3-TTS design workflow and the earlier Kokoro implementation. Its 31 character descriptions are separate from the 28 English voice choices in the Windows download. The root Python scripts belong to the historical project. Please use the companion launcher for the current preview.
+The [research prototype](next/) contains the experimental Qwen3-TTS design workflow and the earlier Kokoro implementation. Its 31 character descriptions are separate from the 211 English profiles in the Windows download. The root Python scripts belong to the historical project. Please use the companion launcher for the current preview.
 
 ### Credits and licensing
 

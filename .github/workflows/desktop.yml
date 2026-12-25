@@ -26,10 +26,8 @@ jobs:
           if ((Get-ChildItem auditions -Filter *.wav).Count -ne 4) { throw 'Missing audio' }
       - name: Package verified sources only
         run: |
-          $files = @('ensemble.py','app.py','dialogue.py','voice.py','screen.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
+          $files = @('ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
-          Compress-Archive -Path 'auditions/*.wav' -DestinationPath Voice-auditions.zip
-          Get-FileHash -Algorithm SHA256 -Path *.zip | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt -Encoding ascii
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'
           python -m compileall -q .
@@ -41,10 +39,9 @@ jobs:
           name: community-preview
           path: |
             companion/LOTROVoice-Next-Windows.zip
-            companion/Voice-auditions.zip
-            companion/SHA256SUMS.txt
-          if-no-files-found: error
+
   samples:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.3]')
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
@@ -93,3 +90,30 @@ jobs:
           name: listening-room
           path: companion/LOTROVoice-Listening-Room.zip
           if-no-files-found: error
+
+  preview:
+    needs: [verify, listen]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: community-preview
+      - uses: actions/download-artifact@v4
+        with:
+          name: listening-room
+      - name: Publish the cast and performance preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if gh release view v0.3.0-preview.1 >/dev/null 2>&1; then exit 0; fi
+          unzip -tq LOTROVoice-Next-Windows.zip
+          unzip -tq LOTROVoice-Listening-Room.zip
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create v0.3.0-preview.1 --target "$GITHUB_SHA" --prerelease \
+            --title "LOTRO Voice Next 0.3 • The listening room" \
+            --notes "Listen first. Extract LOTROVoice-Listening-Room.zip and open Listen.html for 248 local recordings, voice comparisons and original scenes. For the Windows companion, extract LOTROVoice-Next-Windows.zip and open Start LOTRO Voice.cmd. Download voices in the app if needed. Existing 0.2 users can reuse their settings and model. This preview includes persistent casting, optional name OCR, a cast editor, 28 English voices and 183 two-voice blends. Delivery controls shape timing and volume. The unsigned Windows x64 build needs English OCR. Real quest recognition, gameplay performance and acting quality still need listener testing. Read the companion guide on the main branch for shortcuts and privacy." \
+            LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip SHA256SUMS.txt
