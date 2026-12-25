@@ -7,7 +7,13 @@ import tkinter as tk
 
 root = tk.Tk()
 root.withdraw()
+import app
+app.ROOT = Path('check')
+app.PREFS = app.ROOT / 'settings.json'
+ui = app.App(root)
 root.update()
+ui.save()
+assert app.PREFS.exists()
 root.destroy()
 print("Windows UI smoke passed")
 img = Image.new('RGBA', (1100, 160), 'white')

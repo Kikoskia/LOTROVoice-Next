@@ -19,7 +19,7 @@ choice /m "Continue with setup"
 if errorlevel 2 exit /b 0
 :prepare
 if not exist "%BASE%\tools" mkdir "%BASE%\tools"
-powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$hash='4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f';$zip=Join-Path $env:BASE 'tools\uv.zip';$ProgressPreference='SilentlyContinue';Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip' -OutFile $zip;if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $hash){throw 'Invalid uv archive checksum'};Expand-Archive -LiteralPath $zip -DestinationPath (Split-Path $zip) -Force"
+powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$hash='4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f';$zip=Join-Path $env:BASE 'tools\uv.zip';$ProgressPreference='SilentlyContinue';Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip' -OutFile $zip;$sha=[Security.Cryptography.SHA256]::Create();$actual=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($zip))).Replace('-','');if($actual -ne $hash){throw 'Invalid uv archive checksum'};Add-Type -AssemblyName System.IO.Compression.FileSystem;$a=[IO.Compression.ZipFile]::OpenRead($zip);try{[IO.Compression.ZipFileExtensions]::ExtractToFile($a.GetEntry('uv.exe'),$env:UV,$true)}finally{$a.Dispose()}"
 if errorlevel 1 goto fail
 if not exist "%VENV%\Scripts\python.exe" (
   "%UV%" --no-config venv --managed-python --python 3.12 "%VENV%"
