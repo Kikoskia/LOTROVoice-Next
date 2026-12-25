@@ -6,11 +6,11 @@ A free Windows companion that reads visible English quest dialogue aloud in *The
 
 ## Listen to Studio
 
-[Play the 58-second MP3](https://raw.githubusercontent.com/Kikoskia/LOTROVoice-Next/main/samples/LOTROVoice-Studio.mp3) · [Track list and test notes](samples/)
+[Play the 107-second Live sampler](https://raw.githubusercontent.com/Kikoskia/LOTROVoice-Next/main/samples/LOTROVoice-Live.mp3) · [Track list and test notes](samples/)
 
-The first six takes use the same words and voice. Listen for changes in breath, timing and emphasis, then compare ten original scenes across the cast. Some directions work better than others.
+The first six takes use the same words and voice. Listen for changes in breath, timing and emphasis, then skip to 1:18 for a whisper turning into an alarm or 1:26 to compare vocal styles. Some directions work better than others.
 
-The **Acting** tab adds optional Qwen3-TTS CustomVoice on NVIDIA GPUs. Choose from nine speakers, direct the emotion and character, try another take and save your choice for that NPC. **Saved only** keeps faster Standard voices for everyone else. Uncached Studio speech can take much longer to render than to play. [Read the requirements](companion/README.md#studio-acting-on-nvidia-gpus).
+The **Acting** tab adds optional Qwen3-TTS CustomVoice on NVIDIA GPUs. Choose from nine speakers, direct the emotion and character, try another take and save your choice for that NPC. **Saved only** keeps faster Standard voices for everyone else. In **Studio Live**, install or upgrade the accelerator, check Studio output and press **Warm up**. The 0.5 desktop test on one RTX 5080 Laptop produced 47 seconds of audio in 30 seconds after warm-up. The median time to generate the first audio packet was 0.61 seconds. Performance during gameplay remains unverified. [Read the requirements](companion/README.md#studio-acting-on-nvidia-gpus).
 
 ## Explore the Standard voices
 

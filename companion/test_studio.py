@@ -93,3 +93,58 @@ class Casting(unittest.TestCase):
         self.assertTrue(done.wait(2))
         self.assertEqual(calls,[('Warm','Ryan')])
         self.assertFalse(errors)
+
+    def test_style_rotation_and_migration(self):
+        prefs = {}
+        picks = [d.profile(str(i),26,prefs,True) for i in range(80)]
+        self.assertEqual(len({(s['actor'],s['colour']) for s in picks}),80)
+        self.assertEqual(d.profile('0',26,prefs),picks[0])
+        del prefs['studio_cast']['0']['colour']
+        self.assertEqual(d.profile('0',26,prefs)['colour'],'Original')
+
+    def test_scene_context_and_control(self):
+        follow = 'Follow dialogue'
+        for line in ('I run a store.', 'It was a dead end.', 'There is no need to hurry.'):
+            self.assertEqual(d.detect(line),'Natural')
+        self.assertEqual([m for _,m in d.beats('I feared the worst. Thank goodness you are safe.',follow)],
+                         ['Afraid','Relieved'])
+        self.assertEqual([m for _,m in d.beats('Hush! Did you hear it? Run!',follow)],['Hushed','Urgent'])
+        self.assertEqual([m for _,m in d.beats('Hush! Run!','Warm')],['Warm'])
+        profile = dict(actor='Ryan',role='Elf',colour='Silver',mode='Hushed')
+        job = next(d.plan(LINE,profile,1.,'Grave',1.))
+        self.assertIn(d.COLOURS['Silver'],job['instruction'])
+        self.assertEqual(job['text'],LINE)
+
+    def test_live_audio_and_cache_parity(self):
+        from live_audio import from_wav
+        packets = [bytes(3500),bytes(1024)]
+        def render(job,cancelled,send):
+            with wave.open(job['output'],'wb') as f:
+                f.setparams((1,2,24000,0,'NONE',''))
+                for block in packets:
+                    send(block)
+                    f.writeframes(block)
+        with tempfile.TemporaryDirectory() as tmp:
+            s = Studio(Engine(Path(tmp)),self.fail)
+            s.request = Mock(side_effect=render)
+            job = dict(next(d.plan(LINE,d.profile('',26,{}),1.,'Balanced',1.)),engine='Live')
+            received = []
+            self.assertIsNone(s.make(job,lambda:False,received.append))
+            path = s.make(job,lambda:False,received.append)
+            self.assertEqual(len(received),1)
+            self.assertEqual(s.request.call_count,1)
+            for source in [from_wav(path),received[0]]:
+                self.assertEqual(b''.join(iter(source.blocks.get_nowait,None)),b''.join(packets))
+
+    def test_stream_error_never_cached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = Studio(Engine(Path(tmp)),self.fail)
+            def fail(job,cancelled,send):
+                send(bytes(4000))
+                raise RuntimeError('failed decode')
+            s.request = fail
+            received = []
+            with self.assertRaises(RuntimeError):
+                s.make({'engine':'Live'},lambda:False,received.append)
+            self.assertFalse(list(s.engine.cache.glob('*.wav')))
+            self.assertEqual(list(iter(received[0].blocks.get_nowait,None)),[bytes(4000)])

@@ -39,12 +39,56 @@ MOODS = {
 }
 MODES = ['Follow dialogue',*MOODS]
 TRIGGERS = [
+    ('Relieved', r'\b(?:we made it|the danger has passed|safe and sound|still alive|you.re safe|you came back|out of danger)\b'),
+    ('Urgent', r'\b(?:on your feet|get to the bridge|before it.s too late|no time to lose|sound the alarm|we must hurry|take shelter)\b'),
+    ('Hushed', r'\b(?:they are listening|stay out of sight|not a sound|don.t make a sound|keep it down)\b'),
+    ('Sorrowful', r'\b(?:passed away|could not save|funeral|fell in battle|will never see|didn.t make it|we lost|my condolences)\b'),
+    ('Afraid', r'\b(?:feared the worst|i.m scared|they.ve found us|we.re trapped|what if|it.s coming)\b'),
     ('Relieved', r'\b(?:thank goodness|safe at last|you are safe|you survived|what a relief)\b'),
     ('Angry', r'\b(?:how dare|traitor|betrayed|curse you|coward|you lied|never forgive)\b'),
     ('Afraid', r"\b(?:terrified|i am afraid|i'm afraid|i fear|please don.t|what was that)\b"),
     ('Sorrowful', r'\b(?:dead|buried|lost him|lost her|did not return|never came back|is gone)\b'),
     ('Urgent', r'\b(?:quick|get down|to arms|to the walls|make for the gate)\b'),
 ]
+
+
+# Direct vocal placement and habits separately from the emotion of a line.
+COLOURS = {
+    'Original':'',
+    'Worn':'Older, husky and low. Short phrases with a slight rasp.',
+    'Silver':'Clear high resonance, long vowels and delicate consonants.',
+    'Brass':'Strong chest voice, clean attacks, clipped final syllables.',
+    'Sunny':'Bright forward sound with a springy, quick rhythm.',
+    'Velvet':'Low and mellow with a smooth, flowing legato.',
+    'Clear':'Pure mid-range voice. Crisp consonants, even breath.',
+    'Dry':'A dry reedy voice with precise, wry inflections.',
+    'Gravel':'Deep and coarse with weight on stressed words.',
+    'Airy':'Light, soft-edged vowels with audible breath.',
+    'Steady':'An older, rounded speaking voice with patient pauses.',
+    'Lively':'Young adult voice, quick changes of pitch and buoyant vowels.',
+    'Flint':'Narrow focused tone, economical and slightly nasal.',
+    'Rich':'Broad, resonant vowels and a calm rolling rhythm.',
+    'Soft':'Gentle close voice with a subtle tremor and soft consonants.',
+    'Sharp':'High, incisive syllables with a brisk staccato rhythm.',
+    'Dark':'Deep, still and understated. Let the pitch fall at phrase ends.',
+}
+FAVOUR = {
+    'Weathered':('Worn','Gravel','Steady','Dry'),
+    'Gentle':('Velvet','Soft','Airy','Silver'),
+    'Commanding':('Brass','Rich','Flint','Sharp'),
+    'Grave':('Dark','Steady','Rich','Worn'),
+    'Bright':('Sunny','Clear','Lively','Dry'),
+}
+
+
+def choose_colour(key, actor, register, prefs):
+    if not key:
+        return 'Original'
+    pool = list(COLOURS)[1:]
+    uses = Counter(s.get('colour') for s in prefs.get('studio_cast',{}).values()
+                   if s.get('actor')==actor)
+    offset = int.from_bytes(hashlib.sha256(key.encode()).digest()[4:8],'big') % len(pool)
+    return min(pool[offset:]+pool[:offset],key=lambda c:(uses[c],c not in FAVOUR.get(register,())))
 
 
 def choose_actor(name, sid, prefs):
@@ -66,7 +110,10 @@ def profile(name, sid, prefs, save=False):
     note = prefs.get('cast_notes',{}).get(key,{})
     role = note.get('group',suggest(name,prefs)[0]) if key else 'Narrator'
     record = dict(actor=choose_actor(name,sid,prefs), role=role, mode='Follow dialogue', note='')
-    record.update(prefs.get('studio_cast',{}).get(key,{}))
+    saved = prefs.get('studio_cast',{}).get(key,{})
+    record.update(saved)
+    register = note.get('register',suggest(name,prefs)[2])
+    record.setdefault('colour','Original' if saved else choose_colour(key,record['actor'],register,prefs))
     if save:
         prefs.setdefault('studio_cast',{})[key] = record.copy()
         others = [a for a in prefs.get('recent_actors',[]) if a != record['actor']]
@@ -79,6 +126,7 @@ def enabled(route, record):
 
 
 def detect(text):
+    text = re.sub(r'\b(?:dead end|dead of night|dead centre|dead center|dead ahead|not dead|no need to hurry|do not hurry|do not run|don.t run|not afraid|afraid not|i fear not|hold the door open)\b',' ',text,flags=re.I)
     for mood, pattern in TRIGGERS:
         if re.search(pattern,text,re.I):
             return mood
@@ -94,6 +142,14 @@ def beats(text, mode):
     mood = 'Natural'
     for phrase in phrases(text):
         cue = detect(phrase) if mode=='Follow dialogue' else mode
+        if mode=='Follow dialogue' and current:
+            # A frightened or grieving question can continue the same thought.
+            if cue=='Curious' and mood in ('Hushed','Sorrowful','Afraid','Angry') and len(phrase)<65:
+                cue = mood
+            if cue=='Warm' and mood=='Sorrowful' and re.search(r'\b(?:friend|thank you)\b',phrase,re.I):
+                cue = mood
+            if cue=='Joyful' and mood in ('Afraid','Urgent') and 'at last' in phrase.lower():
+                cue = 'Relieved'
         if current and len(current)+len(phrase)<155 and (cue == mood or cue=='Natural'):
             current += ' '+phrase
             continue
@@ -110,6 +166,9 @@ def plan(text, role, speed, register, strength):
     intensity = 'restrained' if strength<.45 else 'clearly felt' if strength<.9 else 'intense but believable'
     pace = 'slow' if speed<.94 else 'brisk' if speed>1.06 else 'conversational'
     background = REGIONS.get(role['role'],REGIONS['Any'])
+    colour = COLOURS.get(role.get('colour','Original'),'')
+    if colour:
+        background += ' '+colour
     note = ' '.join(role.get('note','').split())[:200]
     for line,mood in beats(text,role['mode']):
         if not any(ch.isalnum() for ch in line):

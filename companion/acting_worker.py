@@ -1,31 +1,83 @@
-"""Offline Qwen inference worker. The UI owns its lifetime and the file cache."""
-import os
+"""Offline 24 kHz speech worker. Each process owns one model and one GPU."""
+import base64
 import json
+import os
+from pathlib import Path
 import sys
 import time
 import wave
-from pathlib import Path
 
 os.environ.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1',
                   HF_HUB_DISABLE_TELEMETRY='1', TOKENIZERS_PARALLELISM='false')
 
+RATE = 24000
+
+
+class LiveMaster:
+    """Set gain once per take. Never normalize, trim or fade internal boundaries."""
+    def __init__(self, level):
+        self.level = level
+        self.gain = None
+        self.tail = None
+
+    def push(self, raw, final=False):
+        import numpy as np
+        x = np.asarray(raw,dtype=np.float32).reshape(-1).copy()
+        if self.tail is not None:
+            x = np.concatenate((self.tail,x))
+        if not np.isfinite(x).all():
+            raise ValueError('Invalid audio data')
+        fade = RATE//200
+        if self.gain is None:
+            peak = float(np.max(np.abs(x),initial=0.))
+            if peak < .003 or len(x)<480:
+                if final:
+                    raise ValueError('No usable Studio speech')
+                self.tail = x[-RATE//10:]
+                return b''
+            start = np.flatnonzero(abs(x)>peak*.006)[0]
+            x = x[max(0,start-1080):]
+            frames = x[:len(x)//480*480].reshape(-1,480)
+            energy = np.mean(frames**2,axis=1)
+            voiced = energy[energy>energy.max()*.003]
+            rms = np.sqrt(voiced.mean()) if voiced.size else .1
+            self.gain = min(2.4,.152*self.level/max(rms,.0001))
+            x[:fade] *= np.linspace(0,1,fade)
+        if final:
+            n = min(len(x),fade)
+            if n:
+                x[-n:] *= np.linspace(1,0,n)
+        else:
+            self.tail = x[-fade:].copy()
+            x = x[:-fade]
+        x *= self.gain
+        hot = np.abs(x)>.71
+        x[hot] = np.sign(x[hot])*(.71+.23*np.tanh((np.abs(x[hot])-.71)/.23))
+        return (x*32767).astype('<i2').tobytes()
+
 
 class Actor:
-    def __init__(self, folder):
+    def __init__(self, folder, accelerated=False):
         import torch
         if not torch.cuda.is_available():
             raise RuntimeError('Studio requires a CUDA-capable NVIDIA GPU and current driver.')
-        free, total = torch.cuda.mem_get_info()
-        if free < 5.5*1024**3:
+        if torch.cuda.mem_get_info()[0] < 5.5*1024**3:
             raise RuntimeError('Studio needs more free GPU memory. Lower game textures or choose Standard.')
-        from qwen_tts import Qwen3TTSModel
-        self.model = Qwen3TTSModel.from_pretrained(
-            str(folder), device_map='cuda:0', local_files_only=True,
-            dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
-            attn_implementation='sdpa')
-        self.speakers = {s.lower() for s in self.model.get_supported_speakers()}
+        self.accelerated = accelerated
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        options = dict(local_files_only=True,dtype=dtype,attn_implementation='sdpa')
+        if accelerated:
+            from faster_qwen3_tts import FasterQwen3TTS
+            self.model = FasterQwen3TTS.from_pretrained(
+                str(folder),device='cuda:0',max_seq_len=1024,**options)
+            base = self.model.model
+        else:
+            from qwen_tts import Qwen3TTSModel
+            base = self.model = Qwen3TTSModel.from_pretrained(
+                str(folder),device_map='cuda:0',**options)
+        self.speakers = {s.lower() for s in base.get_supported_speakers()}
 
-    def render(self, job, target):
+    def render(self, job, target, send=None):
         import numpy as np
         import torch
         from voice import master
@@ -33,21 +85,48 @@ class Actor:
             raise ValueError('Unknown Studio speaker')
         torch.manual_seed(job['seed'])
         start = time.perf_counter()
-        limit = min(720, 60+len(job['text'])*2)
-        with torch.inference_mode():
-            waves, rate = self.model.generate_custom_voice(
-                text=job['text'], speaker=job['actor'], language='English',
-                instruct=job['instruction'], max_new_tokens=limit,
-                temperature=.78, top_k=40, top_p=.93, repetition_penalty=1.06)
-        raw = np.asarray(waves[0],dtype=np.float32).reshape(-1)
-        if rate != 24000 or len(raw) < rate*.2 or len(raw)/rate > limit/12-.08:
-            raise ValueError('Studio produced an incomplete take. Try a shorter line.')
-        x = master(raw, rate, job['level'], job['gap'])
-        with wave.open(str(target),'wb') as out:
-            out.setparams((1,2,rate,0,'NONE',''))
-            out.writeframes((x*32767).astype('<i2').tobytes())
-        return dict(seconds=round(len(x)/rate,3), render=round(time.perf_counter()-start,3),
-                    peak_mib=round(torch.cuda.max_memory_allocated()/2**20))
+        limit = min(600,60+len(job['text'])*2)
+        options = dict(text=job['text'],speaker=job['actor'],language='English',
+                       instruct=job['instruction'],max_new_tokens=limit,
+                       temperature=.78,top_k=40,top_p=.93,repetition_penalty=1.06)
+        first = None
+        if self.accelerated and job.get('engine')=='Live':
+            mixer = LiveMaster(job['level'])
+            chunks = []
+            count = 0
+            for raw,rate,_ in self.model.generate_custom_voice_streaming(**options,chunk_size=10):
+                if rate!=RATE:
+                    raise ValueError('Unexpected sample rate')
+                count += len(raw)
+                packet = mixer.push(raw)
+                if not packet:
+                    continue
+                chunks.append(packet)
+                if first is None:
+                    first = time.perf_counter()-start
+                if send:
+                    send(packet)
+            if count<RATE*.2 or count/RATE>limit/12.5-.04:
+                raise ValueError('Incomplete Studio take. Try a shorter line.')
+            tail = mixer.push([],final=True)+bytes(48*job['gap'])
+            if send:
+                send(tail)
+            pcm = b''.join(chunks)+tail
+        else:
+            with torch.inference_mode():
+                waves,rate = self.model.generate_custom_voice(**options)
+            raw = np.asarray(waves[0],dtype=np.float32).reshape(-1)
+            if rate!=RATE or len(raw)<rate*.2 or len(raw)/rate>limit/12.5-.04:
+                raise ValueError('Incomplete Studio take. Try a shorter line.')
+            x = master(raw,rate,job['level'],job['gap'])
+            pcm = (x*32767).astype('<i2').tobytes()
+        if target:
+            with wave.open(str(target),'wb') as out:
+                out.setparams((1,2,RATE,0,'NONE',''))
+                out.writeframes(pcm)
+        elapsed = time.perf_counter()-start
+        return dict(seconds=round(len(pcm)/(2*RATE),3),render=round(elapsed,3),
+                    first=round(first or elapsed,3),peak_mib=round(torch.cuda.max_memory_allocated()/2**20))
 
 
 def main():
@@ -55,14 +134,20 @@ def main():
     sys.stdout = sys.stderr
     def reply(data):
         print(json.dumps(data),file=channel,flush=True)
+    def send(packet):
+        reply({'pcm':base64.b64encode(packet).decode('ascii')})
     try:
-        actor = Actor(Path(sys.argv[1]))
-        reply({'ready': sorted(actor.speakers)})
+        actor = Actor(Path(sys.argv[1]),'--fast' in sys.argv)
+        reply({'ready':sorted(actor.speakers)})
         if '--check' in sys.argv:
             return
         for line in sys.stdin:
             job = json.loads(line)
-            reply(actor.render(job, Path(job['output'])))
+            if job.get('prime'):
+                reply(actor.render(dict(text='Good morning.',actor='Ryan',instruction='Speak calmly.',
+                                        level=1.,gap=0,seed=123,engine=job['engine']),None))
+            else:
+                reply(actor.render(job,Path(job['output']),send))
     except Exception as exc:
         reply({'error':type(exc).__name__+' '+str(exc)[:350]})
         if '--check' in sys.argv:
