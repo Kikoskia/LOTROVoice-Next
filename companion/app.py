@@ -17,6 +17,7 @@ import asyncio
 import voice
 import direction
 import studio
+import live_audio
 from dialogue import speaker_name
 from collections import Counter
 from performance import MODES
@@ -246,23 +247,50 @@ class App:
     def acting_tab(self, tab, row, label):
         self.routing = tk.StringVar(value=self.prefs.get('routing','Standard'))
         self.actors = {k:tk.StringVar(value=v) for k,v in
-                       direction.profile('',26,self.prefs).items() if k in ('actor','role','mode','note')}
+                       direction.profile('',26,self.prefs).items() if k in ('actor','role','mode','note','colour')}
+        choice = self.prefs.get('engine','Live') if studio.accelerated(ROOT) else 'Classic'
         self.studio_busy = False
+        self.backend = tk.StringVar(value=choice)
         self.timing = tk.StringVar(value='No Studio takes this session.')
-        label(tab,'Studio   /   Qwen3-TTS 1.7B',True)
-        label(tab,'Optional local speech on NVIDIA GPUs. New lines can take much longer to generate than to play. Standard keeps the faster voices. Saved only uses Studio for characters you save here.')
+        def row(parent):
+            frame = ttk.Frame(parent)
+            frame.pack(fill='x',pady=2)
+            return frame
+        label(tab,'Warm up before play. Live streams speech. Choose Buffered if playback stutters or Classic for the original runtime. Saved only uses Studio for actors you save here.')
         box = row(tab)
-        self.setup_button = ttk.Button(box,text='Repair Studio' if studio.available(ROOT) else 'Install Studio',
+        self.setup_button = ttk.Button(box,text=self.setup_label(),
                                        command=self.setup_studio)
         self.setup_button.pack(side='left')
+        ttk.Button(box,text='Warm up',command=self.prime).pack(side='left',padx=(6,0))
         ttk.Button(box,text='Release GPU',command=self.unload).pack(side='left',padx=6)
         route = ttk.Combobox(box,textvariable=self.routing,width=13,state='readonly',
                              values=['Standard','Saved only','All dialogue'])
         route.pack(side='right')
         route.bind('<<ComboboxSelected>>',self.change_route)
         ttk.Label(box,text='In game').pack(side='right',padx=6)
-        label(tab,'Direct a character',True)
-        label(tab,'Enter a name and choose Look up. Leave it blank for the narrator. Choose a voice, a role and a delivery. Add a short acting note if you like.')
+        box = row(tab)
+        for title,var,options in [('Playback',self.backend,('Live','Buffered','Classic')),
+                                  ('Vocal style',self.actors['colour'],list(direction.COLOURS))]:
+            ttk.Label(box,text=title).pack(side='left',padx=(0,6))
+            menu = ttk.Combobox(box,textvariable=var,values=options,state='readonly',width=13)
+            menu.pack(side='left',padx=(0,14))
+            if var is self.backend:
+                menu.bind('<<ComboboxSelected>>',self.change_backend)
+        box = row(tab)
+        ttk.Label(box,text='Studio output').pack(side='left',padx=(0,6))
+        devices = live_audio.devices()
+        selected = self.prefs.get('studio_device')
+        self.output_name = tk.StringVar(value=selected if selected in devices else next(iter(devices)))
+        self.output_device = devices[self.output_name.get()]
+        sink = ttk.Combobox(box,textvariable=self.output_name,values=list(devices),state='readonly')
+        sink.pack(side='left',expand=True,fill='x')
+        def select_device(event):
+            self.stop()
+            self.output_device = devices[self.output_name.get()]
+            self.prefs['studio_device'] = self.output_name.get()
+            self.save()
+        sink.bind('<<ComboboxSelected>>',select_device)
+        label(tab,'Look up a name or leave it blank for the narrator. Choose a style, voice, role and delivery.')
         box = row(tab)
         field = ttk.Entry(box,textvariable=self.speaker)
         field.pack(side='left',expand=True,fill='x')
@@ -279,12 +307,33 @@ class App:
         ttk.Entry(box,textvariable=self.actors['note']).pack(side='left',expand=True,fill='x')
         self.script = tk.Text(tab,height=2,width=32,wrap='word',padx=10,pady=7,font=('Georgia',12))
         self.script.insert('1.0','I thought I had lost you.')
-        self.script.pack(fill='both',expand=True,pady=5)
         box = row(tab)
+        box.pack_configure(side='bottom')
+        self.script.pack(fill='both',expand=True,pady=5)
         ttk.Button(box,text='Play take',command=self.take,style='Action.TButton').pack(side='left')
         ttk.Button(box,text='Another take',command=lambda:self.take(True)).pack(side='left',padx=6)
         ttk.Button(box,text='Last quest',command=self.recall_quest).pack(side='left')
         ttk.Label(box,textvariable=self.timing,font=('Segoe UI',9)).pack(side='right')
+
+    def setup_label(self):
+        if studio.accelerated(ROOT):
+            return 'Repair Studio'
+        return 'Upgrade Studio' if studio.available(ROOT) else 'Install Studio'
+
+    def change_backend(self,event=None):
+        self.stop()
+        if self.backend.get()!='Classic' and not studio.accelerated(ROOT):
+            self.backend.set('Classic')
+            self.note.set('Install or upgrade Studio to enable Live and Buffered.')
+        self.save()
+
+    def prime(self):
+        if self.studio_busy or not studio.available(ROOT):
+            self.note.set('Finish Studio installation first.')
+            return
+        self.stop()
+        self.note.set('Loading Studio…')
+        self.pipeline.prime(self.backend.get())
 
     def recall_quest(self):
         if self.quest is None:
@@ -313,8 +362,10 @@ class App:
         self.refresh_cast()
 
     def setup_studio(self):
-        if self.studio_busy or not messagebox.askyesno('Install Studio',
-                'Allow about 8 GB of downloads and 25 GB of free disk space. Requires a recent NVIDIA GPU with at least 6 GB free VRAM. Close games first. Continue with PyTorch, PyPI and Hugging Face downloads?'):
+        upgrade = studio.available(ROOT) and not studio.accelerated(ROOT)
+        detail = ('Reuse your Studio installation and verify the model. Download the CUDA accelerator from PyPI and replace missing or damaged model files from Hugging Face?' if upgrade else
+                  'Allow about 8 GB of downloads and 25 GB of free disk space. Requires a recent NVIDIA GPU with at least 6 GB free VRAM. Close games first. Continue with PyTorch, PyPI and Hugging Face downloads?')
+        if self.studio_busy or not messagebox.askyesno(self.setup_label(),detail):
             return
         self.unload()
         self.studio_busy = True
@@ -365,7 +416,7 @@ class App:
         self.downloading = False
 
     def save(self):
-        self.prefs.update(routing=self.routing.get(),name_ocr=self.name_ocr.get(),intensity=round(self.intensity.get()),lore=self.lore.get(),group=self.group.get(),style=self.style.get(),volume=self.volume,speed=round(self.speed.get(),2))
+        self.prefs.update(engine=self.backend.get(),routing=self.routing.get(),name_ocr=self.name_ocr.get(),intensity=round(self.intensity.get()),lore=self.lore.get(),group=self.group.get(),style=self.style.get(),volume=self.volume,speed=round(self.speed.get(),2))
         try:
             temp = PREFS.with_suffix('.tmp')
             temp.write_text(json.dumps(self.prefs, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -560,12 +611,22 @@ class App:
         if not text or len(text) > 6000:
             self.note.set('Select between 1 and 6,000 characters.')
             return
+        if role:
+            role = dict(role,engine=self.backend.get())
         self.last = text, sid, register, mode, role
         self.note.set('Preparing '+(role['actor'] if role else voice.NAMES[sid])+'…')
         self.pipeline.submit(pronounce(text,self.prefs.get('words',{})),sid,round(self.speed.get(),2),mode,register,self.intensity.get()/100,role)
 
     def play(self, path, sid, cancelled, paused):
         if cancelled():
+            return
+        if isinstance(sid,str):
+            streaming = isinstance(path,live_audio.Stream)
+            self.status('Playing '+sid+(' · Live' if streaming else ''))
+            stream = path if streaming else live_audio.from_wav(path)
+            live_audio.play(stream,lambda:self.volume,cancelled,paused,self.output_device)
+            if not cancelled():
+                self.status('Ready.')
             return
         # Scale only our own audio. Never touch the user's system mixer.
         import numpy as np
@@ -722,7 +783,9 @@ class App:
                 self.refresh()
             elif kind=='studio_done':
                 self.studio_busy = False
-                self.setup_button.configure(state='normal',text='Repair Studio' if studio.available(ROOT) else 'Install Studio')
+                if studio.accelerated(ROOT):
+                    self.backend.set('Live')
+                self.setup_button.configure(state='normal',text=self.setup_label())
             elif kind=='ocr':
                 self.busy = False
                 serial, manual, result = value
@@ -752,10 +815,12 @@ class App:
                     self.stop()
                 self.say(text,sid,register,mode,role)
         stats = self.studio.last_stats
-        if stats.get('cached'):
+        if stats.get('ready'):
+            self.timing.set('GPU ready')
+        elif stats.get('cached'):
             self.timing.set('Replayed from local audio cache')
         elif 'render' in stats:
-            self.timing.set(f"{stats['seconds']:.1f}s audio in {stats['render']:.1f}s · {stats['peak_mib']} MiB peak")
+            self.timing.set(f"{stats['first']:.2f}s first · {stats['seconds']/max(.001,stats['render']):.2f}× real time")
         self.tick_id = self.root.after(55,self.tick)
 
     def close(self):

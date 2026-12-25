@@ -1,5 +1,7 @@
 """Persistent inference helper, isolated from the fast desktop environment."""
+import base64
 import hashlib
+from live_audio import Stream
 import json
 import os
 from pathlib import Path
@@ -24,6 +26,10 @@ def available(root):
     return studio_python(root).exists() and (root/'studio-040'/'verified').exists()
 
 
+def accelerated(root):
+    return available(root) and (root/'studio-040'/'live-050').is_file()
+
+
 def launch_setup(root, status):
     env = os.environ.copy()
     env.update(UV_CACHE_DIR=str(root/'download-cache'), UV_PYTHON_INSTALL_DIR=str(root/'python'),
@@ -39,7 +45,7 @@ def launch_setup(root, status):
                 file.flush()
                 if line.startswith(('Studio ','Downloading ', 'model.safetensors ', 'speech_tokenizer/')):
                     status(line.strip()[:115])
-    if child.returncode or not available(root):
+    if child.returncode or not accelerated(root):
         raise RuntimeError('Setup failed. Open local data and see Studio-setup.log.')
 
 
@@ -61,6 +67,7 @@ class Studio:
         self.child = None
         self.lock = threading.Lock()
         self.idle = None
+        self.fast = False
         self.last_stats = {}
 
     def unload(self):
@@ -72,7 +79,18 @@ class Studio:
             if child and child.poll() is None:
                 child.terminate()
 
-    def request(self, job, cancelled):
+    def prime(self, engine, cancelled):
+        self.request({'prime':True,'engine':engine},cancelled)
+        self.last_stats = {'ready':True}
+        self.status('GPU ready. Studio will unload after 10 minutes of inactivity.')
+
+    def request(self, job, cancelled, output=None):
+        fast = job.get('engine','Classic')!='Classic'
+        if fast and not accelerated(self.root):
+            raise RuntimeError('Choose Upgrade Studio on Acting to add Live playback.')
+        if self.fast != fast:
+            self.unload()
+            self.fast = fast
         with self.lock:
             if self.idle:
                 self.idle.cancel()
@@ -83,7 +101,7 @@ class Studio:
                 env = dict(os.environ,PYTHONIOENCODING='utf-8',PYTHONUTF8='1',
                            HF_HOME=str(self.root/'hub'),NUMBA_CACHE_DIR=str(self.root/'numba'))
                 self.child = subprocess.Popen(
-                    [str(studio_python(self.root)), '-u',str(HERE/'acting_worker.py'),str(self.root/'studio-model')],
+                    [str(studio_python(self.root)), '-u',str(HERE/'acting_worker.py'),str(self.root/'studio-model')]+(['--fast'] if fast else []),
                     stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                     encoding='utf8',env=env,creationflags=HIDDEN)
                 self.messages = queue.Queue()
@@ -105,19 +123,26 @@ class Studio:
         try:
             if fresh:
                 read(300)
-            self.status('Performing · '+job['actor']+' / '+job['mood'])
+            self.status('Warming up the GPU…' if job.get('prime') else
+                        'Performing · '+job['actor']+' / '+job['mood'])
             child.stdin.write(json.dumps(job)+'\n')
             child.stdin.flush()
-            self.last_stats = read(300)
+            while True:
+                result = read(300)
+                if 'pcm' not in result:
+                    self.last_stats = result
+                    break
+                if output:
+                    output(base64.b64decode(result['pcm'],validate=True))
             with self.lock:
-                self.idle = threading.Timer(180,self.unload)
+                self.idle = threading.Timer(600,self.unload)
                 self.idle.daemon = True
                 self.idle.start()
         except Exception:
             self.unload()
             raise
 
-    def make(self, job, cancelled):
+    def make(self, job, cancelled, publish=None):
         key = hashlib.sha256(json.dumps([REVISION,1,job],sort_keys=True).encode()).hexdigest()
         path = self.engine.cache/('studio-'+key+'.wav')
         if path.is_file():
@@ -131,9 +156,24 @@ class Studio:
                 pass
         with tempfile.TemporaryDirectory(dir=self.engine.cache) as tmp:
             target = Path(tmp)/'take.wav'
-            self.request(dict(job,output=str(target)), cancelled)
+            if publish is not None and job.get('engine')=='Live':
+                live = Stream()
+                announced = False
+                def push(block):
+                    nonlocal announced
+                    live.put(block)
+                    if not announced:
+                        publish(live)
+                        announced = True
+                try:
+                    self.request(dict(job,output=str(target)),cancelled,push)
+                finally:
+                    live.finish()
+            else:
+                announced = False
+                self.request(dict(job,output=str(target)),cancelled)
             if cancelled():
                 raise InterruptedError('Speech stopped')
             os.replace(target,path)
         self.engine.trim()
-        return path
+        return None if announced else path

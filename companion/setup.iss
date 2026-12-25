@@ -1,7 +1,7 @@
 [Setup]
 AppId=Kikoskia.LOTROVoiceNext
 AppName=LOTRO Voice Next
-AppVersion=0.4.0-preview.1
+AppVersion=0.5.0-preview.1
 AppPublisher=LOTRO Voice Next contributors
 AppPublisherURL=https://github.com/Kikoskia/LOTROVoice-Next
 DefaultDirName={localappdata}\Programs\LOTROVoiceNext

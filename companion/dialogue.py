@@ -106,10 +106,26 @@ class Pipeline:
                 self.notify('Queue full. Use Stop to clear it, then read again.')
                 return False
 
+    def prime(self, engine):
+        return self.submit('',0,1.,role={'prime':True,'engine':engine})
+
+    def enqueue(self, serial, path, speaker):
+        while serial == self.serial:
+            try:
+                self.audio.put((serial,path,speaker),timeout=.1)
+                return
+            except Full:
+                pass
+
     def produce(self):
         while True:
             serial, text, sid, speed, mode, register, strength, role = self.jobs.get()
             try:
+                if serial!=self.serial:
+                    continue
+                if role and role.get('prime'):
+                    self.studio.prime(role['engine'],lambda:serial!=self.serial)
+                    continue
                 if role:
                     import direction
                     plan = direction.plan(text,role,speed,register,strength)
@@ -120,17 +136,18 @@ class Pipeline:
                     if serial != self.serial:
                         break
                     if role:
-                        path = self.studio.make(job, lambda: serial != self.serial)
+                        if role.get('engine') in ('Live','Buffered'):
+                            job['engine'] = role['engine']
+                            path = self.studio.make(job,lambda:serial!=self.serial,
+                                lambda stream:self.enqueue(serial,stream,job['actor']))
+                        else:
+                            path = self.studio.make(job,lambda:serial!=self.serial)
                     else:
                         part, rate, gain, gap, mood = job
                         path = (self.engine.make(part,sid,rate,gain,gap) if mode else
                                 self.engine.make(part,sid,rate))
-                    while serial == self.serial:
-                        try:
-                            self.audio.put((serial, path, job['actor'] if role else sid), timeout=.1)
-                            break
-                        except Full:
-                            pass
+                    if path is not None:
+                        self.enqueue(serial,path,job['actor'] if role else sid)
             except Exception as exc:
                 if serial == self.serial:
                     self.notify('Voice error — ' + str(exc))

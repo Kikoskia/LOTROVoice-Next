@@ -16,6 +16,7 @@ ui.speaker.set("Strider")
 ui.lookup()
 assert ui.role.get() == 'Ranger'
 assert ui.actors['role'].get() == 'Ranger'
+ui.actors['colour'].set('Worn')
 ui.actors['actor'].set('Aiden')
 ui.actors['mode'].set('Hushed')
 ui.save_actor()
@@ -25,6 +26,7 @@ ui.bind()
 ui.speaker.set("Aragorn")
 ui.lookup()
 assert ui.actors['actor'].get() == 'Aiden' and ui.actors['mode'].get() == 'Hushed'
+assert ui.actors['colour'].get() == 'Worn' and ui.backend.get() == 'Classic'
 assert ui.selected.get() == 'George + Lewis' and ui.mode.get() == 'Hushed'
 ui.roster.selection_set(ui.roster.get_children()[0])
 ui.pin()
