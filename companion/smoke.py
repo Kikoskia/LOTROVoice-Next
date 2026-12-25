@@ -1,0 +1,24 @@
+from pathlib import Path
+import screen
+from PIL import Image, ImageDraw, ImageFont
+from voice import audition
+import asyncio
+import tkinter as tk
+
+root = tk.Tk()
+root.withdraw()
+root.update()
+root.destroy()
+print("Windows UI smoke passed")
+img = Image.new('RGBA', (1100, 160), 'white')
+ImageDraw.Draw(img).text((30, 35), 'The road is clear ahead.', fill='black',
+                         font=ImageFont.truetype('arial.ttf', 56))
+try:
+    result = asyncio.run(screen.recognize(img))
+    assert 'road' in result.lower(), result
+    print('Windows OCR smoke passed:', result)
+except RuntimeError as problem:
+    if 'Enable English OCR' not in str(problem):
+        raise
+    print('Windows OCR language unavailable on this runner')
+audition(Path('check'), Path('auditions'))
