@@ -1,0 +1,12 @@
+numpy==2.5.5
+Pillow==13.0.0
+sherpa-onnx==1.13.8
+sherpa-onnx-core==1.13.8
+typing-extensions==4.16.0
+winrt-runtime==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Globalization==3.2.1
+winrt-Windows.Graphics.Imaging==3.2.1
+winrt-Windows.Media.Ocr==3.2.1
+winrt-Windows.Storage.Streams==3.2.1

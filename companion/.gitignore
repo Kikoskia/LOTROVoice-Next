@@ -1,0 +1,7 @@
+check/
+auditions/
+__pycache__/
+*.pyc
+*.zip
+SHA256SUMS.txt
+Fresh copy/

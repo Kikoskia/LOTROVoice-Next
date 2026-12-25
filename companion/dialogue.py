@@ -1,0 +1,161 @@
+"""Pure dialogue processing, casting and playback ordering."""
+import hashlib
+import re
+import unicodedata
+import threading
+from queue import Queue, Empty, Full
+from time import monotonic
+
+POOLS = {
+    'Any': list(range(28)), 'British': list(range(20, 28)),
+    'Dwarf': [17, 27, 14, 24, 5, 23], 'Elf': [22, 21, 25, 26, 3, 1],
+    'Hobbit': [20, 2, 18, 25, 7, 15], 'Human': [24, 16, 13, 9, 21, 23, 12, 4],
+    'Orc': [14, 17, 5, 12], 'Narrator': [26, 21],
+}
+FEMALE = set(range(11)) | set(range(20,24))
+
+
+def identity(value):
+    return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+
+
+def cast(name, prefs, forced=None):
+    if forced is not None:
+        return forced
+    key = identity(name)
+    saved = prefs.get('assignments', {}).get(key)
+    if type(saved) is int and 0 <= saved < 28:
+        return saved
+    if not key:
+        return prefs.get('narrator', 26)
+    group = prefs.get('group', 'Any')
+    if group == 'Any':
+        group = next((k for k in POOLS if re.search(r'\b'+k.lower()+r'\b', key)), group)
+    choices = POOLS.get(group, POOLS['Any'])
+    style = prefs.get('style', 'Any')
+    if style != 'Any':
+        choices = [s for s in choices if (s in FEMALE) == (style == 'Female')] or choices
+    return choices[int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') % len(choices)]
+
+
+def clean(text):
+    lines = []
+    for line in unicodedata.normalize('NFC', text).splitlines():
+        line = ' '.join(line.split())
+        if re.fullmatch(r'(?:quest )?(?:objectives?|rewards?|select a reward|quest rewards|accept|decline|finish now|continue|cancel|bestow quest)\s*:?', line, re.I):
+            break
+        if re.match(r'^(?:quest level|quest type|level)\s*[:\d]', line, re.I):
+            continue
+        if line:
+            lines.append(line)
+    return re.sub(r'\s+([?!.,;:])', r'\1', ' '.join(lines))
+
+
+def pronounce(text, rules):
+    if not rules:
+        return text
+    words = {identity(k): v.strip() for k, v in rules.items() if k.strip() and v.strip()}
+    if not words:
+        return text
+    pattern = '|'.join(re.escape(k) for k in sorted(words, key=len, reverse=True))
+    return re.sub(r'(?<!\w)(?:'+pattern+r')(?!\w)', lambda m: words.get(identity(m[0]), m[0]), text, flags=re.I)
+
+
+def segments(text, first=145, later=290):
+    # Keep phrases intact and start playback after a short opening passage.
+    while text:
+        limit = first
+        if len(text) <= limit:
+            yield text
+            return
+        cut = 0
+        for pattern in (r'[.!?…][”"’]? +', r'[,;:—] +', r'\s+'):
+            ends = [m.end() for m in re.finditer(pattern, text[:limit+1])
+                    if not re.search(r'\b(?:Dr|Mr|Mrs|St|Capt)\. $', text[:m.end()])]
+            if ends:
+                cut = ends[-1]
+                break
+        cut = cut or limit
+        yield text[:cut].strip()
+        text = text[cut:].strip()
+        first = later
+
+
+class StableText:
+    def __init__(self):
+        self.previous = self.spoken = ''
+        self.empty = 0
+
+    def offer(self, text, speaker):
+        if not text or len(text.split()) < 3:
+            self.empty += 1
+            self.previous = ''
+            if self.empty >= 2:
+                self.spoken = ''
+            return False
+        self.empty = 0
+        key = (identity(text), identity(speaker))
+        ready = key == self.previous and key != self.spoken
+        self.previous = key
+        if ready:
+            self.spoken = key
+        return ready
+
+
+class Pipeline:
+    """One synthesis worker and a small playback buffer. Stop invalidates both."""
+    def __init__(self, engine, play, notify):
+        self.jobs = Queue(5)
+        self.audio = Queue(3)
+        self.serial = 0
+        self.engine, self.play, self.notify = engine, play, notify
+        self.lock = threading.RLock()
+        self.paused = threading.Event()
+        for target in (self.produce, self.consume):
+            threading.Thread(target=target, daemon=True).start()
+
+    def stop(self):
+        with self.lock:
+            self.serial += 1
+            self.paused.clear()
+            for q in (self.jobs, self.audio):
+                while True:
+                    try:
+                        q.get_nowait()
+                    except Empty:
+                        break
+
+    def submit(self, text, sid, speed):
+        with self.lock:
+            try:
+                self.jobs.put_nowait((self.serial, text, sid, speed))
+                return True
+            except Full:
+                self.notify('Queue full. Use Stop to clear it, then read again.')
+                return False
+
+    def produce(self):
+        while True:
+            serial, text, sid, speed = self.jobs.get()
+            try:
+                for part in segments(text):
+                    if serial != self.serial:
+                        break
+                    path = self.engine.make(part, sid, speed)
+                    while serial == self.serial:
+                        try:
+                            self.audio.put((serial, path, sid), timeout=.1)
+                            break
+                        except Full:
+                            pass
+            except Exception as exc:
+                self.notify('Voice error — ' + str(exc))
+
+    def consume(self):
+        while True:
+            serial, path, sid = self.audio.get()
+            if serial == self.serial:
+                try:
+                    self.play(path, sid, lambda: serial != self.serial, self.paused)
+                except Exception as exc:
+                    self.notify('Playback error — ' + str(exc))
