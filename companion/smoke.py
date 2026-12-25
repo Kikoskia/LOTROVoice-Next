@@ -52,6 +52,7 @@ ui.learning.pause()
 assert ui.learning.paused
 ui.learning.end()
 assert not ui.learning.active
+assert ui.learning.monitor.path.is_file() and ui.learning.monitor.state=="ended"
 ui.save()
 assert app.PREFS.exists()
 root.destroy()

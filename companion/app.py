@@ -603,7 +603,7 @@ class App:
             self.stop()
             self.say(*self.last)
 
-    def say(self, text, sid, register='Balanced', mode='Follow dialogue', role=None):
+    def say(self, text, sid, register='Balanced', mode='Follow dialogue', role=None, on_play=None):
         if role and (self.studio_busy or not studio.available(ROOT)):
             self.note.set('Finish installing Studio on the Acting tab first.')
             return
@@ -617,16 +617,16 @@ class App:
             role = dict(role,engine=self.backend.get())
         self.last = text, sid, register, mode, role
         self.note.set('Preparing '+(role['actor'] if role else voice.NAMES[sid])+'…')
-        self.pipeline.submit(pronounce(text,self.prefs.get('words',{})),sid,round(self.speed.get(),2),mode,register,self.intensity.get()/100,role)
+        return self.pipeline.submit(pronounce(text,self.prefs.get('words',{})),sid,round(self.speed.get(),2),mode,register,self.intensity.get()/100,role,on_play)
 
-    def play(self, path, sid, cancelled, paused):
+    def play(self, path, sid, cancelled, paused, on_play=None):
         if cancelled():
             return
         if isinstance(sid,str):
             streaming = isinstance(path,live_audio.Stream)
             self.status('Playing '+sid+(' · Live' if streaming else ''))
             stream = path if streaming else live_audio.from_wav(path)
-            live_audio.play(stream,lambda:self.volume,cancelled,paused,self.output_device)
+            live_audio.play(stream,lambda:self.volume,cancelled,paused,self.output_device,on_play)
             if not cancelled():
                 self.status('Ready.')
             return
@@ -640,15 +640,17 @@ class App:
             with wave.open(str(clip),'wb') as out:
                 out.setparams(params)
                 out.writeframes((data * (self.volume / 100.0)).astype('<i2').tobytes())
-            self.play_clip(clip, sid, cancelled, paused)
+            self.play_clip(clip, sid, cancelled, paused, on_play)
 
-    def play_clip(self, path, sid, cancelled, paused):
+    def play_clip(self, path, sid, cancelled, paused, on_play=None):
         audio_command(f'open "{path}" type waveaudio alias lvnspeech')
         try:
             if cancelled():
                 return
             self.status('Playing '+(sid if isinstance(sid,str) else voice.NAMES[sid]))
             audio_command('play lvnspeech')
+            if on_play:
+                on_play()
             held = False
             while not cancelled():
                 if paused.is_set() != held:
@@ -727,6 +729,9 @@ class App:
             if self.learning.active:
                 self.learning.pause()
                 return
+            if not self.prefs.get('region'):
+                self.learning.start(True,False)
+                return
             self.automatic.set(not self.automatic.get())
             self.reset()
 
@@ -771,9 +776,11 @@ class App:
     def scan(self):
         if self.learning.active:
             self.learning.poll()
+            self.learning.health_check()
         elif self.automatic.get() and screen.game():
             self.capture(False)
-        self.scan_id = self.root.after(530 if self.learning.active else 850,self.scan)
+        interval = self.learning.interval() if self.learning.active else 850
+        self.scan_id = self.root.after(interval,self.scan)
 
     def listen(self):
         for vk in range(114,122):
@@ -792,7 +799,15 @@ class App:
                 break
             if kind=='key':
                 self.hotkey(value)
+            elif kind=='played':
+                marker,elapsed = value
+                monitor = self.learning.monitor
+                if monitor.active and marker==monitor.started:
+                    monitor.counts['played'] += 1
+                    monitor.latency.append(elapsed)
             elif kind=='note':
+                if self.learning.monitor.active and value.startswith(('Voice error','Playback error')):
+                    self.learning.monitor.counts['audio_errors'] += 1
                 self.note.set(value)
             elif kind=='refresh':
                 self.refresh()
@@ -837,7 +852,11 @@ class App:
                 self.readout.set((speaker or 'Narrator')+'  /  '+(role['actor'] if role else voice.NAMES[sid])+'   '+text[:90])
                 if manual:
                     self.stop()
-                self.say(text,sid,register,mode,role)
+                if kind=='scene':
+                    callback = self.learning.play_callback()
+                    self.learning.submitted(self.say(text,sid,register,mode,role,on_play=callback))
+                else:
+                    self.say(text,sid,register,mode,role)
         stats = self.studio.last_stats
         if stats.get('ready'):
             self.timing.set('GPU ready')

@@ -1,5 +1,7 @@
 """Session-only foreground scanning and local, text-free layout review."""
 import asyncio
+import zlib
+from health import Monitor
 import threading
 import time
 import tkinter as tk
@@ -15,6 +17,10 @@ class Learning:
         self.db = root/'reference.db'
         self.path = root/'learning'/'layouts-v1.json'
         self.memory = None
+        self.monitor = Monitor(self.path.parent)
+        self.signature = self.current = None
+        self.retry_after = self.next_frame = 0
+        self.health = tk.StringVar()
         self.active = self.paused = self.reading = self.saving = False
         self.epoch = 0
         self.index = 0
@@ -48,6 +54,7 @@ class Learning:
         self.pause_button = button(f,'Pause',self.pause)
         button(f,'End',self.end)
         ttk.Label(tab,textvariable=self.status,foreground='#206252',wraplength=675).pack(anchor='w')
+        ttk.Label(tab,textvariable=self.health,foreground='#235249',wraplength=670).pack(anchor='w')
         ttk.Label(tab,text='Ctrl + Shift with F3 confirms dialogue, F4 ignores this layout, F5 pauses or resumes scanning.',
                   wraplength=665).pack(anchor='w',pady=3)
         f = bar()
@@ -57,7 +64,7 @@ class Learning:
         ttk.Label(f,textvariable=self.ref,wraplength=480).pack(side='left')
         ttk.Separator(tab).pack(fill='x',pady=6)
         ttk.Label(tab,textvariable=self.info).pack(anchor='w')
-        self.canvas = tk.Canvas(tab,height=110,bg='#122d34',highlightthickness=0)
+        self.canvas = tk.Canvas(tab,height=90,bg='#122d34',highlightthickness=0)
         self.canvas.pack(fill='both',expand=True,pady=5)
         self.canvas.bind('<Configure>',lambda _:self.draw())
         f = bar()
@@ -115,6 +122,8 @@ class Learning:
 
     def invalidate(self):
         self.epoch += 1
+        self.signature = self.current = None
+        self.retry_after = self.next_frame = self.last_save = 0
         self.stable = vision.Stable()
         self.window = None
         self.host.stop()
@@ -124,6 +133,12 @@ class Learning:
             self.status.set('Cannot save layouts. Check the learning folder.')
             return
         self.invalidate()
+        if save and not self.monitor.active:
+            self.monitor.start(len(self.memory.items))
+        elif not save:
+            self.monitor.finish()
+        self.monitor.set_state('waiting')
+        self.health.set(self.monitor.summary() if save else '')
         self.host.automatic.set(False)
         self.host.selection = None
         self.active,self.reading,self.saving,self.paused = True,read,save,False
@@ -134,6 +149,9 @@ class Learning:
 
     def end(self):
         self.invalidate()
+        if self.monitor.active:
+            self.health.set(self.monitor.summary())
+        self.monitor.finish()
         self.active = self.paused = self.reading = self.saving = False
         self.status.set('Off  ·  No new samples')
         self.pause_button.configure(text='Pause')
@@ -142,6 +160,7 @@ class Learning:
         if self.active:
             self.invalidate()
             self.paused = not self.paused
+            self.monitor.set_state('paused' if self.paused else 'waiting')
             self.pause_button.configure(text='Resume' if self.paused else 'Pause')
             self.status.set('Paused' if self.paused else self.mode+'  ·  Waiting for LOTRO')
             self.host.note.set(self.status.get())
@@ -151,6 +170,8 @@ class Learning:
             self.end()
             try:
                 self.path.unlink(missing_ok=True)
+                self.monitor.path.unlink(missing_ok=True)
+                self.health.set('')
                 self.memory = vision.Memory(self.path)
                 self.move(0)
             except OSError:
@@ -164,13 +185,61 @@ class Learning:
             self.status.set('Blocked interface sample. Cannot enable speech for it.')
             return
         self.invalidate()
-        self.memory.items.pop(self.index)
-        if label:
-            self.memory.add(vision.Scene('','',label,e['layout'],e['source']),label)
-            self.index = len(self.memory.items)-1
+        try:
+            if label:
+                if not self.memory.add(vision.Scene('','',label,e['layout'],e['source']),label,self.index):
+                    self.status.set('No safe cues. Cannot label this example as dialogue.')
+                    return
+                self.index = len(self.memory.items)-1
+            else:
+                self.memory.delete(self.index)
+            self.written()
+            self.draw()
+        except (ValueError,OSError):
+            self.write_error()
+
+    def written(self):
+        if self.monitor.active:
+            self.monitor.counts['writes'] += 1
+            self.monitor.saved = len(self.memory.items)
+            self.monitor.flush(True)
+
+    def write_error(self):
+        self.monitor.failed = True
+        self.end()
+        self.status.set('Learning stopped. Could not verify saved layouts.')
+        self.health.set(self.monitor.summary())
+
+    def health_check(self):
+        if self.monitor.active:
+            self.monitor.flush()
+            self.health.set(self.monitor.summary())
+
+    def interval(self):
+        if self.paused or not self.window:
+            return 760
+        if self.monitor.errors>=3:
+            return 1800
+        if self.stable.last and self.stable.last.text and not self.stable.spoken:
+            return 340
+        return 510
+
+    def play_callback(self):
+        if self.monitor.active:
+            marker,start = self.monitor.started,time.monotonic()
+            def played():
+                self.host.events.put(('played',(marker,round(1000*(time.monotonic()-start)))))
+            return played
+
+    def submitted(self,ok):
+        if ok:
+            self.stable.accepted(self.current,time.monotonic())
         else:
-            self.memory.save()
-        self.draw()
+            self.retry_after = time.monotonic()+2
+        self.signature = None if not ok else self.signature
+        if self.monitor.active:
+            self.monitor.counts['queued' if ok else 'rejected'] += 1
+        self.current = None
 
     def poll(self, manual=False, label=None):
         if self.paused or (not manual and not self.active):
@@ -178,6 +247,7 @@ class Learning:
         if label and not self.saving:
             return
         g = screen.game()
+        self.monitor.set_state('scanning' if g else 'waiting')
         if g!=self.window:
             if self.window:
                 self.invalidate()
@@ -185,6 +255,8 @@ class Learning:
         if not g:
             if self.active:
                 self.status.set(self.mode+'  ·  Waiting for LOTRO')
+            return
+        if self.host.busy and label and getattr(self,'pending',0)>1:
             return
         if self.host.busy and not label:
             return
@@ -194,51 +266,84 @@ class Learning:
         self.host.busy = True
         self.pending = getattr(self,'pending',0)+1
         token = self.epoch,getattr(self.host,'generation',0)
+        signature = self.signature
+        # Only skip OCR after the current panel was independently confirmed.
+        allow_skip = (not label and not manual and self.active and
+                      signature is not None and time.monotonic()<self.next_frame)
         def work():
-            scene,error = None,None
+            started = time.monotonic()
+            scene = error = stamp = None
+            count = 0
+            skipped = False
             try:
                 image = screen.frame(g)
-                if image is not None:
+                if image is None:
+                    raise RuntimeError('Window unavailable or too small')
+                target = screen.npc()
+                stamp = (image.size,zlib.crc32(image.tobytes()),target)
+                skipped = allow_skip and stamp==signature
+                if not skipped:
                     boxes = asyncio.run(screen.recognize(image,True))
+                    count = len(boxes)
                     if screen.game()==g:
-                        scene = vision.detect(boxes,image.size,self.db,screen.npc())
+                        scene = vision.detect(boxes,image.size,self.db,target)
             except Exception as exc:
-                error = str(exc)[:140]
+                error = str(exc)[:140] or 'Scan unavailable'
             finally:
-                self.host.events.put(('scene',(token,g,manual,label,scene,error)))
+                metrics = (stamp,skipped,time.monotonic()-started,count)
+                self.host.events.put(('scene',(token,g,manual,label,scene,error,metrics)))
         threading.Thread(target=work,daemon=True).start()
 
     def receive(self,event):
-        token,g,manual,label,scene,error = event
+        token,g,manual,label,scene,error,metrics = event
+        stamp,skipped,elapsed,count = metrics
         host = self.host
         self.pending = max(0,getattr(self,'pending',1)-1)
         host.busy = self.pending>0
         if token!=(self.epoch,getattr(host,'generation',0)) or self.paused or screen.game()!=g:
             return
+        source = 'error' if error else 'unchanged' if skipped else scene.source if scene else 'empty'
+        self.monitor.observed(source,elapsed,count)
+        if skipped:
+            return
+        self.signature = None
         if error:
+            self.stable.update(None)
             self.status.set('Scan failed. '+error)
             return
-        stable,new = self.stable.update(scene,manual or bool(label))
+        now = time.monotonic()
+        stable,new = self.stable.update(scene,manual or bool(label),now)
         mode = self.mode if self.active else 'One scan'
         if not stable:
+            if not scene:
+                self.signature,self.next_frame = stamp,now+1.8
             self.status.set(mode+'  ·  '+('Checking panel …' if scene else 'Looking for dialogue …'))
             return
         if label=='quest' and (scene.layout['veto'] or not scene.text or not any(scene.layout['cues']) and scene.source!='reference'):
             self.status.set(mode+'  ·  No safe dialogue cues')
             return
-        if self.saving and (label or time.monotonic()-self.last_save>1.4 or scene.category=='quest' and new):
+        if self.saving and (label or now-self.last_save>1.4 or scene.category=='quest' and new):
             try:
-                self.memory.add(scene,label)
-                self.last_save = time.monotonic()
-                self.index = len(self.memory.items)-1
-                self.draw()
-            except OSError:
-                self.end()
-                self.status.set('Learning stopped. Could not save locally.')
+                if self.memory.add(scene,label):
+                    self.written()
+                    self.index = len(self.memory.items)-1
+                    self.draw()
+                else:
+                    self.monitor.counts['duplicates'] += 1
+                self.last_save = now
+            except (ValueError,OSError):
+                self.write_error()
                 return
+        self.signature,self.next_frame = stamp,now+2.5
         allowed = self.memory.decide(scene) if self.memory else scene.category=='quest'
         state = ('Dialogue' if allowed else 'Silent')+'  ·  '+scene.source
         self.status.set(mode+'  ·  '+state)
         if (self.reading or manual and not self.active) and new and scene.text and allowed and label!='ignore':
-            self.stable.spoken = scene
-            return token[1],manual,(scene.text,scene.npc)
+            if not manual and now<self.retry_after:
+                self.signature = None
+                return
+            text = scene.text if manual else vision.continuation(self.stable.spoken,scene)
+            if not text:
+                return
+            self.current = scene
+            return token[1],manual,(text,scene.npc)

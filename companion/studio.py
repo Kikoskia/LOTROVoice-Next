@@ -70,14 +70,18 @@ class Studio:
         self.fast = False
         self.last_stats = {}
 
-    def unload(self):
+    def unload(self,owner=None):
         with self.lock:
+            # A cancelled timer may already be waiting for this lock.
+            if owner is not None and owner is not self.idle:
+                return
             if self.idle:
                 self.idle.cancel()
                 self.idle = None
             child, self.child = self.child, None
             if child and child.poll() is None:
                 child.terminate()
+            self.last_stats = {}
 
     def prime(self, engine, cancelled):
         self.request({'prime':True,'engine':engine},cancelled)
@@ -135,7 +139,9 @@ class Studio:
                 if output:
                     output(base64.b64decode(result['pcm'],validate=True))
             with self.lock:
-                self.idle = threading.Timer(600,self.unload)
+                if self.child is not child:
+                    raise InterruptedError('Studio unloaded')
+                self.idle = threading.Timer(600,lambda:self.unload(threading.current_thread()))
                 self.idle.daemon = True
                 self.idle.start()
         except Exception:

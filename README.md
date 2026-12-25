@@ -4,9 +4,9 @@ A free Windows companion that reads visible English quest dialogue aloud in *The
 
 **[Download the community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Installation and keyboard guide](companion/README.md) · [MIT-licensed companion](companion/)**
 
-## Hands-free quests in preview 0.6
+## Hands-free quests in preview 0.6.1
 
-Open **Learn**, choose **Get quest index** for optional offline NPC matching, then **Read + learn**. Play with the English client in windowed or borderless mode. No rectangle selection is required. **Learn silently** collects layout examples without speaking. **Read only** leaves the training set untouched. The local classifier saves text-free diagrams, learns from matched quest panels and accepts optional corrections. Press Ctrl+Shift+F5 to pause detection. [How it works, privacy and limits](companion/README.md#hands-free-quests).
+Open **Learn**, choose **Get quest index** for optional offline NPC matching, then **Read + learn**. Play with the English client in windowed or borderless mode. No rectangle selection is required. **Learn silently** collects layout examples without speaking. **Read only** leaves the training set untouched. The local classifier saves text-free diagrams, learns from matched quest panels and accepts optional corrections. The live counters distinguish verified layout saves from queued lines and playback starts. Press Ctrl+Shift+F5 to pause detection. [How it works, privacy and limits](companion/README.md#hands-free-quests).
 
 ## Listen to Studio
 
