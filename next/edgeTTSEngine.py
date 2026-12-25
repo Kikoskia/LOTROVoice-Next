@@ -8,6 +8,7 @@ import threading
 import queue
 import time
 import ctypes
+from ctypes import wintypes
 from pathlib import Path
 
 import cv2
@@ -19,40 +20,53 @@ import globalVariables
 from quest_popup import popup
 from neural_voices import VoiceEngine
 from getNPCNameFromPluginOutput import get_npc_gender_by_name
+from dialogue_queue import DialogueQueue
+from display_geometry import choose_monitor
+
+user32 = ctypes.windll.user32
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
 
 engine = VoiceEngine(Path("NeuralData"))
-audio_queue = queue.Queue()
+audio_queue = queue.Queue(maxsize=8)
+dialogues = DialogueQueue(capacity=8)
 stop_event = threading.Event()
 paused = False
-recent = {}
 worker = None
-generation_epoch = 0
+generation_worker = None
 
 def lotro_focused():
-    hwnd = ctypes.windll.user32.GetForegroundWindow()
+    hwnd = user32.GetForegroundWindow()
     buf = ctypes.create_unicode_buffer(512)
-    ctypes.windll.user32.GetWindowTextW(hwnd, buf, len(buf))
+    user32.GetWindowTextW(hwnd, buf, len(buf))
     title = buf.value.casefold()
     return "lord of the rings online" in title and "voice" not in title
 
 def start_audio_playback_thread():
-    global worker
+    global worker, generation_worker
     if worker is not None:
         return
     worker = threading.Thread(target=playback, daemon=True)
     worker.start()
+    generation_worker = threading.Thread(target=generate_dialogues, daemon=True)
+    generation_worker.start()
 
 def playback():
     pygame.mixer.init()
     while True:
-        text, path = audio_queue.get()
+        job, path = audio_queue.get()
         try:
+            if not dialogues.current(job):
+                continue
             stop_event.clear()
-            popup.update_text(text)
+            if not dialogues.current(job):
+                continue
+            popup.update_text(job.text)
             popup.show()
             pygame.mixer.music.load(str(path))
             pygame.mixer.music.play()
-            while (pygame.mixer.music.get_busy() or paused) and not stop_event.is_set():
+            while (pygame.mixer.music.get_busy() or paused) and not stop_event.is_set() and dialogues.current(job):
                 time.sleep(.05)
             pygame.mixer.music.stop()
         except Exception as exc:
@@ -63,8 +77,8 @@ def playback():
                 popup.hide()
 
 def stop_audio():
-    global paused, generation_epoch
-    generation_epoch += 1
+    global paused
+    dialogues.cancel()
     paused = False
     stop_event.set()
     while True:
@@ -75,6 +89,27 @@ def stop_audio():
             break
     if pygame.mixer.get_init():
         pygame.mixer.music.stop()
+
+def generate_dialogues():
+    while True:
+        job = dialogues.get()
+        delivered = False
+        try:
+            if not dialogues.current(job):
+                continue
+            path = engine.render(job.name, job.gender, job.text)
+            if globalVariables.enable_disable and dialogues.current(job) and lotro_focused():
+                while dialogues.current(job):
+                    try:
+                        audio_queue.put((job, path), timeout=.15)
+                        delivered = True
+                        break
+                    except queue.Full:
+                        continue
+        except Exception as exc:
+            print("Voice generation failed:", repr(exc))
+        finally:
+            dialogues.complete(job, delivered)
 
 def toggle_audio_pause():
     global paused
@@ -88,7 +123,12 @@ def toggle_audio_pause():
 
 def get_quest_box_region():
     with mss.mss() as sct:
-        monitor = sct.monitors[1]
+        rect = wintypes.RECT()
+        hwnd = user32.GetForegroundWindow()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            monitor = choose_monitor(sct.monitors[1:], (rect.left, rect.top, rect.right, rect.bottom))
+        else:
+            monitor = sct.monitors[1]
         sct_img = sct.grab(monitor)
         screen_np = np.array(sct_img)[:, :, :3]
 
@@ -165,7 +205,7 @@ def get_quest_box_region():
 
 
 
-async def tts_engine(text=None):
+def submit_dialogue(text=None):
     text = (text or globalVariables.text_ocr).strip()
     if not text or not lotro_focused():
         return
@@ -175,22 +215,7 @@ async def tts_engine(text=None):
             return
     gender, speaker = get_npc_gender_by_name()
     speaker = speaker.strip() or "Unknown NPC"
-    key = (speaker.casefold(), " ".join(text.casefold().split()))
-    now = time.monotonic()
-    for k in list(recent):
-        if now - recent[k] > 60:
-            del recent[k]
-    if key in recent:
-        return
-    epoch = generation_epoch
-    try:
-        path = await asyncio.to_thread(engine.render, speaker, gender, text)
-        if globalVariables.enable_disable and lotro_focused() and epoch == generation_epoch:
-            audio_queue.put((text, path))
-        recent[key] = now
-        globalVariables.already_talked = True
-    except Exception as exc:
-        print("Voice generation failed:", repr(exc))
+    return dialogues.add(speaker, gender, text, globalVariables.title_ocr)
 
 
 

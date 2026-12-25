@@ -7,7 +7,7 @@ This is a separate source build, not an update to the installed EXE. Based on mo
 - Restrained speed changes, paragraph-aware text normalization, no invented words or actor imitation.
 - Per-NPC override file, including explicit race and speed. The shipped NPC database only reliably identifies gender; race is not generally known.
 - Cache includes model/version, voice, speed and text. Old MP3s are not reused.
-- Retains quest-window detection, existing NPC log interface, tray controls, optional popup and book-only filter. Narration detection runs when the LOTRO game window is in front. Existing screenshot template logic may need adjustment for display scaling; primary monitor only.
+- Retains quest-window detection, existing NPC log interface, tray controls, optional popup and book-only filter. Narration detection runs when the LOTRO game window is in front. Existing screenshot template logic may need adjustment for display scaling; the new geometry selector chooses the monitor containing most of the foreground game window; live multi-monitor testing is pending.
 - New original sample lines, offline casting unit tests. No network API calls during speech after model and voice weights download.
 
 ## Setup
@@ -25,5 +25,6 @@ After initial launch edit NeuralData/voice_overrides.json, e.g.
 }
 ```
 Changes are read before synthesis. Supported voice IDs are declared in neural_voices.py. Quest dialogue language is currently English only. NPC recognition depends on the game's existing Script.log and can be stale or missing; unknown names are handled with fallback casting. Race mappings are heuristics, not a complete NPC database. In-game/inference testing is pending; the code was assembled from a public snapshot and the original install was not modified. Quality and latency must be evaluated on the actual game.
+
 
 

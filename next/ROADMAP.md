@@ -9,11 +9,13 @@ Mission: make unvoiced quest dialogue feel like acted fantasy dialogue while res
 - [x] Catalog of original archetypal profiles and separate batch preparation utility.
 - [x] Backend-specific cache invalidation and atomic output.
 - [x] Unit tests and CI workflow for pure software logic.
+- [x] Separate bounded generation/playback queues, deduplication and epoch-based stop.
+- [x] Capture display selected from foreground game window geometry; multi-monitor tests for geometry only.
 - [ ] Install dependencies and verify GPU/CPU inference on Windows; compare with original LOTROVoice.
 - [ ] In-game end-to-end tests, latency and memory profiling.
 
 ## Milestone 2 - production audio pipeline
-- Decouple OCR from synthesis with an interruptible bounded work queue.
+- Verify the bounded work queue and stop behavior against real audio generation and gameplay; add cooperative inference cancellation if supported.
 - Incremental playback while subsequent paragraphs generate; no abrupt truncation.
 - Speaker persistence and profile editor, voice audition, pronunciation dictionaries.
 - Distinct voice identities and style variants; tests for actor consistency.

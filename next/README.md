@@ -11,6 +11,7 @@ The objective is original, expressive, consistent voice acting for unvoiced NPC 
 - **Voice profiles:** deterministic per-name selection with configurable ancestry/role, gender and explicit overrides.
 - **Privacy:** speech models run locally after installation; no automatic quest text or recording uploads.
 - **Integration:** existing screen capture and NPC-name plugin/log workflow. No game memory scanning or automated gameplay.
+- **Responsiveness:** OCR and neural generation run independently; bounded queues and stop invalidation prevent stale dialogue from playing. Capture selects the monitor with greatest overlap with the foreground game window.
 
 Both backends are implemented as prototypes. The model weights and actual inference, live game integration, performance, and voice quality have not been validated yet.
 

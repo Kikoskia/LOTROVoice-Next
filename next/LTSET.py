@@ -1,6 +1,12 @@
 """LOTRO Voice Neural - separate test build. Start from its own folder."""
 import asyncio
 import os
+import ctypes
+# Request per-monitor DPI awareness before any popup UI is created.
+try:
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+except (AttributeError, OSError):
+    pass
 from pathlib import Path
 import threading
 import time
@@ -35,7 +41,7 @@ async def monitor():
         try:
             if globalVariables.enable_disable and speech.lotro_focused():
                 if OCRDetectionAndCleanup.ocr_detection_and_cleaup():
-                    await speech.tts_engine(globalVariables.text_ocr)
+                    speech.submit_dialogue(globalVariables.text_ocr)
             else:
                 globalVariables.text_ocr = ""
         except Exception as exc:
