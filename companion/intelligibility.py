@@ -66,10 +66,15 @@ def run():
             raise ValueError('Unexpected recognizer checksum')
         with tarfile.open(path) as tf:
             for member in tf:
-                if member.isfile() and member.name in (PACK+'/model.int8.onnx',PACK+'/tokens.txt'):
+                if member.isfile() and member.name.endswith(('.onnx','tokens.txt')):
+                    print('Recognizer file', member.name, flush=True)
                     tf.extract(member, root, filter='data')
+        models = list(root.rglob('*.onnx'))
+        token_files = list(root.rglob('tokens.txt'))
+        if len(models)!=1 or len(token_files)!=1:
+            raise ValueError('Expected one CTC model and one vocabulary.')
         model = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
-            model=str(root/PACK/'model.int8.onnx'),tokens=str(root/PACK/'tokens.txt'),num_threads=2)
+            model=str(models[0]),tokens=str(token_files[0]),num_threads=2)
         with zipfile.ZipFile('LOTROVoice-Listening-Room.zip') as z:
             count,exact,errors,n = evaluate(model,z)
             if count != 248 or errors/n > .08:
