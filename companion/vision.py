@@ -1,0 +1,230 @@
+"""English quest panel detection. No image, text or speaker goes into the layout store."""
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from statistics import median
+import json
+import re
+import os
+import tempfile
+
+from dialogue import clean, speaker_name
+import quest_index
+
+PRIVATE = re.compile(r'@|https?://|\b(?:password|account name|username|private message|whispers?|tells you|kinship chat|credit card|login|log in|sign in|billing|email address|enter code)\b', re.I)
+CHAT = re.compile(r'\[.{1,28}\]|^\w{2,24}\s*:|\b(?:says|tells|shouts|chat channel|world chat)\b\s*[:,]', re.I)
+BLOCK = re.compile(r'\b(?:backpacks?|inventory|bags? ?\d|item level|durability|armou?r value|binds? (?:on|to)|bound to|sell value|minimum level|requires level|damage per second|auction house|wallet|mailbox|quest log|crafting panel|vendor|key mapping|options|settings|graphics|audio options|interface settings|logout|log out|quit game|character panel|equipment|vault|lotro store|buyback|trade request|delete item|fellowship invitation|invite to|confirm purchase|auctioneer)\b|[+]\d+|\d+ ?/ ?\d+', re.I)
+META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\b|choose (?:one|a reward)|select a reward|bestow quest|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
+BUTTON = re.compile(r'^(?:accept|decline|finish|continue|complete|bestow)(?: now| quest)?$', re.I)
+SIDE = re.compile(r'^(?:next|quest) objectives?\b', re.I)
+NAME = re.compile(r'^(?:NPC|speaker|talking to)\s*:\s*(.+)$', re.I)
+LABELS = ('quest', 'uncertain', 'ignore')
+
+
+@dataclass
+class Row:
+    text: str
+    x: int
+    y: int
+    r: int
+    b: int
+
+
+@dataclass
+class Scene:
+    text: str
+    npc: str
+    category: str
+    layout: dict
+    source: str = ''
+
+
+def rows(boxes):
+    # Windows occasionally combines different columns into one OCR line.
+    bands = []
+    for word in sorted(boxes, key=lambda w: w[2]+w[4]):
+        s, x, y, r, b = word
+        if not s.strip() or r <= x or b <= y:
+            continue
+        if not bands or abs(bands[-1][0][2]+bands[-1][0][4]-y-b) > max(7, (b-y)*.95):
+            bands.append([])
+        bands[-1].append(word)
+    result = []
+    for band in bands:
+        last = None
+        h = median(w[4]-w[2] for w in band)
+        for s, x, y, r, b in sorted(band, key=lambda w:w[1]):
+            if last is None or x-last.r > 1.65*h:
+                last = Row(s, x, y, r, b)
+                result.append(last)
+            else:
+                last.text += ' '+s
+                last.r = max(last.r,r)
+                last.y, last.b = min(last.y,y), max(last.b,b)
+    return result
+
+
+def title(s):
+    return ' '.join(re.findall('[a-z]+', s.lower())).strip()
+
+
+def prose(s):
+    return (len(re.findall(r'[^\W\d_]{2,}', s)) >= 3 and not META.match(s)
+            and not NAME.match(s) and not BLOCK.search(s) and not CHAT.search(s)
+            and not re.search(r'[=|%]|^\d|^[•*+]', s)
+            and (bool(re.search(r"""[.!?,…'‘’“”"]""", s)) or any(
+                w.islower() and len(w) > 2 for w in s.split()[1:])))
+
+
+def detect(boxes, size, reference=None, target=''):
+    width, height = size
+    lines = rows(boxes)
+    if not lines or any(PRIVATE.search(a.text) for a in lines):
+        return None
+    h = max(6, median(a.b-a.y for a in lines))
+    buttons = [a for a in lines if BUTTON.match(title(a.text))]
+    sides = [a for a in lines if SIDE.match(title(a.text))]
+    levels = [a for a in lines if re.match(r'q[uwv]est leve[lie]', title(a.text))]
+    rewards = [a for a in lines if re.match(r'^(quest )?rewards?$', title(a.text))]
+    blocked = [a for a in lines if BLOCK.search(a.text)]
+    candidates = []
+    for start in lines:
+        if not prose(start.text):
+            continue
+        x, y = start.x, start.y
+        # A nearby right-hand objective header defines the physical column boundary.
+        side = next((a for a in sides if 7*h < a.x-x < 43*h and -3*h < y-a.y < 8*h), None)
+        right = side.x-h if side else x+40*h
+        if start.r > right:
+            continue
+        group = [start]
+        for a in lines:
+            if a.y < group[-1].b-h*.25 or abs(a.x-x) > 1.9*h:
+                continue
+            if a.y-group[-1].b > 3.3*h or a.r > right:
+                break
+            if re.match('^this is a repeat',a.text,re.I) or META.search(a.text) or BLOCK.search(a.text) or CHAT.search(a.text) or NAME.match(a.text):
+                break
+            if not re.search(r'[a-zA-Z]',a.text) or re.search(r'[=|%]|^\d|^[•*+]', a.text):
+                break
+            group.append(a)
+        end = group[-1].b
+        nearby = [a for a in buttons if x-4*h < a.x < x+44*h and end-h < a.y < y+54*h]
+        level = any(x-3*h < a.x < x+30*h and 0 < y-a.y < 10*h for a in levels)
+        if side and any(abs(a.x-side.x)<4*h and 0<a.y-side.y<32*h for a in rewards):
+            level = True
+        excluded = any(x-3*h < a.x < right and y-9*h < a.y < end+7*h
+                       for a in blocked + [a for a in lines if CHAT.search(a.text) and not NAME.match(a.text) and not META.match(a.text)])
+        if excluded:
+            continue
+        text = clean('\n'.join(a.text for a in group))
+        if len(text.split()) < 4 or len(text)>3000 or not re.search(r'[a-z]{2}', text):
+            continue
+        above = [a for a in lines if 0 < y-a.y < 5*h and x-2*h <= a.x < right and a.r <= right]
+        name = next((speaker_name(m[1]) for a in reversed(above) if (m:=NAME.match(a.text))), '')
+        if not name and len(above) >= 2 and not levels:
+            # Two distinct headings, e.g. a title followed by the speaker.
+            s = above[-1].text
+            if not META.match(s) and not re.search(r'[.!?]', s) and len(s.split()) <= 3 and s.istitle():
+                name = speaker_name(s)
+        flags = [bool(side),level,bool(nearby),len(nearby)>=2,bool(name)]
+        score = (9*bool(side) + 5*level + 3*min(2,len(nearby)) + 3*bool(name)
+                 + min(8,len(group)) + min(3,len(text)/140) + bool(re.search('[.!?]',text)))
+        candidates.append((score,group,flags,text,name,nearby,side))
+    def rect(a):
+        return [round(n*1000/d) for n,d in zip((a.x,a.y,a.r,a.b),(width,height,width,height))]
+    def layout(group, flags, markers, veto):
+        return dict(rows=[rect(a) for a in group[:36]], marks=[rect(a) for a in markers[:5]],
+                    cues=list(map(int,flags)), veto=int(veto), scale=round(1000*h/height),
+                    aspect=round(width*100/height))
+    if candidates:
+        _,group,flags,text,name,nearby,side = max(candidates, key=lambda c:c[0])
+        fixed, speaker = quest_index.match(reference, text) if reference and (any(flags) or target) else (text, '')
+        speaker = speaker_name(speaker)
+        side_on, level, button, pair, named = flags
+        strong = (side_on and (button or level) or button and level
+                  or named and button and len(group)>1)
+        if strong or speaker or side_on or level or named or button or (len(group)>=2 and not blocked):
+            shape = layout(group,flags,nearby+([side] if side else []),False)
+            source = 'reference' if speaker else 'controls' if strong else 'candidate'
+            return Scene(fixed, speaker or speaker_name(target) or name,
+                         'quest' if speaker or strong else 'uncertain',shape,source)
+    if blocked:
+        a = blocked[0]
+        group = [v for v in lines if abs(v.x-a.x)<12*h and abs(v.y-a.y)<18*h]
+        return Scene('','','ignore',layout(group,[0]*5,blocked,True),'interface')
+    return None
+
+
+def distance(a,b):
+    if a['veto'] != b['veto'] or abs(a['aspect']-b['aspect'])>10:
+        return 99
+    x,y = a['rows'][0][:2]
+    u,v = b['rows'][0][:2]
+    return (abs(x-u)+abs(y-v)+4*abs(a['scale']-b['scale'])+
+            18*sum(m!=n for m,n in zip(a['cues'],b['cues']))+
+            min(15,abs(len(a['rows'])-len(b['rows']))*3))
+
+
+class Memory:
+    """Bounded nearest-neighbour model. Explicit corrections outrank inferred labels."""
+    def __init__(self,path):
+        self.path = path
+        self.items = json.loads(path.read_text('utf8')) if path.exists() else []
+
+    def decide(self, scene):
+        if scene.layout['veto']:
+            return False
+        cues = scene.layout['cues']
+        matches = sorted((distance(scene.layout,e['layout']),-i,e['label'])
+                          for i,e in enumerate(self.items) if e['manual'])
+        if matches and matches[0][0] <= 34:
+            return matches[0][2]=='quest' and bool(any(cues) or scene.source=='reference')
+        if scene.category=='quest':
+            return True
+        # Confirmed reference hits teach the location of partly obscured controls.
+        return bool(any(cues[:2]) and sum(
+            e['label']=='quest' and e['source']=='reference' and distance(scene.layout,e['layout']) <= 42
+            for e in self.items) >= 3)
+
+    def add(self, scene, label=None):
+        if scene.layout['veto'] and label=='quest':
+            return
+        prediction = label or scene.category
+        item = dict(layout=scene.layout,label=prediction,source=scene.source,manual=bool(label))
+        for i,e in enumerate(self.items):
+            if distance(e['layout'],scene.layout) <= 6 and e['layout']['rows'][:3] == scene.layout['rows'][:3]:
+                if label or (not e['manual'] and scene.source=='reference' and e['source']!='reference'):
+                    self.items.pop(i)
+                    break
+                return
+        same = [i for i,e in enumerate(self.items) if e['label']==prediction and e['manual']==bool(label)]
+        if len(same)>= (50 if label else 120):
+            self.items.pop(same[0])
+        self.items.append(item)
+        self.save()
+
+    def save(self):
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.NamedTemporaryFile('w',dir=self.path.parent,delete=False) as f:
+            json.dump(self.items,f,separators=(',',':'))
+        os.replace(f.name,self.path)
+
+
+class Stable:
+    def __init__(self):
+        self.last = self.spoken = None
+        self.misses = 0
+
+    @staticmethod
+    def same(a,b):
+        if not a or not b or a.npc!=b.npc or a.category!=b.category or distance(a.layout,b.layout)>42:
+            return False
+        return a.text==b.text or SequenceMatcher(None,a.text,b.text).ratio()>.94
+
+    def update(self,scene,manual=False):
+        stable = manual or self.same(scene,self.last)
+        self.last = scene
+        self.misses = 0 if scene and scene.text else self.misses+1
+        if self.misses>=2:
+            self.spoken = None
+        return bool(scene and stable), bool(scene and (manual or not self.same(scene,self.spoken)))
