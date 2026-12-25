@@ -97,10 +97,10 @@ class Pipeline:
                     except Empty:
                         break
 
-    def submit(self, text, sid, speed, mode=None, register='Balanced', strength=1., role=None):
+    def submit(self, text, sid, speed, mode=None, register='Balanced', strength=1., role=None, on_play=None):
         with self.lock:
             try:
-                self.jobs.put_nowait((self.serial, text, sid, speed, mode, register, strength, role))
+                self.jobs.put_nowait((self.serial, text, sid, speed, mode, register, strength, role, on_play))
                 return True
             except Full:
                 self.notify('Queue full. Use Stop to clear it, then read again.')
@@ -109,17 +109,17 @@ class Pipeline:
     def prime(self, engine):
         return self.submit('',0,1.,role={'prime':True,'engine':engine})
 
-    def enqueue(self, serial, path, speaker):
+    def enqueue(self, serial, path, speaker, on_play=None):
         while serial == self.serial:
             try:
-                self.audio.put((serial,path,speaker),timeout=.1)
+                self.audio.put((serial,path,speaker,on_play),timeout=.1)
                 return
             except Full:
                 pass
 
     def produce(self):
         while True:
-            serial, text, sid, speed, mode, register, strength, role = self.jobs.get()
+            serial, text, sid, speed, mode, register, strength, role, on_play = self.jobs.get()
             try:
                 if serial!=self.serial:
                     continue
@@ -139,7 +139,7 @@ class Pipeline:
                         if role.get('engine') in ('Live','Buffered'):
                             job['engine'] = role['engine']
                             path = self.studio.make(job,lambda:serial!=self.serial,
-                                lambda stream:self.enqueue(serial,stream,job['actor']))
+                                lambda stream:self.enqueue(serial,stream,job['actor'],on_play))
                         else:
                             path = self.studio.make(job,lambda:serial!=self.serial)
                     else:
@@ -147,19 +147,25 @@ class Pipeline:
                         path = (self.engine.make(part,sid,rate,gain,gap) if mode else
                                 self.engine.make(part,sid,rate))
                     if path is not None:
-                        self.enqueue(serial,path,job['actor'] if role else sid)
+                        self.enqueue(serial,path,job['actor'] if role else sid,on_play)
+                    on_play = None
             except Exception as exc:
                 if serial == self.serial:
                     self.notify('Voice error — ' + str(exc))
 
     def consume(self):
         while True:
-            serial, path, sid = self.audio.get()
+            serial, path, sid, on_play = self.audio.get()
             if serial == self.serial:
                 try:
-                    self.play(path, sid, lambda: serial != self.serial, self.paused)
+                    args = (path, sid, lambda: serial != self.serial, self.paused)
+                    if on_play:
+                        self.play(*args, on_play=on_play)
+                    else:
+                        self.play(*args)
                 except Exception as exc:
-                    self.notify('Playback error — ' + str(exc))
+                    if serial == self.serial:
+                        self.notify('Playback error — ' + str(exc))
 
 
 def speaker_name(text):

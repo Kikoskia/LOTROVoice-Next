@@ -60,7 +60,7 @@ def from_wav(path):
     return stream
 
 
-def play(stream, volume, cancelled, paused, output=-1):
+def play(stream, volume, cancelled, paused, output=-1, on_play=None):
     """Keep every buffer pinned until waveOut signals WHDR_DONE, including on Stop."""
     import numpy as np
     mm = c.WinDLL('winmm')
@@ -95,6 +95,9 @@ def play(stream, volume, cancelled, paused, output=-1):
             check(mm.waveOutPrepareHeader(device,c.byref(h),size))
             pending.append((h,scaled))
             check(mm.waveOutWrite(device,c.byref(h),size))
+            if on_play:
+                on_play()
+                on_play = None
     finally:
         mm.waveOutReset(device)
         for h,_ in pending:

@@ -1,4 +1,4 @@
-# LOTRO Voice Next — Windows community preview 0.6
+# LOTRO Voice Next — Windows community preview 0.6.1
 
 Read English quest dialogue aloud with 28 local English Kokoro voices and 183 two-voice blends. Choose a narrator, cast individual characters and adjust the pace or pronunciation. No login, subscription, cloud speech service or earlier LOTROVoice installation is needed.
 
@@ -27,6 +27,18 @@ Use a windowed or borderless English client and close other quest readers. **Get
 - While enabled, the app processes visible pixels within the foreground LOTRO client in memory. It masks the default lower-left chat area and bottom strip before OCR. Moved chat and overlays may still be visible. Pause before displaying private information. No microphone or system audio is captured. Scanning sends no data out.
 - The file `learning/layouts-v1.json` under the app data folder contains normalized row and control rectangles, scale, aspect ratio, flags, source category and labels. No screenshot, transcript or NPC name goes into it. A rolling limit of 120 automatic and 50 corrected examples per class keeps at most 510. Corrections influence closely matching layouts immediately. Three nearby reference-confirmed layouts can help recognize a partly obscured quest. This is a small local nearest-neighbour classifier for screen layouts. Voice models stay unchanged. Cast settings, the speech cache and `reference.db` are separate. Close the app to remove the optional reference file.
 - This experimental detector can miss short or fast-changing pages, read unrelated text, pick a wrong speaker or repeat a line after scrolling. It targets quest panels. Ambient speech bubbles, books and cinematics have no dedicated support. Keep other overlays hidden and switch to the manual fallback as needed.
+
+### Check collection while playing
+
+The **Learn** tab shows scans, verified saves, total layouts, accepted speech requests, audio starts and errors. A scan may reuse a confirmed unchanged frame for up to 2.5 seconds. The first two observations of a dialogue are read independently. Repeated examples are deduplicated. Each new layout write is checked by reading the file back. When scrolling through a named speaker's text, an exact overlap of eight or more words can be skipped.
+
+During learning, `learning/session.json` contains the current or most recent session's aggregate counters, heartbeat, timing medians and health warnings. It has no speaker names, images, OCR text or gameplay history. The heartbeat refreshes about every four seconds. Switching to another app puts the scanner in waiting mode. **Clear all** removes both the diagrams and session report. Read only does not start a new report.
+
+- **Scans** with no new saves can mean a known layout, an empty scene, an unsupported window or an unstable panel. Try leaving a quest open for a couple of seconds.
+- **Verified saves** includes corrections and removals. The total can differ from the number of stored layouts.
+- **Queued** counts accepted requests. **Started** means the first buffer or clip was accepted by Windows. It cannot establish audibility. The reported playback time starts when a page is accepted for narration, excluding OCR.
+- If scanning stalls or repeats errors, check windowed mode, OCR availability and the active window. A long streak without readable text can also occur in cinematics. Low disk space or a damaged layout file can prevent learning. A damaged file is left in place until you choose **Clear all**.
+- Ctrl+Shift+F9 with no region set starts hands-free read-only mode. Use **End** on Learn to stop it.
 
 ## Manual fallback
 

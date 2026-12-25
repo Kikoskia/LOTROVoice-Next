@@ -4,8 +4,7 @@ from difflib import SequenceMatcher
 from statistics import median
 import json
 import re
-import os
-import tempfile
+from health import replace_json
 
 from dialogue import clean, speaker_name
 import quest_index
@@ -86,6 +85,7 @@ def detect(boxes, size, reference=None, target=''):
     levels = [a for a in lines if re.match(r'q[uwv]est leve[lie]', title(a.text))]
     rewards = [a for a in lines if re.match(r'^(quest )?rewards?$', title(a.text))]
     blocked = [a for a in lines if BLOCK.search(a.text)]
+    hazards = blocked + [a for a in lines if CHAT.search(a.text) and not NAME.match(a.text) and not META.match(a.text)]
     candidates = []
     for start in lines:
         if not prose(start.text):
@@ -113,7 +113,7 @@ def detect(boxes, size, reference=None, target=''):
         if side and any(abs(a.x-side.x)<4*h and 0<a.y-side.y<32*h for a in rewards):
             level = True
         excluded = any(x-3*h < a.x < right and y-9*h < a.y < end+7*h
-                       for a in blocked + [a for a in lines if CHAT.search(a.text) and not NAME.match(a.text) and not META.match(a.text)])
+                       for a in hazards)
         if excluded:
             continue
         text = clean('\n'.join(a.text for a in group))
@@ -146,7 +146,7 @@ def detect(boxes, size, reference=None, target=''):
         if strong or speaker or side_on or level or named or button or (len(group)>=2 and not blocked):
             shape = layout(group,flags,nearby+([side] if side else []),False)
             source = 'reference' if speaker else 'controls' if strong else 'candidate'
-            return Scene(fixed, speaker or speaker_name(target) or name,
+            return Scene(fixed, speaker or name or speaker_name(target),
                          'quest' if speaker or strong else 'uncertain',shape,source)
     if blocked:
         a = blocked[0]
@@ -165,11 +165,50 @@ def distance(a,b):
             min(15,abs(len(a['rows'])-len(b['rows']))*3))
 
 
+def valid_item(item):
+    if not isinstance(item,dict) or set(item)!={'layout','label','source','manual'}:
+        return False
+    data = item['layout']
+    if (item['label'] not in LABELS or type(item['manual'])!=bool or
+        item['source'] not in ('reference','candidate','controls','interface') or
+        not isinstance(data,dict) or set(data)!={'rows','marks','cues','veto','scale','aspect'}):
+        return False
+    binary = lambda x: type(x)==int and x in (0,1)
+    if not (binary(data['veto']) and isinstance(data['cues'],list) and
+            len(data['cues'])==5 and all(map(binary,data['cues']))):
+        return False
+    if any(type(data[k])!=int or not 0<data[k]<=10000 for k in ('aspect','scale')):
+        return False
+    for field,low,high in [('rows',1,36),('marks',0,5)]:
+        rects = data[field]
+        if not isinstance(rects,list) or not low<=len(rects)<=high:
+            return False
+        for rect in rects:
+            if not isinstance(rect,list) or len(rect)!=4 or not all(type(n)==int and -100<n<1100 for n in rect):
+                return False
+    return True
+
+
+def continuation(before,scene):
+    """Remove only a clear, long word-for-word overlap on the same NPC's scroll."""
+    if not before or not scene.npc or before.npc!=scene.npc:
+        return scene.text
+    a,b = before.text.split(),scene.text.split()
+    for overlap in range(min(len(a),len(b)),7,-1):
+        if a[-overlap:]==b[:overlap]:
+            return ' '.join(b[overlap:])
+    return scene.text
+
+
 class Memory:
     """Bounded nearest-neighbour model. Explicit corrections outrank inferred labels."""
     def __init__(self,path):
         self.path = path
+        if path.exists() and path.stat().st_size>2_000_000:
+            raise ValueError('Invalid layout file size')
         self.items = json.loads(path.read_text('utf8')) if path.exists() else []
+        if not isinstance(self.items,list) or len(self.items)>510 or not all(map(valid_item,self.items)):
+            raise ValueError('Invalid layout data')
 
     def decide(self, scene):
         if scene.layout['veto']:
@@ -186,34 +225,48 @@ class Memory:
             e['label']=='quest' and e['source']=='reference' and distance(scene.layout,e['layout']) <= 42
             for e in self.items) >= 3)
 
-    def add(self, scene, label=None):
+    def add(self, scene, label=None, replace=None):
+        items = self.items.copy()
+        if replace is not None:
+            items.pop(replace)
+        if label=='quest' and not any(scene.layout['cues']) and scene.source!='reference':
+            return False
         if scene.layout['veto'] and label=='quest':
-            return
+            return False
         prediction = label or scene.category
         item = dict(layout=scene.layout,label=prediction,source=scene.source,manual=bool(label))
-        for i,e in enumerate(self.items):
-            if distance(e['layout'],scene.layout) <= 6 and e['layout']['rows'][:3] == scene.layout['rows'][:3]:
+        if not valid_item(item):
+            return False
+        for i,e in enumerate(items):
+            a,b = e['layout'],scene.layout
+            if (distance(a,b)<=10 and len(a['rows'])==len(b['rows']) and
+                all(abs(m-n)<=5 for row,other in zip(a['rows'],b['rows']) for m,n in zip(row,other))):
                 if label or (not e['manual'] and scene.source=='reference' and e['source']!='reference'):
-                    self.items.pop(i)
+                    items.pop(i)
                     break
-                return
-        same = [i for i,e in enumerate(self.items) if e['label']==prediction and e['manual']==bool(label)]
+                return False
+        same = [i for i,e in enumerate(items) if e['label']==prediction and e['manual']==bool(label)]
         if len(same)>= (50 if label else 120):
-            self.items.pop(same[0])
-        self.items.append(item)
-        self.save()
+            items.pop(same[0])
+        items.append(item)
+        self.commit(items)
+        return True
 
-    def save(self):
-        self.path.parent.mkdir(parents=True,exist_ok=True)
-        with tempfile.NamedTemporaryFile('w',dir=self.path.parent,delete=False) as f:
-            json.dump(self.items,f,separators=(',',':'))
-        os.replace(f.name,self.path)
+    def delete(self,index):
+        items = self.items.copy()
+        items.pop(index)
+        self.commit(items)
+
+    def commit(self,items):
+        replace_json(self.path,items,verify=True)
+        self.items = items
 
 
 class Stable:
     def __init__(self):
         self.last = self.spoken = None
         self.misses = 0
+        self.recent = []
 
     @staticmethod
     def same(a,b):
@@ -221,10 +274,16 @@ class Stable:
             return False
         return a.text==b.text or SequenceMatcher(None,a.text,b.text).ratio()>.94
 
-    def update(self,scene,manual=False):
+    def accepted(self,scene,now):
+        self.spoken = scene
+        self.recent = [(t,s) for t,s in self.recent[-5:] if now-t<7]+[(now,scene)]
+
+    def update(self,scene,manual=False,now=0):
         stable = manual or self.same(scene,self.last)
         self.last = scene
         self.misses = 0 if scene and scene.text else self.misses+1
         if self.misses>=2:
             self.spoken = None
-        return bool(scene and stable), bool(scene and (manual or not self.same(scene,self.spoken)))
+        duplicate = (self.same(scene,self.spoken) or any(
+            now-t<7 and s.npc==scene.npc and s.text==scene.text for t,s in self.recent)) if scene else False
+        return bool(scene and stable), bool(scene and (manual or not duplicate))
