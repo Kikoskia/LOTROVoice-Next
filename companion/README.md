@@ -4,7 +4,7 @@ Read English quest dialogue aloud with 28 local English Kokoro voices and 183 tw
 
 ## Listen before installing
 
-Download **LOTROVoice-Listening-Room.zip** from [Releases](https://github.com/Kikoskia/LOTROVoice-Next/releases). Extract the entire folder and open **Listen.html** in a browser. The page works offline. Start with **Scenes** for 28 performances, then **Same voice** to compare nine deliveries of the same passage. **Originals** and **Blends** use a common line for 211 profile comparisons. Play one, choose **Pin A**, play a second, then switch between **Play A** and **Play B**. Each track is also an ordinary WAV file.
+For a quick listen, play **LOTROVoice-12-scenes.wav**. For the full set, download **LOTROVoice-Listening-Room.zip** from [Releases](https://github.com/Kikoskia/LOTROVoice-Next/releases). Extract the entire folder and open **Listen.html** in a browser. The page works offline. Start with **Scenes** for 28 performances, then **Same voice** to compare nine deliveries of the same passage. **Originals** and **Blends** use a common line for 211 profile comparisons. Play one, choose **Pin A**, play a second, then switch between **Play A** and **Play B**. Each track is also an ordinary WAV file.
 
 ## First launch
 
@@ -58,7 +58,7 @@ Use **Pronunciation** to enter one substitution per line, for example `Aelwyn = 
 
 ## Development and attribution
 
-Run `python -m unittest discover -v` in this folder for the logic suite. On a clean Windows machine, `Start LOTRO Voice.cmd --check` installs the same runtime, opens the interface hidden, tests Windows OCR on generated text and renders four original voice samples. This downloads the model into a separate test directory. The live game and speakers still need human testing. For the full audition library use `python gallery.py 0 1` followed by `python gallery.py assemble` with dependencies installed. This takes several minutes. The release workflow renders the same set across four runners, checks signal levels, rates, duration, file counts and duplicates, and packages the listening page.
+Run `python -m unittest discover -v` in this folder for the logic suite. On a clean Windows machine, `Start LOTRO Voice.cmd --check` installs the same runtime, opens the interface hidden, tests Windows OCR on generated text and renders four original voice samples. This downloads the model into a separate test directory. The live game and speakers still need human testing. For the full audition library use `python gallery.py 0 1` followed by `python gallery.py assemble` with dependencies installed. This takes several minutes. The release workflow renders the same set across four runners, checks signal levels, rates, duration, file counts and duplicates, and packages the listening page. Before publishing it transcribes just these original lines with a separate Parakeet recognizer. The test compares lowercase words with punctuation removed. A difference can originate in either model. Repeating the same comparison line makes the overall score optimistic for unfamiliar text. Review the Scene score separately. The recognizer is for developers only. It never runs in the companion.
 
 This folder contains independently authored code under the [MIT license](LICENSE). The sibling legacy project and experimental Qwen work have separate histories and are excluded from the Windows ZIP. Credit to moveit124, ils94, and the LOTRO plugin community for pioneering this workflow. No game assets or game dialogue are included.
 

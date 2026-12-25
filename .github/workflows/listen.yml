@@ -6,9 +6,6 @@ on:
         description: Windows companion workflow run containing the listening-room artifact
         required: true
         type: string
-  push:
-    branches: [development/ensemble]
-    paths: ['companion/intelligibility.py']
 permissions:
   contents: read
   actions: read
@@ -23,7 +20,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.run_id || '51768058247' }}
+          run-id: ${{ inputs.run_id }}
           name: listening-room
           path: companion
       - uses: actions/setup-python@v5

@@ -6,7 +6,7 @@ A free Windows companion that reads visible English quest dialogue aloud in *The
 
 ## Hear it first
 
-Extract **LOTROVoice-Listening-Room.zip** and open **Listen.html**. Compare 28 original character scenes, nine deliveries by one speaker and a common line spoken by all 211 profiles. Pin one performance and switch between two recordings. The gallery works offline and includes 248 WAV files.
+For a quick listen, try **LOTROVoice-12-scenes.wav**. For the full library, extract **LOTROVoice-Listening-Room.zip** and open **Listen.html**. Compare 28 original character scenes, nine deliveries by one speaker and a common line spoken by all 211 profiles. Pin one performance and switch between two recordings. The gallery works offline and includes 248 WAV files.
 
 ## Play with a consistent cast
 

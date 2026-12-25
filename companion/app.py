@@ -83,8 +83,8 @@ class App:
         self.refresh()
         threading.Thread(target=self.listen,daemon=True).start()
         root.protocol('WM_DELETE_WINDOW', self.close)
-        root.after(55, self.tick)
-        root.after(900, self.scan)
+        self.tick_id = root.after(55, self.tick)
+        self.scan_id = root.after(900, self.scan)
 
     def build(self):
         r = self.root
@@ -560,7 +560,7 @@ class App:
     def scan(self):
         if self.automatic.get() and screen.game():
             self.capture(False)
-        self.root.after(850,self.scan)
+        self.scan_id = self.root.after(850,self.scan)
 
     def listen(self):
         for vk in range(117,122):
@@ -609,11 +609,13 @@ class App:
                 if manual:
                     self.stop()
                 self.say(text,sid,register,mode)
-        self.root.after(55,self.tick)
+        self.tick_id = self.root.after(55,self.tick)
 
     def close(self):
         self.stop()
         self.save()
+        self.root.after_cancel(self.tick_id)
+        self.root.after_cancel(self.scan_id)
         self.root.destroy()
 
 

@@ -91,8 +91,37 @@ jobs:
           path: companion/LOTROVoice-Listening-Room.zip
           if-no-files-found: error
 
+  intelligibility:
+    needs: listen
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: listening-room
+          path: companion
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recognize public auditions and compare against the script
+        working-directory: companion
+        run: |
+          python -m pip install --only-binary :all: numpy==2.5.5 sherpa-onnx==1.13.8 sherpa-onnx-core==1.13.8
+          if ($LASTEXITCODE -ne 0) { throw 'Missing recognizer runtime' }
+          python intelligibility.py
+      - name: Build a single-track sampler
+        working-directory: companion
+        run: python sampler.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: short-sampler
+          path: companion/LOTROVoice-12-scenes.wav
+          if-no-files-found: error
   preview:
-    needs: [verify, listen]
+    needs: [verify, listen, intelligibility]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,6 +132,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: listening-room
+      - uses: actions/download-artifact@v4
+        with:
+          name: short-sampler
       - name: Publish the cast and performance preview
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,8 +144,8 @@ jobs:
           if gh release view v0.3.0-preview.1 >/dev/null 2>&1; then exit 0; fi
           unzip -tq LOTROVoice-Next-Windows.zip
           unzip -tq LOTROVoice-Listening-Room.zip
-          sha256sum *.zip > SHA256SUMS.txt
+          sha256sum *.zip *.wav > SHA256SUMS.txt
           gh release create v0.3.0-preview.1 --target "$GITHUB_SHA" --prerelease \
             --title "LOTRO Voice Next 0.3 • The listening room" \
-            --notes "Listen first. Extract LOTROVoice-Listening-Room.zip and open Listen.html for 248 local recordings, voice comparisons and original scenes. For the Windows companion, extract LOTROVoice-Next-Windows.zip and open Start LOTRO Voice.cmd. Download voices in the app if needed. Existing 0.2 users can reuse their settings and model. This preview includes persistent casting, optional name OCR, a cast editor, 28 English voices and 183 two-voice blends. Delivery controls shape timing and volume. The unsigned Windows x64 build needs English OCR. Real quest recognition, gameplay performance and acting quality still need listener testing. Read the companion guide on the main branch for shortcuts and privacy." \
-            LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip SHA256SUMS.txt
+            --notes "Try LOTROVoice-12-scenes.wav to hear twelve performances in one file. Extract LOTROVoice-Listening-Room.zip and open Listen.html for 248 local recordings, voice comparisons and original scenes. For the Windows companion, extract LOTROVoice-Next-Windows.zip and open Start LOTRO Voice.cmd. Download voices in the app if needed. Existing 0.2 users can reuse their settings and model. This preview includes persistent casting, optional name OCR, a cast editor, 28 English voices and 183 two-voice blends. Delivery controls shape timing and volume. The unsigned Windows x64 build needs English OCR. Real quest recognition, gameplay performance and acting quality still need listener testing. Read the companion guide on the main branch for shortcuts and privacy." \
+            LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip LOTROVoice-12-scenes.wav SHA256SUMS.txt
