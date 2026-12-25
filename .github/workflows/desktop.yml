@@ -1,7 +1,7 @@
 name: Windows companion
 on:
   push:
-    branches: [development/neural-next, development/ensemble, main]
+    branches: [development/neural-next, development/ensemble, development/acting, main]
     paths: ['companion/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
@@ -26,7 +26,10 @@ jobs:
           if ((Get-ChildItem auditions -Filter *.wav).Count -ne 4) { throw 'Missing audio' }
       - name: Package verified sources only
         run: |
-          $files = @('ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
+          Copy-Item -LiteralPath "$env:LOCALAPPDATA\LOTRO Voice Next\tools\uv.exe" -Destination uv.exe
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/astral-sh/uv/0.14.0/LICENSE-MIT' -OutFile uv-LICENSE.txt
+          if ((Get-FileHash uv-LICENSE.txt).Hash -ne '1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3') { throw 'Unexpected uv license' }
+          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'
@@ -34,11 +37,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Package syntax check failed' }
           python -m unittest discover -v
           if ($LASTEXITCODE -ne 0) { throw 'Package tests failed' }
+      - name: Build and test the per-user installer
+        run: |
+          $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path -LiteralPath $compiler)) {
+            choco install innosetup --yes --no-progress
+            $compiler = (Get-ChildItem ([Environment]::GetFolderPath('ProgramFilesX86')) -Filter 'Inno Setup*' -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName + '\ISCC.exe'
+          }
+          & $compiler /Qp setup.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compile failed' }
+          $target = Join-Path $env:RUNNER_TEMP 'VoiceInstall'
+          $process = Start-Process -FilePath '.\LOTROVoice-Next-Setup.exe' -WindowStyle Hidden -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$target"
+          if ($process.ExitCode -ne 0) { throw 'Installer failed' }
+          foreach ($name in 'Start LOTRO Voice.cmd','uv.exe','uv-LICENSE.txt','app.py','acting_worker.py','studio_setup.py') {
+            if (!(Test-Path -LiteralPath (Join-Path $target $name))) { throw "Missing $name" }
+          }
+          & "$target\uv.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled uv is unavailable' }
       - uses: actions/upload-artifact@v4
         with:
           name: community-preview
           path: |
             companion/LOTROVoice-Next-Windows.zip
+            companion/LOTROVoice-Next-Setup.exe
 
   samples:
     if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.3]')
@@ -149,3 +170,33 @@ jobs:
             --title "LOTRO Voice Next 0.3 • The listening room" \
             --notes "Try LOTROVoice-12-scenes.wav to hear twelve performances in one file. Extract LOTROVoice-Listening-Room.zip and open Listen.html for 248 local recordings, voice comparisons and original scenes. For the Windows companion, extract LOTROVoice-Next-Windows.zip and open Start LOTRO Voice.cmd. Download voices in the app if needed. Existing 0.2 users can reuse their settings and model. This preview includes persistent casting, optional name OCR, a cast editor, 28 English voices and 183 two-voice blends. Delivery controls shape timing and volume. The unsigned Windows x64 build needs English OCR. Real quest recognition, gameplay performance and acting quality still need listener testing. Read the companion guide on the main branch for shortcuts and privacy." \
             LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip LOTROVoice-12-scenes.wav SHA256SUMS.txt
+
+  studio-release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.4]')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: community-preview
+          path: dist
+      - name: Publish the Windows Studio preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if gh release view v0.4.0-preview.1 >/dev/null 2>&1; then exit 0; fi
+          cp samples/LOTROVoice-Studio.mp3 dist/
+          cd dist
+          unzip -tq LOTROVoice-Next-Windows.zip
+          sha256sum *.zip *.exe *.mp3 > SHA256SUMS.txt
+          gh release create v0.4.0-preview.1 --target "$GITHUB_SHA" --prerelease \
+            --title "LOTRO Voice Next 0.4 • Studio" \
+            --notes "Listen to LOTROVoice-Studio.mp3 first. Choose the unsigned per-user Windows x64 installer or the portable ZIP. Launch LOTRO Voice Next, approve first-run setup and download the Standard voices. The optional Acting tab uses Qwen3-TTS CustomVoice locally with NVIDIA CUDA. Allow about 8 GB in additional downloads, 25 GB of free disk and 6 GB of available VRAM. Try Play take and Another take, save a character and choose Saved only. New Studio lines may take much longer to generate than to play. Use Standard for speed. Languages, accents and emotion can vary. This preview still needs live gameplay testing. See the companion guide for installation, privacy and shortcuts." \
+            LOTROVoice-Next-Setup.exe LOTROVoice-Next-Windows.zip LOTROVoice-Studio.mp3 SHA256SUMS.txt

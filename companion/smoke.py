@@ -15,11 +15,16 @@ ui = app.App(root)
 ui.speaker.set("Strider")
 ui.lookup()
 assert ui.role.get() == 'Ranger'
+assert ui.actors['role'].get() == 'Ranger'
+ui.actors['actor'].set('Aiden')
+ui.actors['mode'].set('Hushed')
+ui.save_actor()
 ui.selected.set('George + Lewis')
 ui.mode.set('Hushed')
 ui.bind()
 ui.speaker.set("Aragorn")
 ui.lookup()
+assert ui.actors['actor'].get() == 'Aiden' and ui.actors['mode'].get() == 'Hushed'
 assert ui.selected.get() == 'George + Lewis' and ui.mode.get() == 'Hushed'
 ui.roster.selection_set(ui.roster.get_children()[0])
 ui.pin()
@@ -31,7 +36,7 @@ ui.scene.set('Scout')
 ui.choose_scene()
 assert ui.mode.get() == 'Urgent'
 ui.bind(True)
-assert not ui.prefs.get('assignments')
+assert not ui.prefs.get('assignments') and not ui.prefs.get('studio_cast')
 ui.speaker.set('')
 ui.lookup()
 root.update()

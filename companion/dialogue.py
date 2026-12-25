@@ -75,7 +75,8 @@ class StableText:
 
 class Pipeline:
     """One synthesis worker and a small playback buffer. Stop invalidates both."""
-    def __init__(self, engine, play, notify):
+    def __init__(self, engine, play, notify, studio=None):
+        self.studio = studio
         self.jobs = Queue(5)
         self.audio = Queue(3)
         self.serial = 0
@@ -96,10 +97,10 @@ class Pipeline:
                     except Empty:
                         break
 
-    def submit(self, text, sid, speed, mode=None, register='Balanced', strength=1.):
+    def submit(self, text, sid, speed, mode=None, register='Balanced', strength=1., role=None):
         with self.lock:
             try:
-                self.jobs.put_nowait((self.serial, text, sid, speed, mode, register, strength))
+                self.jobs.put_nowait((self.serial, text, sid, speed, mode, register, strength, role))
                 return True
             except Full:
                 self.notify('Queue full. Use Stop to clear it, then read again.')
@@ -107,23 +108,32 @@ class Pipeline:
 
     def produce(self):
         while True:
-            serial, text, sid, speed, mode, register, strength = self.jobs.get()
+            serial, text, sid, speed, mode, register, strength, role = self.jobs.get()
             try:
-                plan = (direct(text,speed,mode,register,strength) if mode else
-                        ((part,speed,1.,0,'') for part in segments(text)))
-                for part, rate, gain, gap, mood in plan:
+                if role:
+                    import direction
+                    plan = direction.plan(text,role,speed,register,strength)
+                else:
+                    plan = (direct(text,speed,mode,register,strength) if mode else
+                            ((part,speed,1.,0,'') for part in segments(text)))
+                for job in plan:
                     if serial != self.serial:
                         break
-                    path = (self.engine.make(part,sid,rate,gain,gap) if mode else
-                            self.engine.make(part,sid,rate))
+                    if role:
+                        path = self.studio.make(job, lambda: serial != self.serial)
+                    else:
+                        part, rate, gain, gap, mood = job
+                        path = (self.engine.make(part,sid,rate,gain,gap) if mode else
+                                self.engine.make(part,sid,rate))
                     while serial == self.serial:
                         try:
-                            self.audio.put((serial, path, sid), timeout=.1)
+                            self.audio.put((serial, path, job['actor'] if role else sid), timeout=.1)
                             break
                         except Full:
                             pass
             except Exception as exc:
-                self.notify('Voice error — ' + str(exc))
+                if serial == self.serial:
+                    self.notify('Voice error — ' + str(exc))
 
     def consume(self):
         while True:
