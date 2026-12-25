@@ -4,20 +4,28 @@ A free Windows companion that reads visible English quest dialogue aloud in *The
 
 **[Download the community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Installation and keyboard guide](companion/README.md) · [MIT-licensed companion](companion/)**
 
-## Hear it first
+## Listen to Studio
 
-For a quick listen, try **LOTROVoice-12-scenes.wav**. For the full library, extract **LOTROVoice-Listening-Room.zip** and open **Listen.html**. Compare 28 original character scenes, nine deliveries by one speaker and a common line spoken by all 211 profiles. Pin one performance and switch between two recordings. The gallery works offline and includes 248 WAV files.
+[Play the 58-second MP3](https://raw.githubusercontent.com/Kikoskia/LOTROVoice-Next/main/samples/LOTROVoice-Studio.mp3) · [Track list and test notes](samples/)
+
+The first six takes use the same words and voice. Listen for changes in breath, timing and emphasis, then compare ten original scenes across the cast. Some directions work better than others.
+
+The **Acting** tab adds optional Qwen3-TTS CustomVoice on NVIDIA GPUs. Choose from nine speakers, direct the emotion and character, try another take and save your choice for that NPC. **Saved only** keeps faster Standard voices for everyone else. Uncached Studio speech can take much longer to render than to play. [Read the requirements](companion/README.md#studio-acting-on-nvidia-gpus).
+
+## Explore the Standard voices
+
+From the [0.3 listening room](https://github.com/Kikoskia/LOTROVoice-Next/releases/tag/v0.3.0-preview.1), try **LOTROVoice-12-scenes.wav**. For the full library, extract **LOTROVoice-Listening-Room.zip** and open **Listen.html**. Compare 28 original character scenes, nine deliveries by one speaker and a common line spoken by all 211 profiles. Pin one performance and switch between two recordings. The gallery works offline and includes 248 WAV files.
 
 ## Play with a consistent cast
 
-Extract **LOTROVoice-Next-Windows.zip**, launch **Start LOTRO Voice.cmd**, approve setup and select **Download voices**. Existing users can reuse their model. See the [upgrade guide](companion/README.md#first-launch) before switching versions.
+Run **LOTROVoice-Next-Setup.exe** and open LOTRO Voice Next from Start, or extract **LOTROVoice-Next-Windows.zip** and launch **Start LOTRO Voice.cmd**. Approve setup and select **Download voices**. Existing users can reuse their model. See the [upgrade guide](companion/README.md#first-launch) before switching versions.
 
 - Assign a recurring voice automatically from 28 English Kokoro voices and 183 two-voice blends. Each blend combines learned styles before speech synthesis. Similar profiles can sound alike.
 - Pick a scene, adjust the pace, try a character register and save a performance. The Cast tab lets you find shared voices, change an assignment or pin a speaker.
 - Mark the dialogue with Ctrl+Shift+F7 twice. Select an optional name area with Ctrl+Shift+F6 twice, or use the name plugin. Press Ctrl+Shift+F8 to read. Ctrl+Shift+F10 stops speech.
 - Let punctuation and phrase cues shape pauses, speed and emphasis. The app preserves the wording apart from text cleanup and your pronunciation substitutions.
 
-This unsigned preview supports Windows x64 with English OCR. The Windows checks exercise a clean installation, UI interactions, text recognition and actual synthesis. Live gameplay, audio-device compatibility, name accuracy, performance and subjective delivery still need listener testing.
+This unsigned preview supports Windows x64 with English OCR. The Windows checks exercise a clean installation, UI interactions, text recognition and Standard synthesis. GPU testing is separate. Live gameplay, audio-device compatibility, name accuracy, performance and subjective delivery still need listener testing.
 
 ### Contributors
 
