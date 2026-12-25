@@ -1,0 +1,51 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LOTRO Voice Next · Listening room</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f3eb;color:#173936;font:16px/1.45 system-ui}header{background:#132f33;color:#faf5dc;padding:24px max(5%,calc((100% - 940px)/2))}
+h1{font:normal clamp(30px,5vw,48px) Georgia;margin:.1em 0 .2em}small{letter-spacing:.16em;font-size:12px;color:#ebc486}
+main{max-width:980px;padding:18px;margin:auto}button,select,input{font:inherit;border-radius:6px;border:1px solid #b3c5bb;padding:8px 12px;background:#fff;color:inherit;min-width:0}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{background:#225950;color:white}button:disabled{opacity:.45;cursor:default}audio{width:100%}section{display:flex;gap:8px;flex-wrap:wrap;align-items:center}input{flex:1;min-width:130px}
+article{border-bottom:1px solid #ced7cf;padding:10px 2px;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
+article.active{background:#fff9df}aside{position:sticky;top:0;background:#f5f3eb;border-bottom:1px solid #bacabf;padding:12px 0}
+p{margin:5px 0}#quote{font:20px/1.4 Georgia;min-height:32px}#list span{display:block;font-size:14px;color:#506865}#count{margin:14px 0 6px}
+</style>
+<header><small>LOTRO VOICE NEXT &nbsp; / &nbsp; 03</small><h1>The listening room</h1>211 profiles · 28 scenes · 9 delivery comparisons</header>
+<main><section><select id="category" aria-label="Listen by"><option>Scenes</option><option>Originals</option><option>Blends</option><option>Same voice</option><option>All</option></select>
+<select id="style" aria-label="Voice filter"><option>Any</option><option>Female</option><option>Male</option></select>
+<input id="search" type="search" placeholder="Find a voice, role or mood" aria-label="Find a voice, role or mood">
+<button id="shuffle">Surprise me</button></section>
+<aside><b id="name" aria-live="polite">Choose a performance</b><p id="quote">Select Same voice to compare nine readings of one passage.</p><audio id="player" controls preload="none"></audio>
+<section><button id="prev">Previous</button><button id="next">Next</button><button id="pin">Pin A</button><button id="compare" disabled>Play A</button><label><input id="continuous" type="checkbox" style="min-width:0"> Play through</label></section></aside>
+<p id="count" role="status"></p><div id="list"></div>
+<p>These are synthetic voices. Blends combine two source profiles. Direction adjusts timing and level. All clips are local. Keep the WAV files next to this page.</p></main>
+<script>
+const rows=/*CATALOGUE*/[], el=id=>document.getElementById(id), player=el('player');
+let view=[],now=null,pinned=null,other=null;
+function title(x){return x.name+' · '+x.role+' · '+x.mood}
+function play(x){
+ if(!x)return;
+ now=x;
+ el('name').textContent=title(x);el('quote').textContent=x.line;
+ player.src=x.file;player.play().catch(e=>{if(e.name!=='AbortError')el('quote').textContent='Extract the whole ZIP and open Listen.html alongside the WAV files.'});
+ for(const a of el('list').children)a.classList.toggle('active',a.dataset.file===x.file);
+ if(x!==pinned)other=x;
+ el('compare').textContent=now===pinned?'Play B':'Play A';el('compare').disabled=!pinned||!other;
+}
+function step(n){const i=view.indexOf(now);play(view[i<0?0:(i+n+view.length)%view.length])}
+function show(){
+ const cat=el('category').value,style=el('style').value,s=el('search').value.trim().toLowerCase();
+ view=rows.filter(x=>(cat==='All'||(cat==='Scenes'?!['Original','Blend','Same voice'].includes(x.role):cat===x.role||cat===x.role+'s'))&&(style==='Any'||x.style===style)&&title(x).toLowerCase().includes(s));
+ el('count').textContent=view.length+' recordings';el('list').replaceChildren();
+ for(const x of view){
+ let a=document.createElement('article'),b=document.createElement('button'),d=document.createElement('div'),detail=document.createElement('span');
+ a.dataset.file=x.file;a.classList.toggle('active',x===now);d.textContent=title(x);detail.textContent=x.line;d.append(detail);
+ b.textContent='Play';b.setAttribute('aria-label','Play '+title(x));b.onclick=()=>play(x);a.append(d,b);el('list').append(a)}
+}
+el('pin').onclick=()=>{if(now){pinned=now;other=null;el('pin').textContent='A · '+now.name+' · '+now.mood;el('compare').disabled=true}};
+el('compare').onclick=()=>play(now===pinned?other:pinned);
+el('prev').onclick=()=>step(-1);el('next').onclick=()=>step(1);
+el('shuffle').onclick=()=>play(view[Math.floor(Math.random()*view.length)]);
+for(const id of ['category','style','search'])el(id).oninput=show;
+player.onended=()=>{if(el('continuous').checked&&view.indexOf(now)<view.length-1)step(1)};
+show();
+</script></html>
