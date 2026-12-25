@@ -28,3 +28,8 @@ except RuntimeError as problem:
         raise
     print('Windows OCR language unavailable on this runner')
 audition(Path('check'), Path('auditions'))
+
+from voice import Engine, NAMES
+probe = Engine(Path('check'))
+for sid in [28, 129, len(NAMES)-1, 26]:
+    print('Checking', NAMES[sid], probe.make('We will keep the fire lit.', sid))
