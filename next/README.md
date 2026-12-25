@@ -35,6 +35,17 @@ Requires Python 3.11/3.12, an existing LOTROVoice installation and its plugin, a
 
 Run Prepare-Qwen-Voices.cmd --list for profile IDs. The same override can optionally specify a Kokoro voice ID and speed.
 
+## Quality and performance evaluation
+
+After installing the optional dependencies, run from the `next` directory:
+
+```powershell
+.\.venv\Scripts\python.exe benchmark_voices.py --backend kokoro --device cpu
+.\.venv\Scripts\python.exe benchmark_voices.py --backend qwen --device cuda
+```
+
+Each run writes original sample audio and a JSON report containing first-run, warmed, and cached synthesis times, audio durations and real-time factors. Qwen's first run may include reference creation and model swapping; GPU memory is reported as PyTorch peak allocated memory, not total system VRAM. Listen to the samples and compare with in-game FPS measurements before choosing a production default.
+
 ## Credits and rights
 The parent project is [moveit124/LOTROtoSpeech-moveit](https://github.com/moveit124/LOTROtoSpeech-moveit), described by its author as open to modification, and originally based on [ils94/LOTROToSpeech](https://github.com/ils94/LOTROToSpeech). Preserve prior attribution and history. The parent repository does not display a formal SPDX license; review all inherited code and asset permissions before distributable releases. No blanket license claim is made over inherited material.
 
