@@ -15,6 +15,12 @@ import threading
 import asyncio
 
 import voice
+from dialogue import speaker_name
+from collections import Counter
+from performance import MODES
+from scenes import SCENES, COMMON
+from ensemble import (REGISTERS, remember, forget as remove_voice, key_for,
+                      propose, suggest, valid)
 from dialogue import Pipeline, cast, clean, pronounce, identity, StableText, POOLS
 
 ROOT = Path(os.environ['LOCALAPPDATA']) / 'LOTRO Voice Next'
@@ -58,25 +64,41 @@ class App:
         self.speaker = tk.StringVar()
         self.selected = tk.StringVar(value=voice.NAMES[self.prefs.get('narrator', 26)])
         self.note = tk.StringVar()
-        self.readout = tk.StringVar(value='Ready to audition a voice')
+        self.readout = tk.StringVar(value='Enter a name and choose Look up. Use Suggest voice after changing the filters.')
         self.range_text = tk.StringVar(value='Area saved' if self.prefs.get('region') else 'Choose a text area in LOTRO')
+        self.mode = tk.StringVar(value='Follow dialogue')
+        self.register = tk.StringVar(value='Balanced')
+        self.intensity = tk.DoubleVar(value=self.prefs.get('intensity', 85))
+        self.lore = tk.BooleanVar(value=self.prefs.get('lore', True))
+        self.locked = tk.StringVar()
+        self.name_ocr = tk.BooleanVar(value=bool(self.prefs.get('name_region') and self.prefs.get('name_ocr',True)))
+        self.role = tk.StringVar(value='Any')
+        self.character_style = tk.StringVar(value='Any')
+        self.search = tk.StringVar()
+        self.scene = tk.StringVar(value='Comparison line')
+        self.summary = tk.StringVar()
+        self.cast_filter = tk.StringVar(value='Everyone')
+        self.try_history = []
         self.build()
         self.refresh()
         threading.Thread(target=self.listen,daemon=True).start()
         root.protocol('WM_DELETE_WINDOW', self.close)
-        root.after(55, self.tick)
-        root.after(900, self.scan)
+        self.tick_id = root.after(55, self.tick)
+        self.scan_id = root.after(900, self.scan)
 
     def build(self):
         r = self.root
         r.title('LOTRO Voice Next  •  Community preview')
-        r.geometry('780x710')
-        r.minsize(720, 685)
+        # Keep the audition and cast controls visible on short displays.
+        w,h = r.winfo_screenwidth(),r.winfo_screenheight()
+        r.tk.call('tk','scaling',min(float(r.tk.call('tk','scaling')),1.6,w/670,h/605))
+        r.geometry(f'{min(w-26,940)}x{min(h-82,830)}')
+        r.minsize(min(w-26,825), min(h-82,788))
         r.configure(bg=PAPER)
         style = ttk.Style()
         style.theme_use('clam')
         style.configure('.', font=('Segoe UI', 11), background=PAPER, foreground=INK)
-        style.configure('TButton', padding=(12, 8), background='#e4e9e2', borderwidth=0)
+        style.configure('TButton', padding=(10, 6), background='#e4e9e2', borderwidth=0)
         style.map('TButton', background=[('active', '#cfdbd4')])
         style.configure('Action.TButton', background='#236355', foreground='white')
         style.map('Action.TButton', background=[('active', '#174b40')])
@@ -85,12 +107,12 @@ class App:
         style.configure('TNotebook', borderwidth=0)
         style.configure('TCombobox', padding=5)
         style.configure('TEntry', padding=5)
-        top = tk.Frame(r, bg=BLUE, padx=24, pady=16)
+        top = tk.Frame(r, bg=BLUE, padx=24, pady=11)
         top.pack(fill='x')
         tk.Label(top, text='LOTRO Voice Next', fg=GOLD, bg=BLUE, font=('Georgia', 21)).pack(side='left')
         self.install = ttk.Button(top, command=self.download)
         self.install.pack(side='right')
-        bottom = tk.Frame(r, bg=BLUE, padx=22, pady=12)
+        bottom = tk.Frame(r, bg=BLUE, padx=22, pady=8)
         bottom.pack(side='bottom', fill='x')
         tk.Label(bottom, textvariable=self.note, fg='white', bg=BLUE, justify='left',
                  anchor='w', wraplength=665, font=('Segoe UI', 10)).pack(fill='x')
@@ -104,8 +126,9 @@ class App:
         ttk.Button(line, text='Replay', command=self.replay).pack(side='right', padx=(12,0))
         book = ttk.Notebook(r)
         book.pack(fill='both', expand=True, padx=22, pady=(16,0))
-        a, b, d = [ttk.Frame(book, padding=14) for _ in range(3)]
-        for frame, title in [(a,'Voices'),(b,'In game'),(d,'Pronunciation')]:
+        self.book = book
+        a,b,c,d = [ttk.Frame(book, padding=12) for _ in range(4)]
+        for frame, title in [(a,'Voices'),(c,'Cast'),(b,'In game'),(d,'Pronunciation')]:
             book.add(frame, text=title)
         def label(parent, title, head=False):
             ttk.Label(parent, text=title, wraplength=635, justify='left',
@@ -113,47 +136,100 @@ class App:
                 foreground=INK if head else MUTED).pack(anchor='w', pady=(7,4))
         def row(parent):
             box = ttk.Frame(parent)
-            box.pack(fill='x', pady=5)
+            box.pack(fill='x', pady=4)
             return box
-        label(a, 'Voice audition', True)
+        label(a, 'Audition a performance', True)
         box = row(a)
-        ttk.Combobox(box, values=voice.NAMES, state='readonly', textvariable=self.selected,
-                     width=15).pack(side='left')
-        ttk.Label(box, text='Pace').pack(side='left', padx=(15,5))
+        self.voice_menu = ttk.Combobox(box, values=voice.NAMES, state='readonly',
+                                      textvariable=self.selected, width=21, height=14)
+        self.voice_menu.pack(side='left')
+        ttk.Button(box, text='‹', width=3, command=lambda:self.step(-1)).pack(side='left',padx=4)
+        ttk.Button(box, text='›', width=3, command=lambda:self.step(1)).pack(side='left')
+        scenes = ['Comparison line'] + [s[0] for s in SCENES]
+        pick = ttk.Combobox(box, state='readonly', values=scenes, textvariable=self.scene, width=19)
+        pick.pack(side='right')
+        pick.bind('<<ComboboxSelected>>', self.choose_scene)
+        ttk.Label(box, text='Scene').pack(side='right',padx=5)
+        box = row(a)
+        ttk.Combobox(box, values=MODES, textvariable=self.mode, width=17,
+                     state='readonly').pack(side='left')
+        ttk.Label(box, text='Expression').pack(side='left', padx=(12,4))
+        ttk.Scale(box, from_=0, to=100, variable=self.intensity, length=85).pack(side='left')
+        ttk.Label(box, text='Pace').pack(side='left', padx=(12,4))
         self.pace = ttk.Label(box, width=6)
         self.pace.pack(side='right')
-        ttk.Scale(box, from_=.80, to=1.20, variable=self.speed,
+        ttk.Scale(box, from_=.8, to=1.2, variable=self.speed, length=80,
             command=lambda v:self.pace.configure(text=f'{float(v):.2f}x')).pack(side='left', expand=True, fill='x')
         self.pace.configure(text=f'{self.speed.get():.2f}x')
-        self.sample = tk.Text(a, height=4, wrap='word', padx=12, pady=9, font=('Georgia',12),
+        self.sample = tk.Text(a, width=36, height=2, wrap='word', padx=12, pady=8, font=('Georgia',12),
             bg='white', fg=INK, relief='flat', highlightthickness=1, highlightbackground='#bacac4')
-        self.sample.insert('1.0',voice.SAMPLES[0][1])
-        self.sample.pack(fill='both', expand=True, pady=5)
+        self.sample.insert('1.0', COMMON)
+        self.sample.pack(fill='both', expand=True, pady=4)
         box = row(a)
         ttk.Button(box, text='Play sample', style='Action.TButton', command=self.preview).pack(side='left')
-        ttk.Button(box, text='Use for unnamed dialogue', command=self.default).pack(side='left', padx=8)
-        label(a, 'Remember a character', True)
-        label(a, 'Enter a name or read a quest with the optional plugin. Choose a voice above and save it.')
+        ttk.Button(box, text='Set narrator', command=self.default).pack(side='left', padx=7)
+        ttk.Button(box, text='Compare another', command=self.compare).pack(side='right')
+        label(a, 'Cast a character', True)
         box = row(a)
-        ttk.Entry(box, textvariable=self.speaker).pack(side='left', expand=True, fill='x')
-        ttk.Button(box, text='Save voice', command=self.bind).pack(side='left', padx=7)
-        ttk.Button(box, text='Forget', command=lambda:self.bind(True)).pack(side='left')
-        ttk.Label(a, textvariable=self.readout, wraplength=620, foreground=MUTED).pack(anchor='w', pady=5)
+        entry = ttk.Entry(box, textvariable=self.speaker)
+        entry.pack(side='left', expand=True, fill='x')
+        entry.bind('<Return>',lambda event:self.lookup())
+        ttk.Button(box, text='Look up', command=self.lookup).pack(side='left', padx=6)
+        ttk.Button(box, text='Save voice', command=self.bind, style='Action.TButton').pack(side='left')
+        ttk.Button(box, text='Forget', command=lambda:self.bind(True)).pack(side='left',padx=(6,0))
+        box = row(a)
+        for var, values in [(self.role,list(POOLS)),(self.character_style,['Any','Male','Female']),
+                            (self.register,list(REGISTERS))]:
+            ttk.Combobox(box, values=values, textvariable=var, width=12,
+                         state='readonly').pack(side='left',padx=(0,6))
+        ttk.Button(box, text='Suggest voice', command=self.suggest_voice).pack(side='right')
+        ttk.Label(a, textvariable=self.readout, wraplength=635, foreground=MUTED).pack(anchor='w', pady=3)
+        label(c, 'Your cast', True)
+        label(c, 'Select a name to edit or audition it. Pin a speaker for quests where the target name is missing or wrong. A pin lasts until cleared or the app closes.')
+        box = row(c)
+        ttk.Entry(box, textvariable=self.search).pack(side='left',expand=True,fill='x')
+        ttk.Combobox(box, textvariable=self.cast_filter, values=['Everyone','Automatic','Manual','Shared'],
+                     width=12,state='readonly').pack(side='left',padx=8)
+        ttk.Label(box, textvariable=self.summary).pack(side='left')
+        box = row(c)
+        self.roster = ttk.Treeview(box, columns=('name','voice','role','source','uses'), show='headings',
+                                   height=6, selectmode='browse')
+        for col, title, width in zip(self.roster['columns'],('Character','Voice','Role','Choice','Uses'),(175,174,98,96,52)):
+            self.roster.heading(col,text=title)
+            self.roster.column(col,width=width,minwidth=40)
+        bar = ttk.Scrollbar(box, command=self.roster.yview)
+        self.roster.configure(yscrollcommand=bar.set)
+        bar.pack(side='right',fill='y')
+        self.roster.pack(fill='both',expand=True)
+        self.roster.bind('<Double-1>', self.open_entry)
+        self.roster.bind('<Return>', self.open_entry)
+        for value in (self.search,self.cast_filter):
+            value.trace_add('write', self.refresh_cast)
+        box = row(c)
+        ttk.Button(box,text='Edit or listen',command=self.open_entry).pack(side='left')
+        ttk.Button(box,text='Pin speaker',command=self.pin).pack(side='left',padx=8)
+        ttk.Button(box,text='Clear pin',command=lambda:self.pin(True)).pack(side='left')
+        ttk.Label(c,textvariable=self.locked,foreground='#236355').pack(anchor='w')
+        ttk.Checkbutton(c,text='Use lore suggestions and link known aliases for new casting',
+                        variable=self.lore,command=self.save).pack(anchor='w')
+        label(c, 'Uses counts saved names sharing the exact profile. Changing a suggestion only takes effect after Save voice. Select Shared to find repeats.')
+        self.refresh_cast()
         label(b,'Read the quest window',True)
         label(b,'Use windowed or borderless mode. Open a quest and point to the upper left of the dialogue text. Press Ctrl + Shift + F7. Point to the lower right of the text and press the same keys again. Exclude the title and buttons.')
         ttk.Label(b, textvariable=self.range_text, foreground='#236355').pack(anchor='w',pady=5)
         label(b,'Ctrl + Shift + F8 reads the selected area. F9 with the same modifiers toggles automatic reading. Ctrl + Shift + F10 stops playback.')
         ttk.Checkbutton(b, text='Read automatically while LOTRO is active', variable=self.automatic, command=self.reset).pack(anchor='w', pady=5)
-        label(b,'Automatic reading can also pick up unrelated text in this rectangle. It starts off each session.')
+        label(b,'Automatic reading starts off and can pick up unrelated text. For visible speaker names, use Ctrl + Shift + F6 twice on the name alone. Check the results on Cast.')
+        ttk.Checkbutton(b,text='Read the selected name area instead of the plugin',variable=self.name_ocr,command=self.reset).pack(anchor='w')
         label(b,'Automatic casting for named speakers',True)
         box = row(b)
         for var, choices in [(self.group,list(POOLS)),(self.style,['Any','Male','Female'])]:
             ttk.Combobox(box, values=choices, textvariable=var, width=12,state='readonly').pack(side='left',padx=(0,8))
         ttk.Button(box, text='Install name plugin',command=self.plugin).pack(side='left')
-        label(b,'After installing, enter /plugins load VoiceNext in LOTRO. Without the plugin, the narrator reads every line. The casting filters are preferences and do not identify NPC ancestry or gender.')
+        label(b,'After installing, enter /plugins load VoiceNext in LOTRO. New names are saved locally. You can pin a name on Cast without the plugin. Otherwise unnamed lines use the narrator. Filters affect new assignments.')
         label(d,'Pronunciation dictionary',True)
         label(d,'Write one replacement per line, such as Aelwyn = Ayl win. Replacements apply only to whole words and phrases in spoken text. The original spelling stays on screen.')
-        self.words = tk.Text(d, height=8, font=('Consolas',12), wrap='word', padx=10, pady=10)
+        self.words = tk.Text(d, width=36, height=8, font=('Consolas',12), wrap='word', padx=10, pady=10)
         self.words.insert('1.0','\n'.join(k+' = '+v for k,v in self.prefs.get('words',{}).items()))
         self.words.pack(fill='both',expand=True,pady=8)
         box = row(d)
@@ -168,10 +244,13 @@ class App:
         self.downloading = False
 
     def save(self):
-        self.prefs.update(group=self.group.get(),style=self.style.get(),volume=self.volume,speed=round(self.speed.get(),2))
-        temp = PREFS.with_suffix('.tmp')
-        temp.write_text(json.dumps(self.prefs, ensure_ascii=False, indent=2), encoding='utf-8')
-        temp.replace(PREFS)
+        self.prefs.update(name_ocr=self.name_ocr.get(),intensity=round(self.intensity.get()),lore=self.lore.get(),group=self.group.get(),style=self.style.get(),volume=self.volume,speed=round(self.speed.get(),2))
+        try:
+            temp = PREFS.with_suffix('.tmp')
+            temp.write_text(json.dumps(self.prefs, ensure_ascii=False, indent=2), encoding='utf-8')
+            temp.replace(PREFS)
+        except OSError as exc:
+            self.status('Cannot save settings. '+str(exc))
 
     def status(self, text):
         self.events.put(('note', text))
@@ -205,22 +284,115 @@ class App:
 
     def default(self):
         self.prefs['narrator'] = voice.NAMES.index(self.selected.get())
+        self.prefs.update(narrator_register=self.register.get(),narrator_mode=self.mode.get())
         self.save()
         self.note.set('Narrator saved as '+self.selected.get())
 
+    def choose_scene(self, event=None):
+        item = next((s for s in SCENES if s[0]==self.scene.get()),None)
+        self.sample.delete('1.0','end')
+        self.sample.insert('1.0',item[2] if item else COMMON)
+        self.mode.set(item[1] if item else 'Follow dialogue')
+
+    def step(self, direction):
+        self.selected.set(voice.NAMES[(voice.NAMES.index(self.selected.get())+direction)%len(voice.NAMES)])
+        self.preview()
+
+    def refresh_cast(self, *args):
+        selected = self.cast_filter.get()
+        self.roster.delete(*self.roster.get_children())
+        saved = {k:s for k,s in self.prefs.get('assignments',{}).items() if valid(s)}
+        counts = Counter(saved.values())
+        self.entries = {}
+        for key,sid in sorted(saved.items()):
+            info = self.prefs.get('cast_notes',{}).get(key,{})
+            name = info.get('name',key)
+            source = 'Manual' if info.get('manual',True) else 'Automatic'
+            values = (name,voice.NAMES[sid],info.get('group','Any'),source,counts[sid])
+            if selected=='Shared' and counts[sid]<2:
+                continue
+            if selected not in ('Everyone','Shared',source):
+                continue
+            if identity(self.search.get()) in identity(' '.join(values[:4])):
+                self.entries[self.roster.insert('','end',values=values)] = name
+        self.summary.set(f'{len(self.entries)} of {len(saved)} names')
+
+    def chosen(self):
+        selection = self.roster.selection()
+        return self.entries.get(selection[0]) if selection else None
+
+    def open_entry(self, event=None):
+        name = self.chosen()
+        if name:
+            self.speaker.set(name)
+            self.lookup()
+            self.book.select(0)
+        else:
+            self.note.set('Select a saved character first.')
+
+    def pin(self, clear=False):
+        name = '' if clear else self.chosen()
+        if name is None:
+            self.note.set('Choose a saved character first.')
+            return
+        self.locked.set(name)
+        self.reset()
+        self.note.set('Pinned speaker — '+name if name else 'Speaker pin cleared.')
+
+    def hints(self):
+        return self.role.get(),self.character_style.get(),self.register.get()
+
+    def lookup(self):
+        name = self.speaker.get().strip()
+        self.prefs.update(group=self.group.get(),style=self.style.get(),lore=self.lore.get())
+        key = key_for(name,self.prefs)
+        info = self.prefs.get('cast_notes',{}).get(key,{})
+        group,style,register = suggest(name,self.prefs)
+        self.role.set(info.get('group',group))
+        self.character_style.set(info.get('style',style))
+        self.register.set(info.get('register',register) if key else self.prefs.get('narrator_register','Balanced'))
+        self.mode.set(info.get('mode','Follow dialogue') if key else self.prefs.get('narrator_mode','Follow dialogue'))
+        sid = cast(name,self.prefs)
+        self.selected.set(voice.NAMES[sid])
+        self.try_history.clear()
+        state = 'Saved' if key in self.prefs.get('assignments',{}) else 'Suggested'
+        self.readout.set(f'{state} • {name or "Narrator"} / {voice.NAMES[sid]} / {self.register.get()}')
+
+    def suggest_voice(self, alternate=False):
+        name = self.speaker.get().strip() or 'Audition'
+        current = voice.NAMES.index(self.selected.get())
+        if not alternate:
+            self.try_history.clear()
+        else:
+            self.try_history.append(current)
+        temp = dict(self.prefs)
+        temp['recent'] = (self.prefs.get('recent',[])+self.try_history)[-6:]
+        sid = propose(name,temp,self.hints(),current if alternate else None)
+        self.selected.set(voice.NAMES[sid])
+        self.readout.set('Try '+voice.NAMES[sid]+'. Save voice to keep it for this character.')
+
+    def compare(self):
+        self.suggest_voice(True)
+        self.preview()
+
     def bind(self, forget=False):
-        name = identity(self.speaker.get())
+        name = self.speaker.get().strip()
         if not name:
             self.note.set('Enter a character name first.')
             return
-        saved = self.prefs.setdefault('assignments',{})
         if forget:
-            saved.pop(name, None)
+            if key_for(self.locked.get(),self.prefs)==key_for(name,self.prefs):
+                self.locked.set('')
+            remove_voice(name,self.prefs)
+            self.lookup()
             self.note.set('Automatic casting restored for '+name)
         else:
-            saved[name] = voice.NAMES.index(self.selected.get())
+            sid = voice.NAMES.index(self.selected.get())
+            remember(name,self.prefs,sid,self.hints(),self.mode.get(),True)
             self.note.set('Saved '+self.selected.get()+' for '+name)
+            self.lookup()
         self.save()
+        self.refresh_cast()
 
     def save_words(self):
         result = {}
@@ -237,23 +409,23 @@ class App:
 
     def preview(self):
         self.stop()
-        self.say(self.sample.get('1.0','end').strip(),voice.NAMES.index(self.selected.get()))
+        self.say(self.sample.get('1.0','end').strip(),voice.NAMES.index(self.selected.get()),self.register.get(),self.mode.get())
 
     def replay(self):
         if self.last:
             self.stop()
             self.say(*self.last)
 
-    def say(self, text, sid):
+    def say(self, text, sid, register='Balanced', mode='Follow dialogue'):
         if not voice.installed(ROOT):
             self.note.set('Download voices first.')
             return
         if not text or len(text) > 6000:
             self.note.set('Select between 1 and 6,000 characters.')
             return
-        self.last = text, sid
+        self.last = text, sid, register, mode
         self.note.set('Preparing '+voice.NAMES[sid]+'…')
-        self.pipeline.submit(pronounce(text,self.prefs.get('words',{})),sid,round(self.speed.get(),2))
+        self.pipeline.submit(pronounce(text,self.prefs.get('words',{})),sid,round(self.speed.get(),2),mode,register,self.intensity.get()/100)
 
     def play(self, path, sid, cancelled, paused):
         if cancelled():
@@ -317,24 +489,27 @@ class App:
         g = screen.game()
         if not g:
             return
-        if vk == 118:
+        if vk in (117,118):
+            selecting_name = vk == 117
             try:
                 point = screen.cursor(g)
-                if not self.selection:
-                    self.selection = point
+                if not self.selection or self.selection[0] != vk:
+                    self.selection = (vk,point)
                     self.range_text.set('First corner saved. Select the opposite corner.')
                     self.root.bell()
                     self.stop()
                 else:
-                    x,y = self.selection
+                    x,y = self.selection[1]
                     a,b = point
                     self.selection = None
-                    if abs(x-a)*g[3]<90 or abs(y-b)*g[4]<30:
+                    if abs(x-a)*g[3] < (25 if selecting_name else 90) or abs(y-b)*g[4] < (10 if selecting_name else 30):
                         raise ValueError('Area too small. Please select both corners again.')
-                    self.prefs['region'] = [min(x,a),min(y,b),max(x,a),max(y,b)]
+                    if selecting_name:
+                        self.name_ocr.set(True)
+                    self.prefs['name_region' if selecting_name else 'region'] = [min(x,a),min(y,b),max(x,a),max(y,b)]
                     self.save()
                     self.reset()
-                    self.range_text.set('Area saved. Press Ctrl + Shift + F8 in LOTRO to read.')
+                    self.range_text.set('Speaker area saved.' if selecting_name else 'Area saved. Press Ctrl + Shift + F8 in LOTRO to read.')
                     self.root.bell()
             except ValueError as exc:
                 self.range_text.set(str(exc))
@@ -351,6 +526,11 @@ class App:
         if not region:
             self.note.set('Select the text area with Ctrl + Shift + F7 first.')
             return
+        name_region = self.prefs.get('name_region') if self.name_ocr.get() else None
+        pinned = self.locked.get()
+        if self.name_ocr.get() and not name_region and not pinned:
+            self.note.set('Select a speaker name with Ctrl + Shift + F6 twice first.')
+            return
         self.busy = True
         serial = getattr(self,'generation',0)
         def read():
@@ -358,7 +538,14 @@ class App:
             try:
                 g = screen.game()
                 if g:
-                    speaker = screen.npc()
+                    speaker = pinned
+                    if not speaker:
+                        if name_region:
+                            crop = screen.capture(name_region)
+                            if crop is not None:
+                                speaker = speaker_name(asyncio.run(screen.recognize(crop)))
+                        else:
+                            speaker = screen.npc()
                     image = screen.capture(region)
                     if image is not None:
                         text = clean(asyncio.run(screen.recognize(image)))
@@ -373,10 +560,10 @@ class App:
     def scan(self):
         if self.automatic.get() and screen.game():
             self.capture(False)
-        self.root.after(850,self.scan)
+        self.scan_id = self.root.after(850,self.scan)
 
     def listen(self):
-        for vk in range(118,122):
+        for vk in range(117,122):
             if not screen.user.RegisterHotKey(None,vk,0x4006,vk):
                 self.status('Another app is using Ctrl + Shift + F'+str(vk-111))
         msg = wintypes.MSG()
@@ -402,24 +589,33 @@ class App:
                 if not result or serial != getattr(self,'generation',0):
                     continue
                 text, speaker = result
+                speaker = self.locked.get() or speaker
                 if not manual and not self.stable.offer(text,speaker):
                     continue
                 if not text:
                     self.note.set('No dialogue found. Check the selected area.')
                     continue
+                if not voice.installed(ROOT):
+                    self.note.set('Download voices first.')
+                    continue
                 self.speaker.set(speaker)
-                self.prefs.update(group=self.group.get(),style=self.style.get())
-                sid = cast(speaker, self.prefs)
-                self.selected.set(voice.NAMES[sid])
+                self.prefs.update(group=self.group.get(),style=self.style.get(),lore=self.lore.get())
+                sid, register, mode = remember(speaker,self.prefs)
+                if speaker:
+                    self.save()
+                    self.refresh_cast()
+                self.lookup()
                 self.readout.set((speaker or 'Narrator')+'  /  '+voice.NAMES[sid]+'   '+text[:90])
                 if manual:
                     self.stop()
-                self.say(text,sid)
-        self.root.after(55,self.tick)
+                self.say(text,sid,register,mode)
+        self.tick_id = self.root.after(55,self.tick)
 
     def close(self):
         self.stop()
         self.save()
+        self.root.after_cancel(self.tick_id)
+        self.root.after_cancel(self.scan_id)
         self.root.destroy()
 
 

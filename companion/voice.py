@@ -11,9 +11,53 @@ from time import perf_counter
 PACK = 'kokoro-multi-lang-v1_0'
 URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/' + PACK + '.tar.bz2'
 DIGEST = '60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4'
-NAMES = ('Alloy Aoede Bella Heart Jessica Kore Nicole Nova River Sarah Sky '
-         'Adam Echo Eric Fenrir Liam Michael Onyx Puck Santa '
-         'Alice Emma Isabella Lily Daniel Fable George Lewis').split()
+from ensemble import NAMES, PAIRS
+
+# The model expects its original number of rows. Keep all 28 English rows
+# available in every bank, and use remaining slots for local interpolations.
+def voice_bank(folder, sid):
+    source = folder / 'voices.bin'
+    rows, remainder = divmod(source.stat().st_size, 510 * 256 * 4)
+    if remainder or not 29 <= rows <= 128:
+        raise ValueError('Unexpected Kokoro style table. Reinstall the pinned model.')
+    return (max(0, sid - 28) // (rows - 28), rows)
+
+
+def render_bank(folder, bank, rows, target):
+    import numpy as np
+    table = np.fromfile(folder / 'voices.bin', dtype='<f4').reshape(rows,510,256)
+    start = 28 + bank * (rows - 28)
+    for row, (a,b) in enumerate(PAIRS[start:start+rows-28], 28):
+        table[row] = .5 * (table[a] + table[b])
+    if not np.isfinite(table).all():
+        raise ValueError('Invalid model voice data.')
+    table.tofile(target)
+
+
+def master(samples, rate, emphasis=1., gap=0):
+    """Level active speech conservatively. Preserve internal pauses and transients."""
+    import numpy as np
+    x = np.array(samples, dtype=np.float32, copy=True)
+    if x.size < 1000 or not np.isfinite(x).all() or np.abs(x).max() < .0001:
+        raise ValueError('No usable speech was generated.')
+    peak = np.abs(x).max()
+    active = np.flatnonzero(np.abs(x) > peak*.006)
+    x = x[max(0, active[0] - int(rate*.045)):active[-1]+int(rate*.085)]
+    window = int(rate*.02)
+    if len(x) < window:
+        raise ValueError('Speech too short.')
+    frames = x[:len(x)//window*window].reshape(-1,window)
+    energy = np.mean(frames**2, axis=1)
+    rms = float(np.sqrt(energy[energy > energy.max()*.003].mean()))
+    x *= min(2.4, .152*emphasis/max(rms,.0001))
+    # Soft knee above -3 dBFS, no processing below that threshold.
+    hot = np.abs(x) > .71
+    x[hot] = np.sign(x[hot])*(.71 + .23*np.tanh((np.abs(x[hot])-.71)/.23))
+    fade = min(len(x)//2, int(rate*.005))
+    x[:fade] *= np.linspace(0,1,fade)
+    x[-fade:] *= np.linspace(1,0,fade)
+    return np.pad(x, (0, int(rate*gap/1000))) if gap else x
+
 SAMPLES = [
     (26, 'The river has risen in the night. We must find another way across.'),
     (22, 'Listen. There is a bell in the valley, and no one left to ring it.'),
@@ -65,28 +109,32 @@ class Engine:
         self.cache = root / 'audio'
         self.cache.mkdir(parents=True, exist_ok=True)
 
-    def load(self):
+    def load(self, sid=0):
         import sherpa_onnx as so
         if not installed(self.root):
             raise RuntimeError('Select Download voices first.')
         folder = self.root / PACK
         def path(name):
             return str(folder / name)
-        model = so.OfflineTtsKokoroModelConfig(
-            model=path('model.onnx'), voices=path('voices.bin'),
-            tokens=path('tokens.txt'), data_dir=path('espeak-ng-data'),
-            lexicon=path('lexicon-us-en.txt'))
-        cfg = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
-            kokoro=model, num_threads=3, provider='cpu'), max_num_sentences=1)
-        if not cfg.validate():
-            raise RuntimeError('The model could not be opened.')
-        self.tts = so.OfflineTts(cfg)
+        self.bank, self.rows = voice_bank(folder, sid)
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            data = Path(tmp) / 'voices.bin'
+            render_bank(folder, self.bank, self.rows, data)
+            model = so.OfflineTtsKokoroModelConfig(
+                model=path('model.onnx'), voices=str(data),
+                tokens=path('tokens.txt'), data_dir=path('espeak-ng-data'),
+                lexicon=path('lexicon-us-en.txt'))
+            cfg = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
+                kokoro=model, num_threads=3, provider='cpu'), max_num_sentences=1)
+            if not cfg.validate():
+                raise RuntimeError('The model could not be opened.')
+            self.tts = so.OfflineTts(cfg)
 
-    def make(self, text, sid, speed=1.0):
+    def make(self, text, sid, speed=1.0, emphasis=1., gap=0):
         import numpy as np
         if not text.strip() or not 0 <= sid < len(NAMES) or not .75 <= speed <= 1.30:
             raise ValueError('Check the voice, speed and text.')
-        key = hashlib.sha256(f'{DIGEST}|2|{sid}|{speed}|{text}'.encode()).hexdigest()
+        key = hashlib.sha256(f'{DIGEST}|4|{emphasis}|{gap}|{sid}|{speed}|{text}'.encode()).hexdigest()
         path = self.cache / (key + '.wav')
         if path.is_file():
             try:
@@ -96,16 +144,12 @@ class Engine:
                         return path
             except (OSError, wave.Error, EOFError):
                 pass
-        if self.tts is None:
-            self.load()
-        a = self.tts.generate(text, sid=sid, speed=speed)
-        samples = np.asarray(a.samples, dtype=np.float32)
-        if samples.size < 1000 or not np.isfinite(samples).all() or np.abs(samples).max() < .0001:
-            raise ValueError('No usable speech was generated.')
-        samples = samples * min(1.7, .93 / np.abs(samples).max())
-        fade = min(len(samples)//2, int(a.sample_rate * .006))
-        samples[:fade] *= np.linspace(0, 1, fade)
-        samples[-fade:] *= np.linspace(1, 0, fade)
+        if self.tts is None or (sid >= 28 and voice_bank(self.root / PACK, sid)[0] != self.bank):
+            self.tts = None
+            self.load(sid)
+        row = sid if sid < 28 else 28 + (sid - 28) % (self.rows - 28)
+        a = self.tts.generate(text, sid=row, speed=speed)
+        samples = master(a.samples, a.sample_rate, emphasis, gap)
         fd, temp = tempfile.mkstemp(dir=self.cache, suffix='.part')
         os.close(fd)
         try:
