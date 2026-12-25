@@ -57,7 +57,8 @@ def choose_actor(name, sid, prefs):
     pool = HIGH if sid in FEMALE else LOW
     counts = Counter(s.get('actor') for s in prefs.get('studio_cast',{}).values())
     offset = int.from_bytes(hashlib.sha256(key.encode()).digest()[:4],'big') % len(pool)
-    return min(pool[offset:]+pool[:offset], key=lambda a:counts[a])
+    recent = prefs.get('recent_actors',[])[-3:]
+    return min(pool[offset:]+pool[:offset], key=lambda a:(counts[a],recent.index(a)+1 if a in recent else 0))
 
 
 def profile(name, sid, prefs, save=False):
@@ -68,6 +69,8 @@ def profile(name, sid, prefs, save=False):
     record.update(prefs.get('studio_cast',{}).get(key,{}))
     if save:
         prefs.setdefault('studio_cast',{})[key] = record.copy()
+        others = [a for a in prefs.get('recent_actors',[]) if a != record['actor']]
+        prefs['recent_actors'] = (others+[record['actor']])[-3:]
     return record
 
 

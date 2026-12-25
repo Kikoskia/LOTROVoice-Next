@@ -31,6 +31,7 @@ class Casting(unittest.TestCase):
             prefs = {}
             picks = [d.profile('NPC '+str(i),sid,prefs,True)['actor'] for i in range(len(pool))]
             self.assertEqual(set(picks),set(pool))
+            self.assertNotIn(d.profile('Another',sid,prefs)['actor'],picks[-3:])
 
     def test_auditions(self):
         for actor,role,mode,line in SCENES:

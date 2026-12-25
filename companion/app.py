@@ -59,6 +59,7 @@ class App:
         self.selection = None
         self.busy = self.downloading = False
         self.last = None
+        self.quest = None
         self.automatic = tk.BooleanVar(value=False)
         self.group = tk.StringVar(value=self.prefs.get('group', 'Any'))
         self.style = tk.StringVar(value=self.prefs.get('style', 'Any'))
@@ -282,7 +283,19 @@ class App:
         box = row(tab)
         ttk.Button(box,text='Play take',command=self.take,style='Action.TButton').pack(side='left')
         ttk.Button(box,text='Another take',command=lambda:self.take(True)).pack(side='left',padx=6)
+        ttk.Button(box,text='Last quest',command=self.recall_quest).pack(side='left')
         ttk.Label(box,textvariable=self.timing,font=('Segoe UI',9)).pack(side='right')
+
+    def recall_quest(self):
+        if self.quest is None:
+            self.note.set('Read a quest this session with Ctrl + Shift + F8 first.')
+            return
+        text,name = self.quest
+        self.speaker.set(name)
+        self.lookup()
+        self.script.delete('1.0','end')
+        self.script.insert('1.0',text)
+        self.note.set('Last passage loaded. Choose a delivery, then Play take.')
 
     def unload(self):
         self.stop()
@@ -722,6 +735,7 @@ class App:
                 if not text:
                     self.note.set('No dialogue found. Check the selected area.')
                     continue
+                self.quest = (text,speaker)
                 self.speaker.set(speaker)
                 self.prefs.update(group=self.group.get(),style=self.style.get(),lore=self.lore.get())
                 sid, register, mode = remember(speaker,self.prefs)

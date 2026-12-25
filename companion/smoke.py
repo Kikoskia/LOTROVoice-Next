@@ -30,6 +30,9 @@ ui.roster.selection_set(ui.roster.get_children()[0])
 ui.pin()
 assert ui.locked.get() == 'Strider'
 ui.pin(True)
+ui.quest = ('Stay close.','Aragorn')
+ui.recall_quest()
+assert ui.script.get('1.0','end-1c') == 'Stay close.' and ui.actors['actor'].get() == 'Aiden'
 ui.search.set('strider')
 assert len(ui.entries) == 1
 ui.scene.set('Scout')
