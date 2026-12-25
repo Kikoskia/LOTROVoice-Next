@@ -19,7 +19,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: '& ".\Start LOTRO Voice.cmd" --check'
+      - run: python -m unittest discover -v
+      - run: |
+          & ".\Start LOTRO Voice.cmd" --check
+          if ($LASTEXITCODE -ne 0) { throw 'Windows test failed' }
+          if ((Get-ChildItem auditions -Filter *.wav).Count -ne 4) { throw 'Missing audio' }
       - uses: actions/upload-artifact@v4
         with:
           name: voice-auditions

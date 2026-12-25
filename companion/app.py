@@ -8,6 +8,8 @@ from pathlib import Path
 import json
 import os
 import time
+import tempfile
+import wave
 import queue
 import threading
 import asyncio
@@ -51,8 +53,8 @@ class App:
         self.group = tk.StringVar(value=self.prefs.get('group', 'Any'))
         self.style = tk.StringVar(value=self.prefs.get('style', 'Any'))
         self.speed = tk.DoubleVar(value=self.prefs.get('speed', 1.0))
-        self.level = tk.IntVar(value=self.prefs.get('volume', 85))
-        self.volume = self.level.get()
+        self.level = tk.DoubleVar(value=self.prefs.get('volume', 85))
+        self.volume = round(self.level.get())
         self.speaker = tk.StringVar()
         self.selected = tk.StringVar(value=voice.NAMES[self.prefs.get('narrator', 26)])
         self.note = tk.StringVar()
@@ -256,25 +258,27 @@ class App:
     def play(self, path, sid, cancelled, paused):
         if cancelled():
             return
+        # Scale only our own audio. Never touch the user's system mixer.
+        import numpy as np
+        with wave.open(str(path),'rb') as source:
+            params = source.getparams()
+            data = np.frombuffer(source.readframes(source.getnframes()),'<i2')
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            clip = Path(temp) / 'speech.wav'
+            with wave.open(str(clip),'wb') as out:
+                out.setparams(params)
+                out.writeframes((data * (self.volume / 100.0)).astype('<i2').tobytes())
+            self.play_clip(clip, sid, cancelled, paused)
+
+    def play_clip(self, path, sid, cancelled, paused):
         audio_command(f'open "{path}" type waveaudio alias lvnspeech')
         try:
             if cancelled():
                 return
             self.status('Playing '+voice.NAMES[sid])
-            def gain():
-                try:
-                    audio_command(f'setaudio lvnspeech volume to {self.volume*10}')
-                except OSError:
-                    pass
-            gain()
-            if self.volume == 0:
-                return
             audio_command('play lvnspeech')
-            held, level = False, self.volume
+            held = False
             while not cancelled():
-                if level != self.volume:
-                    gain()
-                    level = self.volume
                 if paused.is_set() != held:
                     held = not held
                     audio_command(('pause' if held else 'resume')+' lvnspeech')
@@ -320,6 +324,7 @@ class App:
                     self.selection = point
                     self.range_text.set('First corner saved. Select the opposite corner.')
                     self.root.bell()
+                    self.stop()
                 else:
                     x,y = self.selection
                     a,b = point

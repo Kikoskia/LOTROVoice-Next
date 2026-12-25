@@ -68,7 +68,7 @@ def capture(region):
 
 
 async def recognize(image):
-    from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat, BitmapAlphaMode
+    from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
     from winrt.windows.storage.streams import DataWriter
     from winrt.windows.media.ocr import OcrEngine
     from winrt.windows.globalization import Language
@@ -79,7 +79,7 @@ async def recognize(image):
     writer = DataWriter()
     writer.write_bytes(image.tobytes('raw', 'BGRA'))
     bitmap = SoftwareBitmap.create_copy_from_buffer(writer.detach_buffer(), BitmapPixelFormat.BGRA8,
-        image.width, image.height, BitmapAlphaMode.IGNORE)
+        image.width, image.height)
     try:
         result = await reader.recognize_async(bitmap)
         return '\n'.join(line.text for line in result.lines)

@@ -31,13 +31,12 @@ if errorlevel 1 goto fail
 if errorlevel 1 goto fail
 echo Ready>"%VENV%\ready.txt"
 :launch
-if /i "%~1"=="--check" (
-  "%VENV%\Scripts\python.exe" smoke.py
-  if errorlevel 1 exit /b 1
-  exit /b 0
-)
+if /i "%~1"=="--check" goto check
 start "" "%VENV%\Scripts\pythonw.exe" "%~dp0app.py"
 exit /b 0
+:check
+"%VENV%\Scripts\python.exe" smoke.py
+exit /b %errorlevel%
 :fail
 echo Setup could not finish. Check the message above and retry.
 if /i "%~1"=="--check" exit /b 1
