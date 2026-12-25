@@ -1,0 +1,9 @@
+sherpa-onnx>=1.12.20,<1.14
+numpy>=1.26,<3
+Pillow>=11,<14
+winrt-Windows.Media.Ocr>=3.2,<4
+winrt-Windows.Foundation>=3.2,<4
+winrt-Windows.Foundation.Collections>=3.2,<4
+winrt-Windows.Graphics.Imaging>=3.2,<4
+winrt-Windows.Globalization>=3.2,<4
+winrt-Windows.Storage.Streams>=3.2,<4

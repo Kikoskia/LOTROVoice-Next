@@ -1,0 +1,28 @@
+name: Windows companion
+on:
+  push:
+    branches: [development/neural-next]
+    paths: ['companion/**', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python voice.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-auditions
+          path: companion/auditions/
+          if-no-files-found: error
