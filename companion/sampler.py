@@ -5,7 +5,7 @@ import zipfile
 
 from gallery import metadata
 
-ROLES = ('Innkeeper','Apprentice','Old soldier','Stable hand','Sentry','Tracker',
+ROLES = ('Innkeeper','Apprentice','Old soldier','Orchard keeper','Scout','Tracker',
          'Smith','Widow','Miner','Healer','Rider','Cook')
 
 
