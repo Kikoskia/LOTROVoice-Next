@@ -1,7 +1,7 @@
 name: Windows companion
 on:
   push:
-    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, main]
+    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, main]
     paths: ['companion/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           $notice = (Resolve-Path -LiteralPath uv-LICENSE.txt).Path
           [IO.File]::WriteAllText($notice, [IO.File]::ReadAllText($notice).Replace("`r`n","`n"))
           if ((Get-FileHash uv-LICENSE.txt).Hash -ne '1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3') { throw 'Unexpected uv license' }
-          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','live_audio.py','live_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','health.py','test_health.py','learning.py','quest_index.py','vision.py','test_learning.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
+          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','live_audio.py','live_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','health.py','test_health.py','runtime_state.py','test_response.py','learning.py','quest_index.py','vision.py','test_learning.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'
@@ -174,7 +174,7 @@ jobs:
             LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip LOTROVoice-12-scenes.wav SHA256SUMS.txt
 
   studio-release:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.6.1]')
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.6.2]')
     needs: verify
     runs-on: ubuntu-latest
     permissions:
@@ -193,12 +193,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          if gh release view v0.6.1-preview.1 >/dev/null 2>&1; then exit 0; fi
+          if gh release view v0.6.2-preview.1 >/dev/null 2>&1; then exit 0; fi
           cp samples/LOTROVoice-Live.mp3 dist/
           cd dist
           unzip -tq LOTROVoice-Next-Windows.zip
           sha256sum *.zip *.exe *.mp3 > SHA256SUMS.txt
-          gh release create v0.6.1-preview.1 --target "$GITHUB_SHA" --prerelease \
-            --title "LOTRO Voice Next 0.6.1 • Learning health checks" \
-            --notes "The Learn tab now verifies saved examples and tracks scans, queue acceptance, Windows playback starts and errors locally. Unchanged screens need less OCR. Scrolling within the same NPC dialogue can skip a repeated paragraph. Includes safer layout editing and duplicate suppression. Open Learn and choose Read + learn or Learn silently. The optional offline English quest index is available from that tab. This unsigned Windows x64 preview still needs gameplay validation. Existing voices and casting carry over." \
+          gh release create v0.6.2-preview.1 --target "$GITHUB_SHA" --prerelease \
+            --title "LOTRO Voice Next 0.6.2 • Faster quest responses" \
+            --notes "Complete-looking quests get a faster independent second OCR pass. Studio prepares the Windows output during synthesis and reuses it briefly. Improved quest control filtering, scrolling confirmation, accented name rules, corrupt cache recovery, window checks, cancellation and learning diagnostics. Existing local models and casting are reused. Windows x64 packages are unsigned. Timings from synthetic panels are in the companion guide. Live game performance depends on hardware and the client." \
             LOTROVoice-Next-Setup.exe LOTROVoice-Next-Windows.zip LOTROVoice-Live.mp3 SHA256SUMS.txt

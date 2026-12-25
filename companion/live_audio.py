@@ -3,6 +3,8 @@ import ctypes as c
 import queue
 import wave
 import time
+import threading
+from contextlib import contextmanager
 
 
 class Stream:
@@ -60,24 +62,107 @@ def from_wav(path):
     return stream
 
 
-def play(stream, volume, cancelled, paused, output=-1, on_play=None):
-    """Keep every buffer pinned until waveOut signals WHDR_DONE, including on Stop."""
+class Output:
+    """One exclusive Windows output, released after an idle gap or a device change."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.handle = self.timer = self.output = None
+        self.closed = False
+
+    def _release(self):
+        if self.handle is not None:
+            self.mm.waveOutClose(self.handle)
+            self.handle = None
+
+    def _expire(self):
+        with self.lock:
+            if self.timer is threading.current_thread():
+                self._release()
+                self.timer = None
+
+    def close(self):
+        self.closed = True
+        # An active writer owns the handle and will release it on exit.
+        if self.lock.acquire(False):
+            try:
+                if self.timer:
+                    self.timer.cancel()
+                self._release()
+            finally:
+                self.lock.release()
+
+    @contextmanager
+    def use(self, output):
+        with self.lock:
+            if self.closed:
+                raise InterruptedError('Audio output closed')
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            if output!=self.output:
+                self._release()
+            if self.handle is None:
+                self.mm = c.WinDLL('winmm')
+                device = c.c_void_p()
+                fmt = Format(1,1,24000,48000,2,16,0)
+                check(self.mm.waveOutOpen(c.byref(device),output,c.byref(fmt),0,0,0))
+                self.handle,self.output = device,output
+            try:
+                yield self.mm,self.handle
+            except BaseException:
+                self._release()
+                raise
+            finally:
+                if self.closed:
+                    self._release()
+                elif self.handle is not None:
+                    self.timer = threading.Timer(10,self._expire)
+                    self.timer.daemon = True
+                    self.timer.start()
+
+    def prepare(self,output):
+        if self.closed or self.lock.locked() or self.handle is not None:
+            return
+        def warm():
+            try:
+                with self.use(output):
+                    pass
+            except OSError:
+                pass  # The consumer retries and reports failures.
+        threading.Thread(target=warm,daemon=True).start()
+
+
+def play(stream, volume, cancelled, paused, output=-1, on_play=None, device_pool=None):
+    pool = device_pool or Output()
+    try:
+        with pool.use(output) as (mm,device):
+            _write(mm,device,stream,volume,cancelled,paused,on_play)
+    finally:
+        if device_pool is None:
+            pool.close()
+
+
+def _write(mm, device, stream, volume, cancelled, paused, on_play):
+    """Keep buffers pinned until WHDR_DONE and stop dead streams without timing out pauses."""
     import numpy as np
-    mm = c.WinDLL('winmm')
-    device = c.c_void_p()
-    fmt = Format(1,1,24000,48000,2,16,0)
-    check(mm.waveOutOpen(c.byref(device),output,c.byref(fmt),0,0,0))
+    progress = time.monotonic()
     pending = []
     size = c.sizeof(Header)
     eof = held = False
     try:
         while not cancelled():
+            now = time.monotonic()
+            if held:
+                progress = now
+            elif now-progress > (15 if pending else 45):
+                raise TimeoutError('Windows audio or Studio stream stalled')
             if paused.is_set()!=held:
                 held = not held
                 check((mm.waveOutPause if held else mm.waveOutRestart)(device))
             while pending and pending[0][0].flags & 1:
                 check(mm.waveOutUnprepareHeader(device,c.byref(pending[0][0]),size))
                 pending.pop(0)
+                progress = now
             if eof and not pending:
                 break
             if eof or held or len(pending)>=4:
@@ -90,16 +175,22 @@ def play(stream, volume, cancelled, paused, output=-1, on_play=None):
             if pcm is None:
                 eof = True
                 continue
+            if cancelled():
+                break
+            if not pcm:
+                continue
             scaled = (np.frombuffer(pcm,'<i2')*(volume()/100.)).astype('<i2')
             h = Header(scaled.ctypes.data,scaled.nbytes)
             check(mm.waveOutPrepareHeader(device,c.byref(h),size))
             pending.append((h,scaled))
+            if cancelled():
+                break
             check(mm.waveOutWrite(device,c.byref(h),size))
-            if on_play:
+            progress = time.monotonic()
+            if on_play and not cancelled():
                 on_play()
                 on_play = None
     finally:
         mm.waveOutReset(device)
         for h,_ in pending:
             mm.waveOutUnprepareHeader(device,c.byref(h),size)
-        mm.waveOutClose(device)

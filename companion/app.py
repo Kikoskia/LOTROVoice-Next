@@ -1,6 +1,7 @@
 """LOTRO Voice Next, Windows community preview."""
 import screen
 import learning
+import runtime_state
 import tkinter as tk
 from tkinter import ttk, messagebox
 import ctypes
@@ -47,19 +48,17 @@ class App:
         self.root = root
         ROOT.mkdir(parents=True, exist_ok=True)
         self.events = queue.Queue()
-        try:
-            self.prefs = json.loads(PREFS.read_text('utf-8'))
-            if not isinstance(self.prefs, dict):
-                raise ValueError()
-        except (ValueError, OSError):
-            self.prefs = {}
+        self.scans = runtime_state.Scans()
+        self.output = live_audio.Output()
+        self.prefs,self.recovered = runtime_state.read_settings(PREFS)
+        self.saved_json = None
         self.engine = voice.Engine(ROOT)
         self.studio = studio.Studio(self.engine,self.status)
         self.pipeline = Pipeline(self.engine, self.play, self.status, self.studio)
         self.variation = self.prefs.get('studio_cast',{}).get('',{}).get('variation',0)
         self.stable = StableText()
         self.selection = None
-        self.busy = self.downloading = False
+        self.downloading = False
         self.last = None
         self.quest = None
         self.automatic = tk.BooleanVar(value=False)
@@ -88,6 +87,8 @@ class App:
         self.try_history = []
         self.build()
         self.refresh()
+        if self.recovered:
+            self.note.set('Recovered settings. The original will be backed up on save.')
         threading.Thread(target=self.listen,daemon=True).start()
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.tick_id = root.after(55, self.tick)
@@ -420,9 +421,16 @@ class App:
     def save(self):
         self.prefs.update(engine=self.backend.get(),routing=self.routing.get(),name_ocr=self.name_ocr.get(),intensity=round(self.intensity.get()),lore=self.lore.get(),group=self.group.get(),style=self.style.get(),volume=self.volume,speed=round(self.speed.get(),2))
         try:
+            payload = json.dumps(self.prefs, ensure_ascii=False, indent=2)
+            if payload == self.saved_json:
+                return
+            if self.recovered:
+                runtime_state.backup_settings(PREFS)
+                self.recovered = False
             temp = PREFS.with_suffix('.tmp')
-            temp.write_text(json.dumps(self.prefs, ensure_ascii=False, indent=2), encoding='utf-8')
+            temp.write_text(payload, encoding='utf-8')
             temp.replace(PREFS)
+            self.saved_json = payload
         except OSError as exc:
             self.status('Cannot save settings. '+str(exc))
 
@@ -617,6 +625,8 @@ class App:
             role = dict(role,engine=self.backend.get())
         self.last = text, sid, register, mode, role
         self.note.set('Preparing '+(role['actor'] if role else voice.NAMES[sid])+'…')
+        if role:
+            self.output.prepare(self.output_device)
         return self.pipeline.submit(pronounce(text,self.prefs.get('words',{})),sid,round(self.speed.get(),2),mode,register,self.intensity.get()/100,role,on_play)
 
     def play(self, path, sid, cancelled, paused, on_play=None):
@@ -626,7 +636,7 @@ class App:
             streaming = isinstance(path,live_audio.Stream)
             self.status('Playing '+sid+(' · Live' if streaming else ''))
             stream = path if streaming else live_audio.from_wav(path)
-            live_audio.play(stream,lambda:self.volume,cancelled,paused,self.output_device,on_play)
+            live_audio.play(stream,lambda:self.volume,cancelled,paused,self.output_device,on_play,self.output)
             if not cancelled():
                 self.status('Ready.')
             return
@@ -648,8 +658,10 @@ class App:
             if cancelled():
                 return
             self.status('Playing '+(sid if isinstance(sid,str) else voice.NAMES[sid]))
+            if cancelled():
+                return
             audio_command('play lvnspeech')
-            if on_play:
+            if on_play and not cancelled():
                 on_play()
             held = False
             while not cancelled():
@@ -735,6 +747,10 @@ class App:
             self.automatic.set(not self.automatic.get())
             self.reset()
 
+    @property
+    def busy(self):
+        return self.scans.owner is not None
+
     def capture(self, manual):
         if self.busy or self.selection:
             return
@@ -747,13 +763,17 @@ class App:
         if self.name_ocr.get() and not name_region and not pinned:
             self.note.set('Select a speaker name with Ctrl + Shift + F6 twice first.')
             return
-        self.busy = True
+        g = screen.game()
+        if not g:
+            return
+        ticket = self.scans.start()
+        if not ticket:
+            return
         serial = getattr(self,'generation',0)
         def read():
             result = None
             try:
-                g = screen.game()
-                if g:
+                if screen.game()==g:
                     speaker = pinned
                     if not speaker:
                         if name_region:
@@ -770,17 +790,29 @@ class App:
             except Exception as exc:
                 self.status('Reading failed. '+str(exc))
             finally:
-                self.events.put(('ocr',(serial, manual, result)))
+                self.events.put(('ocr',(ticket,g,serial,manual,result)))
         threading.Thread(target=read, daemon=True).start()
 
+    def schedule_scan(self,delay):
+        self.root.after_cancel(self.scan_id)
+        self.scan_id = self.root.after(delay,self.scan)
+
     def scan(self):
-        if self.learning.active:
-            self.learning.poll()
-            self.learning.health_check()
-        elif self.automatic.get() and screen.game():
-            self.capture(False)
-        interval = self.learning.interval() if self.learning.active else 850
-        self.scan_id = self.root.after(interval,self.scan)
+        interval = 850
+        try:
+            if self.scans.expire():
+                self.learning.stable.update(None)
+                self.note.set('Capture timed out. Retrying.')
+            if self.learning.active:
+                self.learning.poll()
+                self.learning.health_check()
+                interval = self.learning.interval()
+            elif self.automatic.get() and screen.game():
+                self.capture(False)
+        except Exception as error:
+            self.note.set('Capture failed. '+str(error)[:120])
+        finally:
+            self.scan_id = self.root.after(interval,self.scan)
 
     def listen(self):
         for vk in range(114,122):
@@ -792,6 +824,14 @@ class App:
                 self.events.put(('key', msg.wParam))
 
     def tick(self):
+        try:
+            self.process_events()
+        except Exception as error:
+            self.note.set('Unable to handle an event. '+str(error)[:120])
+        finally:
+            self.tick_id = self.root.after(30 if self.learning.active else 55,self.tick)
+
+    def process_events(self):
         for _ in range(50):
             try:
                 kind, value = self.events.get_nowait()
@@ -800,11 +840,12 @@ class App:
             if kind=='key':
                 self.hotkey(value)
             elif kind=='played':
-                marker,elapsed = value
+                marker,serial,elapsed,total = value
                 monitor = self.learning.monitor
-                if monitor.active and marker==monitor.started:
+                if monitor.active and marker==monitor.started and serial==getattr(self,'generation',0):
                     monitor.counts['played'] += 1
                     monitor.latency.append(elapsed)
+                    monitor.observed_latency.append(total)
             elif kind=='note':
                 if self.learning.monitor.active and value.startswith(('Voice error','Playback error')):
                     self.learning.monitor.counts['audio_errors'] += 1
@@ -826,8 +867,14 @@ class App:
                     value = self.learning.receive(value)
                     if not value:
                         continue
-                self.busy = False
-                serial, manual, result = value
+                    serial,manual,result = value
+                    window = self.learning.window
+                else:
+                    ticket,window,serial,manual,result = value
+                    if not self.scans.release(ticket):
+                        continue
+                if not window or screen.game()!=window:
+                    continue
                 if not result or serial != getattr(self,'generation',0):
                     continue
                 text, speaker = result
@@ -845,11 +892,8 @@ class App:
                 role = None
                 if direction.enabled(self.routing.get(),current):
                     role = direction.profile(speaker,sid,self.prefs,save=True)
-                if speaker or role:
-                    self.save()
-                    self.refresh_cast()
-                self.lookup()
-                self.readout.set((speaker or 'Narrator')+'  /  '+(role['actor'] if role else voice.NAMES[sid])+'   '+text[:90])
+                if screen.game()!=window:
+                    continue
                 if manual:
                     self.stop()
                 if kind=='scene':
@@ -857,17 +901,22 @@ class App:
                     self.learning.submitted(self.say(text,sid,register,mode,role,on_play=callback))
                 else:
                     self.say(text,sid,register,mode,role)
+                if speaker or role:
+                    self.save()
+                    self.refresh_cast()
+                self.lookup()
+                self.readout.set((speaker or 'Narrator')+'  /  '+(role['actor'] if role else voice.NAMES[sid])+'   '+text[:90])
         stats = self.studio.last_stats
         if stats.get('ready'):
             self.timing.set('GPU ready')
         elif stats.get('cached'):
             self.timing.set('Replayed from local audio cache')
-        elif 'render' in stats:
+        elif all(k in stats for k in ('render','first','seconds')):
             self.timing.set(f"{stats['first']:.2f}s first · {stats['seconds']/max(.001,stats['render']):.2f}× real time")
-        self.tick_id = self.root.after(55,self.tick)
 
     def close(self):
         self.learning.end()
+        self.output.close()
         self.studio.unload()
         self.save()
         self.root.after_cancel(self.tick_id)

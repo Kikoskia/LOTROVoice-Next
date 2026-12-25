@@ -1,5 +1,9 @@
 from pathlib import Path
 import screen
+from unittest.mock import patch
+from test_response import audio_checks
+
+audio_checks()
 from PIL import Image, ImageDraw, ImageFont
 from voice import audition
 import asyncio
@@ -48,9 +52,30 @@ root.update()
 ui.book.select(ui.learning.tab)
 ui.learning.start(False,True)
 assert ui.learning.active and not ui.learning.reading
-ui.learning.pause()
+window = (100,0,0,1600,1000)
+with patch.object(screen,'game',return_value=window):
+    # A late result cannot start narration or release a newer scan.
+    ticket = ui.scans.start()
+    ui.learning.ticket = ticket
+    ui.learning.window = window
+    epoch = ui.learning.epoch
+    generation = ui.generation
+    ui.learning.pause()
+    new = ui.scans.start()
+    ui.events.put(('scene',((epoch,generation),window,False,None,None,None,
+                        (None,False,.2,0,ticket,0,None))))
+    ui.process_events()
+    assert ui.scans.owner is new
+    ui.scans.release(new)
 assert ui.learning.paused
 ui.learning.end()
+for target in [None,(100,0,0,1920,1080),(101,0,0,1600,1000)]:
+    with patch.object(screen,'game',return_value=target), patch.object(ui,'say') as say:
+        ticket = ui.scans.start()
+        ui.events.put(('ocr',(ticket,window,ui.generation,True,('Wait for the others.','Scout'))))
+        ui.process_events()
+        assert not ui.busy
+        say.assert_not_called()
 assert not ui.learning.active
 assert ui.learning.monitor.path.is_file() and ui.learning.monitor.state=="ended"
 ui.save()

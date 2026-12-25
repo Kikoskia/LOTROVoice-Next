@@ -102,6 +102,24 @@ def install(root, report=print):
         (tmp / PACK).rename(root / PACK)
 
 
+def cached_pcm(path, minimum=1):
+    """Both packaged backends create 24 kHz, mono, signed 16-bit PCM."""
+    try:
+        with wave.open(str(path),'rb') as w:
+            if w.getparams()[:3]!=(1,2,24000) or w.getnframes()<minimum:
+                return False
+            w.setpos(w.getnframes()-1)
+            if len(w.readframes(1))!=2:
+                return False
+    except (OSError, EOFError, wave.Error, ValueError, OverflowError):
+        return False
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+    return True
+
+
 class Engine:
     def __init__(self, root):
         self.root = root
@@ -136,14 +154,8 @@ class Engine:
             raise ValueError('Check the voice, speed and text.')
         key = hashlib.sha256(f'{DIGEST}|4|{emphasis}|{gap}|{sid}|{speed}|{text}'.encode()).hexdigest()
         path = self.cache / (key + '.wav')
-        if path.is_file():
-            try:
-                with wave.open(str(path)) as w:
-                    if w.getnframes() > 0 and path.stat().st_size >= w.getnframes()*2 + 44:
-                        os.utime(path)
-                        return path
-            except (OSError, wave.Error, EOFError):
-                pass
+        if cached_pcm(path):
+            return path
         if self.tts is None or (sid >= 28 and voice_bank(self.root / PACK, sid)[0] != self.bank):
             self.tts = None
             self.load(sid)

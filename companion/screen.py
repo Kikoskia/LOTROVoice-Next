@@ -3,12 +3,12 @@ import asyncio
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
-import os
 import time
 
 user = c.WinDLL('user32', use_last_error=True)
 kernel = c.WinDLL('kernel32', use_last_error=True)
 user.GetForegroundWindow.restype = w.HWND
+user.IsIconic.argtypes = [w.HWND]
 user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
 user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
 user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
@@ -20,6 +20,8 @@ user.SetProcessDpiAwarenessContext(c.c_void_p(-4))
 
 def game():
     hwnd = user.GetForegroundWindow()
+    if not hwnd or user.IsIconic(hwnd):
+        return None
     pid = w.DWORD()
     user.GetWindowThreadProcessId(hwnd, c.byref(pid))
     proc = kernel.OpenProcess(0x1000, False, pid.value)
@@ -47,8 +49,19 @@ def cursor(g):
     raise ValueError('Place the pointer inside the game window.')
 
 
+def spans_displays(box,width,height):
+    l,t,r,b = box
+    return not (0<=l<r<=width and 0<=t<b<=height)
+
+
+def grab(box):
+    from PIL import ImageGrab
+    all_screens = spans_displays(box,user.GetSystemMetrics(0),user.GetSystemMetrics(1))
+    return ImageGrab.grab(bbox=box, all_screens=all_screens)
+
+
 def capture(region):
-    from PIL import ImageGrab, ImageOps
+    from PIL import ImageOps
     g = game()
     if not g or not region:
         return None
@@ -57,7 +70,7 @@ def capture(region):
     if not (0 <= l < r <= 1 and 0 <= t < b <= 1):
         raise ValueError('Select the quest text area again.')
     box = (x+round(width*l), y+round(height*t), x+round(width*r), y+round(height*b))
-    image = ImageGrab.grab(bbox=box, all_screens=True)
+    image = grab(box)
     if game() != g:
         return None
     gray = ImageOps.autocontrast(image.convert('L'), cutoff=1)
@@ -68,13 +81,12 @@ def capture(region):
 
 
 def frame(g):
-    from PIL import ImageGrab
     if not g or g != game():
         return
     _, x, y, width, height = g
     if width<600 or height<400:
         return
-    image = ImageGrab.grab(bbox=(x,y,x+width,y+height), all_screens=True)
+    image = grab((x,y,x+width,y+height))
     if game()!=g:
         return
     # Suppress default chat and hotbar before OCR. Custom layouts may move chat.
@@ -84,7 +96,7 @@ def frame(g):
     return image.convert('RGBA')
 
 
-async def recognize(image, positioned=False):
+async def recognize(image, positioned=False, pixels=None):
     from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
     from winrt.windows.storage.streams import DataWriter
     from winrt.windows.media.ocr import OcrEngine
@@ -94,11 +106,16 @@ async def recognize(image, positioned=False):
     if reader is None:
         raise RuntimeError('Enable English OCR in Windows language settings, then reopen the app.')
     writer = DataWriter()
-    writer.write_bytes(image.tobytes('raw', 'BGRA'))
+    writer.write_bytes(pixels if pixels is not None else image.tobytes('raw', 'BGRA'))
     bitmap = SoftwareBitmap.create_copy_from_buffer(writer.detach_buffer(), BitmapPixelFormat.BGRA8,
         image.width, image.height)
     try:
-        result = await reader.recognize_async(bitmap)
+        operation = reader.recognize_async(bitmap)
+        try:
+            result = await asyncio.wait_for(operation,timeout=6)
+        except TimeoutError:
+            operation.cancel()
+            raise TimeoutError('Windows OCR timed out') from None
         if positioned:
             from statistics import median
             boxes = []

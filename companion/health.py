@@ -34,6 +34,7 @@ class Monitor:
         self.state = 'off'
         self.samples = deque(maxlen=100)
         self.latency = deque(maxlen=100)
+        self.observed_latency = deque(maxlen=100)
         self.saved = 0
         self.failed = self.disk_error = False
         self.last_write = self.last_progress = self.started = 0
@@ -90,6 +91,7 @@ class Monitor:
                     elapsed_s=round(self.clock()-self.started),warning=self.warning(),last_warning=self.last_problem,
                     layouts_on_disk=self.saved,counts=dict(self.counts),
                     scan_median_ms=median(self.samples) if self.samples else None,
+                    first_frame_to_playback_median_ms=median(self.observed_latency) if self.observed_latency else None,
                     to_playback_median_ms=median(self.latency) if self.latency else None)
 
     def flush(self,force=False):
