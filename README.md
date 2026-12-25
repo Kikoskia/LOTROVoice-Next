@@ -1,46 +1,25 @@
-# LOTRO Voice Next (development branch)
+# LOTRO Voice Next
 
-This fork develops locally generated, expressive, consistent NPC dialogue for LOTRO. **Experimental preview — not a stable release.**
+A free Windows companion for reading English quest dialogue aloud in *The Lord of the Rings Online*. It works locally with 28 Kokoro voices, a pronunciation dictionary, manual or automatic reading and individual character assignments.
 
-See [development preview and installation](next/README.md), [roadmap](next/ROADMAP.md), and [original upstream notes](next/UPSTREAM-README.md).
+**[Get the latest community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Setup and keyboard guide](companion/README.md) · [MIT-licensed companion source](companion/)**
 
-The original application remains unchanged at the repository root. New development lives in `next/`.
+Extract **LOTROVoice-Next-Windows.zip** and double-click **Start LOTRO Voice.cmd**. Approve setup, then select **Download voices** in the app. No prior LOTROVoice installation, account or paid API is needed. If you want to listen first, download **Voice-auditions.zip** from the release page.
 
----
+### What works in the preview
 
-# LOTRO Voice
+The Windows test workflow installs a private runtime, opens the desktop interface, checks OCR with generated English text and produces four original speech samples. The app starts speaking in short passages so it can prepare the rest of a quest during playback. The optional plugin provides names, and players can correct the casting.
 
-LOTRO Voice is a heavily modified and expanded text-to-speech system for  
-*The Lord of the Rings Online*.
+Live quest detection, interaction with the game, actual speaker output and frame rates still need playtesting. The companion reads a rectangle that you select with two hotkey presses. It does not automatically locate every quest window. Voice auditions and community feedback will guide future changes.
 
-This project originally started from **LOTROToSpeech** by ils94, but was
-significantly reworked to focus on usability, accessibility, and a
-"just works" experience. Large portions of the logic and workflow were
-rewritten, and many new features were added.
+### Contributors
 
-## Features (Highlights)
-- Automatic quest window detection (no manual box drawing)
-- Optional Book (main story) quest-only narration
-- Consistent NPC voices with randomized variation
-- Microsoft Edge TTS (free) and Google Cloud TTS support
-- Quest voice queueing
-- Optional on-screen quest text window
-- Tray-based toggles for all major options
+The [companion](companion/) is the current Windows preview. To contribute, run its unit tests, use original text for samples, and describe your test environment in a pull request. Please keep private logs, quest recordings, personal settings, credentials and game assets out of contributions.
 
-## Maintenance Status
-This project is **not actively maintained**.  
-I haven't worked on it in months and don't plan to resume development.
+The [research prototype](next/) contains the experimental Qwen3-TTS design workflow and the earlier Kokoro implementation. Its 31 character descriptions are separate from the 28 English voice choices in the Windows download. The root Python scripts belong to the historical project. Please use the companion launcher for the current preview.
 
-Anyone is free to fork it, modify it, or take it over.
+### Credits and licensing
 
-## Important Note
-This repository is a **best-effort snapshot** of what I could find locally.
-Some files or configs may be missing, outdated, or incomplete.  
-The code is provided as-is.
+Thanks to [moveit124](https://github.com/moveit124/LOTROtoSpeech-moveit), ils94 and the LOTRO plugin community for the earlier narration tools. See the [upstream README](next/UPSTREAM-README.md). MIT applies only to the independently developed companion directory. Prior work, third-party software and model weights retain their respective terms.
 
-## Credit
-Based on the original LOTROToSpeech project by ils94:  
-https://github.com/ils94/LOTROToSpeech
-
-- moveit124
-
+This is an unofficial fan project. It is unaffiliated with Standing Stone Games or the game's rights holders.
