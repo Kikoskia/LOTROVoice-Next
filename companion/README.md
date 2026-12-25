@@ -1,4 +1,4 @@
-# LOTRO Voice Next — Windows community preview 0.6.1
+# LOTRO Voice Next — Windows community preview 0.6.2
 
 Read English quest dialogue aloud with 28 local English Kokoro voices and 183 two-voice blends. Choose a narrator, cast individual characters and adjust the pace or pronunciation. No login, subscription, cloud speech service or earlier LOTROVoice installation is needed.
 
@@ -36,9 +36,15 @@ During learning, `learning/session.json` contains the current or most recent ses
 
 - **Scans** with no new saves can mean a known layout, an empty scene, an unsupported window or an unstable panel. Try leaving a quest open for a couple of seconds.
 - **Verified saves** includes corrections and removals. The total can differ from the number of stored layouts.
-- **Queued** counts accepted requests. **Started** means the first buffer or clip was accepted by Windows. It cannot establish audibility. The reported playback time starts when a page is accepted for narration, excluding OCR.
+- **Queued** counts accepted requests. **Started** means the first buffer or clip was accepted by Windows. It cannot establish audibility. The report separates time from the first matching capture (`first_frame_to_playback_median_ms`) from time after submission (`to_playback_median_ms`). Both end when Windows accepts audio. Neither includes waiting for the next poll before the first capture.
 - If scanning stalls or repeats errors, check windowed mode, OCR availability and the active window. A long streak without readable text can also occur in cinematics. Low disk space or a damaged layout file can prevent learning. A damaged file is left in place until you choose **Clear all**.
 - Ctrl+Shift+F9 with no region set starts hands-free read-only mode. Use **End** on Learn to stop it.
+
+### Response time in 0.6.2
+
+Complete-looking dialogue gets an earlier second scan. A changing word restarts confirmation. Unfinished text gets longer to settle. Studio can prepare the Windows output in parallel with synthesis and reuse it for ten seconds between lines. Stop still invalidates queued audio. A minimized, moved or resized client invalidates pending captures.
+
+On one RTX 5080 Laptop GPU, a controlled comparison with 0.6.1 measured the following medians from simulated panel appearance to the first accepted Windows buffer. Four previously uncached English lines with a warmed Studio Live model took 1.34 s before and 0.73 s after. Twelve cached trials with varying popup timing took 1.19 s before and 0.58 s after. The four rendered WAV files had matching digests across the comparison. The fixture used 1600 × 1000 images, Windows OCR, a temporary profile and zero app volume. This excludes desktop pixel acquisition, live game load, cold loading and physical speaker latency. These are small-sample measurements. Reproduce the comparison with the developer script [response_benchmark.py](https://github.com/Kikoskia/LOTROVoice-Next/blob/main/companion/response_benchmark.py).
 
 ## Manual fallback
 

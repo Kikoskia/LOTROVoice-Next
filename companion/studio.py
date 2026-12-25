@@ -2,6 +2,7 @@
 import base64
 import hashlib
 from live_audio import Stream
+from voice import cached_pcm
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,6 @@ import sys
 import tempfile
 import threading
 import time
-import wave
 from acting_assets import REVISION
 
 HERE = Path(__file__).resolve().parent
@@ -111,8 +111,7 @@ class Studio:
                 self.messages = queue.Queue()
                 threading.Thread(target=receive,args=(self.child,self.messages),daemon=True).start()
             child, messages = self.child, self.messages
-        def read(seconds):
-            until = time.monotonic()+seconds
+        def read(until):
             while time.monotonic()<until:
                 if cancelled():
                     raise InterruptedError('Speech stopped')
@@ -126,13 +125,14 @@ class Studio:
             raise TimeoutError('Studio took too long. Close other GPU workloads and try again.')
         try:
             if fresh:
-                read(300)
+                read(time.monotonic()+300)
             self.status('Warming up the GPU…' if job.get('prime') else
                         'Performing · '+job['actor']+' / '+job['mood'])
             child.stdin.write(json.dumps(job)+'\n')
             child.stdin.flush()
+            deadline = time.monotonic()+300
             while True:
-                result = read(300)
+                result = read(deadline)
                 if 'pcm' not in result:
                     self.last_stats = result
                     break
@@ -151,15 +151,9 @@ class Studio:
     def make(self, job, cancelled, publish=None):
         key = hashlib.sha256(json.dumps([REVISION,1,job],sort_keys=True).encode()).hexdigest()
         path = self.engine.cache/('studio-'+key+'.wav')
-        if path.is_file():
-            try:
-                with wave.open(str(path)) as w:
-                    if w.getnframes()>1000 and path.stat().st_size>=44+2*w.getnframes():
-                        os.utime(path)
-                        self.last_stats = {'cached':True}
-                        return path
-            except (OSError,EOFError,wave.Error):
-                pass
+        if cached_pcm(path,1001):
+            self.last_stats = {'cached':True}
+            return path
         with tempfile.TemporaryDirectory(dir=self.engine.cache) as tmp:
             target = Path(tmp)/'take.wav'
             if publish is not None and job.get('engine')=='Live':

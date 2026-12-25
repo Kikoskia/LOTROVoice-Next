@@ -23,6 +23,8 @@ class Learning:
         self.health = tk.StringVar()
         self.active = self.paused = self.reading = self.saving = False
         self.epoch = 0
+        self.first_frame = self.retry_scene = self.lookup = None
+        self.ticket = None
         self.index = 0
         self.last_save = 0
         self.window = None
@@ -122,6 +124,10 @@ class Learning:
 
     def invalidate(self):
         self.epoch += 1
+        self.first_frame = self.retry_scene = self.lookup = None
+        if self.ticket is not None and self.host.scans.owner is self.ticket:
+            self.host.scans.owner = None
+        self.ticket = None
         self.signature = self.current = None
         self.retry_after = self.next_frame = self.last_save = 0
         self.stable = vision.Stable()
@@ -206,8 +212,10 @@ class Learning:
 
     def write_error(self):
         self.monitor.failed = True
+        self.host.root.bell()
         self.end()
         self.status.set('Learning stopped. Could not verify saved layouts.')
+        self.host.note.set(self.status.get())
         self.health.set(self.monitor.summary())
 
     def health_check(self):
@@ -227,14 +235,19 @@ class Learning:
     def play_callback(self):
         if self.monitor.active:
             marker,start = self.monitor.started,time.monotonic()
+            first = self.first_frame or start
+            serial = getattr(self.host,'generation',0)
             def played():
-                self.host.events.put(('played',(marker,round(1000*(time.monotonic()-start)))))
+                now = time.monotonic()
+                self.host.events.put(('played',(marker,serial,round(1000*(now-start)),round(1000*(now-first)))))
             return played
 
     def submitted(self,ok):
         if ok:
             self.stable.accepted(self.current,time.monotonic())
+            self.retry_scene = None
         else:
+            self.retry_scene = self.current
             self.retry_after = time.monotonic()+2
         self.signature = None if not ok else self.signature
         if self.monitor.active:
@@ -256,15 +269,18 @@ class Learning:
             if self.active:
                 self.status.set(self.mode+'  ·  Waiting for LOTRO')
             return
-        if self.host.busy and label and getattr(self,'pending',0)>1:
+        if self.host.busy and label and len(self.host.scans.pending)>=2:
             return
         if self.host.busy and not label:
             return
         if label:
             self.invalidate()
             self.window = g
-        self.host.busy = True
-        self.pending = getattr(self,'pending',0)+1
+        ticket = self.host.scans.start()
+        if ticket is None:
+            return
+        self.ticket = ticket
+        cached = self.lookup
         token = self.epoch,getattr(self.host,'generation',0)
         signature = self.signature
         # Only skip OCR after the current panel was independently confirmed.
@@ -275,31 +291,41 @@ class Learning:
             scene = error = stamp = None
             count = 0
             skipped = False
+            entry = None
+            def lookup(db,text):
+                nonlocal entry
+                if cached and cached[0]==text:
+                    entry = cached
+                else:
+                    entry = text,quest_index.match(db,text)
+                return entry[1]
             try:
                 image = screen.frame(g)
                 if image is None:
                     raise RuntimeError('Window unavailable or too small')
                 target = screen.npc()
-                stamp = (image.size,zlib.crc32(image.tobytes()),target)
+                pixels = image.tobytes('raw','BGRA')
+                stamp = (image.size,zlib.crc32(pixels),target)
                 skipped = allow_skip and stamp==signature
                 if not skipped:
-                    boxes = asyncio.run(screen.recognize(image,True))
+                    boxes = asyncio.run(screen.recognize(image,True,pixels))
                     count = len(boxes)
                     if screen.game()==g:
-                        scene = vision.detect(boxes,image.size,self.db,target)
+                        scene = vision.detect(boxes,image.size,self.db,target,lookup)
             except Exception as exc:
                 error = str(exc)[:140] or 'Scan unavailable'
             finally:
-                metrics = (stamp,skipped,time.monotonic()-started,count)
+                metrics = (stamp,skipped,time.monotonic()-started,count,ticket,started,entry)
                 self.host.events.put(('scene',(token,g,manual,label,scene,error,metrics)))
         threading.Thread(target=work,daemon=True).start()
 
     def receive(self,event):
         token,g,manual,label,scene,error,metrics = event
-        stamp,skipped,elapsed,count = metrics
+        stamp,skipped,elapsed,count,ticket,started,entry = metrics
         host = self.host
-        self.pending = max(0,getattr(self,'pending',1)-1)
-        host.busy = self.pending>0
+        if not host.scans.release(ticket):
+            return
+        self.ticket = None
         if token!=(self.epoch,getattr(host,'generation',0)) or self.paused or screen.game()!=g:
             return
         source = 'error' if error else 'unchanged' if skipped else scene.source if scene else 'empty'
@@ -307,16 +333,24 @@ class Learning:
         if skipped:
             return
         self.signature = None
+        self.lookup = entry
         if error:
             self.stable.update(None)
             self.status.set('Scan failed. '+error)
             return
         now = time.monotonic()
         stable,new = self.stable.update(scene,manual or bool(label),now)
+        if not stable or manual or label or self.first_frame is None:
+            self.first_frame = started
         mode = self.mode if self.active else 'One scan'
         if not stable:
             if not scene:
                 self.signature,self.next_frame = stamp,now+1.8
+            elif self.active and scene.category=='quest':
+                # Require a second independent read, sooner only for complete-looking lines.
+                complete = scene.text.rstrip('»”’\"\' ').endswith(('.', '!', '?', '…'))
+                dwell = 220 if complete else 490
+                host.schedule_scan(max(55,round(dwell-1000*(now-started))))
             self.status.set(mode+'  ·  '+('Checking panel …' if scene else 'Looking for dialogue …'))
             return
         if label=='quest' and (scene.layout['veto'] or not scene.text or not any(scene.layout['cues']) and scene.source!='reference'):
@@ -339,7 +373,7 @@ class Learning:
         state = ('Dialogue' if allowed else 'Silent')+'  ·  '+scene.source
         self.status.set(mode+'  ·  '+state)
         if (self.reading or manual and not self.active) and new and scene.text and allowed and label!='ignore':
-            if not manual and now<self.retry_after:
+            if not manual and now<self.retry_after and self.stable.same(scene,self.retry_scene):
                 self.signature = None
                 return
             text = scene.text if manual else vision.continuation(self.stable.spoken,scene)

@@ -1,12 +1,11 @@
 """English quest panel detection. No image, text or speaker goes into the layout store."""
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from statistics import median
 import json
 import re
 from health import replace_json
 
-from dialogue import clean, speaker_name
+from dialogue import clean, speaker_name, CONTROL
 import quest_index
 
 PRIVATE = re.compile(r'@|https?://|\b(?:password|account name|username|private message|whispers?|tells you|kinship chat|credit card|login|log in|sign in|billing|email address|enter code)\b', re.I)
@@ -74,7 +73,7 @@ def prose(s):
                 w.islower() and len(w) > 2 for w in s.split()[1:])))
 
 
-def detect(boxes, size, reference=None, target=''):
+def detect(boxes, size, reference=None, target='', lookup=None):
     width, height = size
     lines = rows(boxes)
     if not lines or any(PRIVATE.search(a.text) for a in lines):
@@ -94,6 +93,12 @@ def detect(boxes, size, reference=None, target=''):
         # A nearby right-hand objective header defines the physical column boundary.
         side = next((a for a in sides if 7*h < a.x-x < 43*h and -3*h < y-a.y < 8*h), None)
         right = side.x-h if side else x+40*h
+        # A title can line up with the prose, but sits above the opposite column's heading.
+        if (side and y < side.y-h and not re.search(r'[.!?,…:]', start.text)
+                and any(a.y>y and abs(a.y-side.y)<2*h and abs(a.x-x)<2*h and prose(a.text)
+                        for a in lines) and all(w.istitle() or w.isupper() or w.lower() in
+                        {'a','an','the','of','to','for','at','in','on','and'} for w in start.text.split())):
+            continue
         if start.r > right:
             continue
         group = [start]
@@ -102,7 +107,7 @@ def detect(boxes, size, reference=None, target=''):
                 continue
             if a.y-group[-1].b > 3.3*h or a.r > right:
                 break
-            if re.match('^this is a repeat',a.text,re.I) or META.search(a.text) or BLOCK.search(a.text) or CHAT.search(a.text) or NAME.match(a.text):
+            if CONTROL.fullmatch(a.text) or re.match('^this is a repeat',a.text,re.I) or META.search(a.text) or BLOCK.search(a.text) or CHAT.search(a.text) or NAME.match(a.text):
                 break
             if not re.search(r'[a-zA-Z]',a.text) or re.search(r'[=|%]|^\d|^[•*+]', a.text):
                 break
@@ -138,7 +143,7 @@ def detect(boxes, size, reference=None, target=''):
                     aspect=round(width*100/height))
     if candidates:
         _,group,flags,text,name,nearby,side = max(candidates, key=lambda c:c[0])
-        fixed, speaker = quest_index.match(reference, text) if reference and (any(flags) or target) else (text, '')
+        fixed, speaker = (lookup or quest_index.match)(reference, text) if reference and (any(flags) or target) else (text, '')
         speaker = speaker_name(speaker)
         side_on, level, button, pair, named = flags
         strong = (side_on and (button or level) or button and level
@@ -272,7 +277,7 @@ class Stable:
     def same(a,b):
         if not a or not b or a.npc!=b.npc or a.category!=b.category or distance(a.layout,b.layout)>42:
             return False
-        return a.text==b.text or SequenceMatcher(None,a.text,b.text).ratio()>.94
+        return a.text==b.text or quest_index.words(a.text)==quest_index.words(b.text)
 
     def accepted(self,scene,now):
         self.spoken = scene
@@ -285,5 +290,5 @@ class Stable:
         if self.misses>=2:
             self.spoken = None
         duplicate = (self.same(scene,self.spoken) or any(
-            now-t<7 and s.npc==scene.npc and s.text==scene.text for t,s in self.recent)) if scene else False
+            now-t<7 and s.npc==scene.npc and (s.text==scene.text or self.same(s,scene)) for t,s in self.recent)) if scene else False
         return bool(scene and stable), bool(scene and (manual or not duplicate))

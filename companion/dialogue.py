@@ -3,17 +3,22 @@ import re
 import unicodedata
 import threading
 from queue import Queue, Empty, Full
-from time import monotonic
+from functools import partial
 
 from ensemble import identity, cast, POOLS, FEMALE
 from performance import direct
+
+
+CONTROL = re.compile(
+    r'(?:(?:next |quest )?objectives?|(?:quest )?rewards?|(?:choose|select) (?:a |one )?reward|'
+    r'(?:accept|decline|finish|complete|continue|bestow|cancel|close)(?: quest| now)?)\s*:?', re.I)
 
 
 def clean(text):
     lines = []
     for line in unicodedata.normalize('NFC', text).splitlines():
         line = ' '.join(line.split())
-        if re.fullmatch(r'(?:quest )?(?:objectives?|rewards?|select a reward|quest rewards|accept|decline|finish now|continue|cancel|bestow quest)\s*:?', line, re.I):
+        if CONTROL.fullmatch(line):
             break
         if re.match(r'^(?:quest level|quest type|level)\s*[:\d]', line, re.I):
             continue
@@ -28,7 +33,10 @@ def pronounce(text, rules):
     words = {identity(k): v.strip() for k, v in rules.items() if k.strip() and v.strip()}
     if not words:
         return text
-    pattern = '|'.join(re.escape(k) for k in sorted(words, key=len, reverse=True))
+    # Fold only matched spans. Keep dialogue punctuation and the displayed line intact.
+    text = unicodedata.normalize('NFC', text)
+    pattern = '|'.join(re.escape(k).replace("'", "['’]").replace(r'\ ', r'\s+')
+                       for k in sorted(words, key=len, reverse=True))
     return re.sub(r'(?<!\w)(?:'+pattern+r')(?!\w)', lambda m: words.get(identity(m[0]), m[0]), text, flags=re.I)
 
 
@@ -120,11 +128,12 @@ class Pipeline:
     def produce(self):
         while True:
             serial, text, sid, speed, mode, register, strength, role, on_play = self.jobs.get()
+            cancelled = lambda serial=serial: serial!=self.serial
             try:
                 if serial!=self.serial:
                     continue
                 if role and role.get('prime'):
-                    self.studio.prime(role['engine'],lambda:serial!=self.serial)
+                    self.studio.prime(role['engine'],cancelled)
                     continue
                 if role:
                     import direction
@@ -138,10 +147,10 @@ class Pipeline:
                     if role:
                         if role.get('engine') in ('Live','Buffered'):
                             job['engine'] = role['engine']
-                            path = self.studio.make(job,lambda:serial!=self.serial,
-                                lambda stream:self.enqueue(serial,stream,job['actor'],on_play))
+                            path = self.studio.make(job,cancelled,
+                                partial(self.enqueue,serial,speaker=job['actor'],on_play=on_play))
                         else:
-                            path = self.studio.make(job,lambda:serial!=self.serial)
+                            path = self.studio.make(job,cancelled)
                     else:
                         part, rate, gain, gap, mood = job
                         path = (self.engine.make(part,sid,rate,gain,gap) if mode else
@@ -158,7 +167,7 @@ class Pipeline:
             serial, path, sid, on_play = self.audio.get()
             if serial == self.serial:
                 try:
-                    args = (path, sid, lambda: serial != self.serial, self.paused)
+                    args = (path, sid, lambda serial=serial: serial != self.serial, self.paused)
                     if on_play:
                         self.play(*args, on_play=on_play)
                     else:
