@@ -1,4 +1,4 @@
-"""Read a user-selected rectangle of a foreground LOTRO client on Windows."""
+"""Read a foreground LOTRO client on Windows."""
 import asyncio
 import ctypes as c
 from ctypes import wintypes as w
@@ -67,7 +67,24 @@ def capture(region):
     return gray.resize(tuple(round(n*scale) for n in gray.size)).convert('RGBA')
 
 
-async def recognize(image):
+def frame(g):
+    from PIL import ImageGrab
+    if not g or g != game():
+        return
+    _, x, y, width, height = g
+    if width<600 or height<400:
+        return
+    image = ImageGrab.grab(bbox=(x,y,x+width,y+height), all_screens=True)
+    if game()!=g:
+        return
+    # Suppress default chat and hotbar before OCR. Custom layouts may move chat.
+    image.paste(0,(0,int(.72*height),int(.37*width),height))
+    image.paste(0,(0,int(.93*height),width,height))
+    image.thumbnail((2880,1800))
+    return image.convert('RGBA')
+
+
+async def recognize(image, positioned=False):
     from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
     from winrt.windows.storage.streams import DataWriter
     from winrt.windows.media.ocr import OcrEngine
@@ -82,6 +99,20 @@ async def recognize(image):
         image.width, image.height)
     try:
         result = await reader.recognize_async(bitmap)
+        if positioned:
+            from statistics import median
+            boxes = []
+            for line in result.lines:
+                parts = [(word.text,word.bounding_rect) for word in line.words]
+                if not parts:
+                    continue
+                # WinRT sometimes reports tilted baselines even on a flat game window.
+                y = median(b.y+b.height/2 for _,b in parts)
+                half = median(b.height for _,b in parts)/2
+                for text,box in parts:
+                    boxes.append((text, round(box.x), round(y-half),
+                                  round(box.x+box.width), round(y+half)))
+            return boxes
         return '\n'.join(line.text for line in result.lines)
     finally:
         bitmap.close()

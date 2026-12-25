@@ -1,4 +1,4 @@
-# LOTRO Voice Next — Windows community preview 0.5
+# LOTRO Voice Next — Windows community preview 0.6
 
 Read English quest dialogue aloud with 28 local English Kokoro voices and 183 two-voice blends. Choose a narrator, cast individual characters and adjust the pace or pronunciation. No login, subscription, cloud speech service or earlier LOTROVoice installation is needed.
 
@@ -15,15 +15,30 @@ Already using an older version? Close the old version, back up `%LOCALAPPDATA%\L
 1. On 64-bit Windows 10 or 11, run **LOTROVoice-Next-Setup.exe** and open LOTRO Voice Next from Start. Alternatively, extract the entire ZIP to a folder you own and run **Start LOTRO Voice.cmd**. Both downloads are unsigned. Verify the published SHA-256 hashes before use. Accept the first-run download. The launcher installs a private Python runtime and dependencies under your local application data. It does not change your system Python. The launcher is an unsigned, readable script.
 2. Choose **Download voices**. Allow about 350 MB of network traffic for the model alone and several GB of temporary free space for all downloads, extraction and cache. Wait for **Voices ready**. You can now disconnect from the internet for narration.
 3. On the **Voices** tab, choose a voice, type a sample line or keep the example and select **Play sample**. Choose **Set narrator** to make this your default.
-4. Close other quest readers to prevent double playback. Use a windowed or borderless LOTRO client and open a quest. With LOTRO in front, point to the upper left of the **dialogue body** and press Ctrl+Shift+F7. Move to the lower right of the text and press the same shortcut again. Exclude titles, buttons and objectives. You do not need to click or drag.
-5. Press Ctrl+Shift+F8 to read the selected area. Repeat the two-corner selection if you move or resize the quest pane or change the UI scale. This preview reads visible text. Scroll manually to read additional passages.
+4. For automatic detection, open **Learn** and choose **Read + learn**. The two-corner method below is optional.
+
+## Hands-free quests
+
+Use a windowed or borderless English client and close other quest readers. **Get quest index** optionally downloads about 75 MB of English quest and speaker data from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore). Both files are checked against fixed SHA-256 hashes. The offline index has 42,242 distinct text and speaker pairs. No game dialogue is bundled in the installer. Game texts retain their original rights. The approach was informed by [LOTRO Spoken's public description](https://www.lotrointerface.com/downloads/info1367). This implementation is independent.
+
+- **Read + learn** reads likely quest dialogue and learns from normal play. **Learn silently** saves layouts without synthesizing speech. **Read only** uses existing corrections without saving new layouts. All three modes end when you close the app. **End** stops scanning and playback. **Pause** on Learn pauses scanning. The bottom Pause controls audio only.
+- Keep the quest open for two scans. Windows OCR looks for a cluster of text beside quest controls and excludes nearby objectives, rewards and many other interface elements. Reference matches can supply a speaker and correct closely matching full passages. Partial matches keep the visible text. A pinned speaker takes priority. Other fallbacks include the optional VoiceNext plugin, a recognized speaker heading and the narrator.
+- For feedback, use **Ctrl+Shift+F3** on a missed dialogue panel or **Ctrl+Shift+F4** to ignore a false positive while it remains visible. These optional corrections require a learning session. **Ctrl+Shift+F5** pauses or resumes. **F10** with the same modifiers stops queued speech. Review diagrams with **Previous** and **Next**. **Dialogue** and **Ignore** change a label. **Delete** removes one example. **Clear all** ends scanning and deletes the learning set. Hard exclusions and missing cues can still prevent playback.
+- While enabled, the app processes visible pixels within the foreground LOTRO client in memory. It masks the default lower-left chat area and bottom strip before OCR. Moved chat and overlays may still be visible. Pause before displaying private information. No microphone or system audio is captured. Scanning sends no data out.
+- The file `learning/layouts-v1.json` under the app data folder contains normalized row and control rectangles, scale, aspect ratio, flags, source category and labels. No screenshot, transcript or NPC name goes into it. A rolling limit of 120 automatic and 50 corrected examples per class keeps at most 510. Corrections influence closely matching layouts immediately. Three nearby reference-confirmed layouts can help recognize a partly obscured quest. This is a small local nearest-neighbour classifier for screen layouts. Voice models stay unchanged. Cast settings, the speech cache and `reference.db` are separate. Close the app to remove the optional reference file.
+- This experimental detector can miss short or fast-changing pages, read unrelated text, pick a wrong speaker or repeat a line after scrolling. It targets quest panels. Ambient speech bubbles, books and cinematics have no dedicated support. Keep other overlays hidden and switch to the manual fallback as needed.
+
+## Manual fallback
+
+1. Close other quest readers to prevent double playback. Use a windowed or borderless LOTRO client and open a quest. With LOTRO in front, point to the upper left of the **dialogue body** and press Ctrl+Shift+F7. Move to the lower right of the text and press the same shortcut again. Exclude titles, buttons and objectives. You do not need to click or drag.
+2. Press Ctrl+Shift+F8 to read the selected area. Repeat the two-corner selection if you move or resize the quest pane or change the UI scale. This preview reads visible text. Scroll manually to read additional passages.
 
 | Keyboard shortcut | Action |
 |---|---|
 | Ctrl+Shift+F6 | Mark opposite corners around a visible NPC name only (optional) |
 | Ctrl+Shift+F7 | Mark one corner, then the opposite corner |
-| Ctrl+Shift+F8 | Read the area now, replacing current speech |
-| Ctrl+Shift+F9 | Toggle automatic reading during this session |
+| Ctrl+Shift+F8 | Read the area now, or scan for a panel if no region is saved |
+| Ctrl+Shift+F9 | Toggle manual-region reading, or pause active hands-free detection |
 | Ctrl+Shift+F10 | Stop speech and clear the queue |
 
 These shortcuts are registered while the program is open. Close conflicting tools if Windows cannot reserve one. Automatic reading starts off. It checks for two matching reads and can pick up unrelated text under the selected rectangle. Use manual reading for the most control. Switching to another application stops new scans. Audio already queued may continue. Playback volume changes apply to the next spoken segment.
@@ -77,7 +92,7 @@ Use **Pronunciation** to enter one substitution per line, for example `Aelwyn = 
 - Missing OCR language? Install the English (United States) OCR language capability in Windows language settings. Use the same Windows account and normal privileges for the game and companion.
 - Empty or garbled text? Make sure the text is visible and unobstructed, increase its size and select the dialogue rectangle again. Windows OCR and game fonts can disagree.
 - The voice model and installer tool are checked against pinned SHA-256 digests. If verification fails, stop and check for a newer build.
-- The app checks the foreground process name before reading the selected area. The captured pixels are processed in memory. No game memory or microphone access, automated game input, analytics, or external dialogue service is used. Other overlays visible over the area can be captured.
+- The app checks the foreground process name before reading the game client or selected area. The captured pixels are processed in memory. No game memory or microphone access, automated game input, analytics, or external dialogue service is used. Other overlays visible over the area can be captured.
 - The local folder contains settings, a pronunciation dictionary, any saved names, and speech WAVs with a target cache limit of 512 MiB. Others who can read the folder could listen to them. To clear audio, close the app and remove only its audio folder.
 - To remove the app, close it and use Windows Installed apps or delete the extracted ZIP folder. The uninstaller leaves models, the runtime, settings and audio in place. To erase these, delete `%LOCALAPPDATA%\LOTRO Voice Next`. Remove the optional `VoiceNext` plugin folder under LOTRO's Documents/Plugins if you installed it. The game manages its own Script.log.
 - For a bug report include your Windows version, UI scale, chosen voice, and steps to reproduce with invented dialogue. Omit personal paths, screenshots of private chat, logs, credentials and actual quest recordings.

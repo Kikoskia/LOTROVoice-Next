@@ -45,6 +45,13 @@ assert not ui.prefs.get('assignments') and not ui.prefs.get('studio_cast')
 ui.speaker.set('')
 ui.lookup()
 root.update()
+ui.book.select(ui.learning.tab)
+ui.learning.start(False,True)
+assert ui.learning.active and not ui.learning.reading
+ui.learning.pause()
+assert ui.learning.paused
+ui.learning.end()
+assert not ui.learning.active
 ui.save()
 assert app.PREFS.exists()
 root.destroy()
@@ -55,6 +62,8 @@ ImageDraw.Draw(img).text((30, 35), 'The road is clear ahead.', fill='black',
 try:
     result = asyncio.run(screen.recognize(img))
     assert 'road' in result.lower(), result
+    positioned = asyncio.run(screen.recognize(img,True))
+    assert any('road' in word[0].lower() for word in positioned)
     print('Windows OCR smoke passed:', result)
 except RuntimeError as problem:
     if 'Enable English OCR' not in str(problem):

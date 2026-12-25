@@ -44,7 +44,7 @@ def devices():
     for i in range(mm.waveOutGetNumDevs()):
         caps = c.create_string_buffer(84)  # WAVEOUTCAPSW
         if not mm.waveOutGetDevCapsW(c.c_size_t(i),caps,84):
-            name = caps.raw[8:72].decode('utf-16-le','replace').split('\\0')[0]
+            name = caps.raw[8:72].decode('utf-16-le','replace').split('\0')[0]
             result[f'{i+1} · {name}'] = i
     return result or {'Windows default':-1}
 

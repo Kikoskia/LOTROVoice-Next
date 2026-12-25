@@ -1,5 +1,6 @@
 """LOTRO Voice Next, Windows community preview."""
 import screen
+import learning
 import tkinter as tk
 from tkinter import ttk, messagebox
 import ctypes
@@ -71,7 +72,7 @@ class App:
         self.selected = tk.StringVar(value=voice.NAMES[self.prefs.get('narrator', 26)])
         self.note = tk.StringVar()
         self.readout = tk.StringVar(value='Enter a name and choose Look up. Use Suggest voice after changing the filters.')
-        self.range_text = tk.StringVar(value='Area saved' if self.prefs.get('region') else 'Choose a text area in LOTRO')
+        self.range_text = tk.StringVar(value='Area saved' if self.prefs.get('region') else 'Try the Learn tab for hands-free quests')
         self.mode = tk.StringVar(value='Follow dialogue')
         self.register = tk.StringVar(value='Balanced')
         self.intensity = tk.DoubleVar(value=self.prefs.get('intensity', 85))
@@ -108,7 +109,7 @@ class App:
         style.map('TButton', background=[('active', '#cfdbd4')])
         style.configure('Action.TButton', background='#236355', foreground='white')
         style.map('Action.TButton', background=[('active', '#174b40')])
-        style.configure('TNotebook.Tab', padding=(18, 9))
+        style.configure('TNotebook.Tab', padding=(10, 9))
         style.map('TNotebook.Tab', background=[('selected', '#fcfbf6')])
         style.configure('TNotebook', borderwidth=0)
         style.configure('TCombobox', padding=5)
@@ -136,6 +137,7 @@ class App:
         a,b,c,d,e = [ttk.Frame(book, padding=12) for _ in range(5)]
         for frame, title in [(a,'Voices'),(e,'Acting'),(c,'Cast'),(b,'In game'),(d,'Pronunciation')]:
             book.add(frame, text=title)
+        self.learning = learning.Learning(self,ROOT)
         def label(parent, title, head=False):
             ttk.Label(parent, text=title, wraplength=635, justify='left',
                 font=('Segoe UI Semibold', 13) if head else ('Segoe UI', 10),
@@ -221,7 +223,7 @@ class App:
                         variable=self.lore,command=self.save).pack(anchor='w')
         label(c, 'Uses counts saved names sharing the exact profile. Changing a suggestion only takes effect after Save voice. Select Shared to find repeats.')
         self.refresh_cast()
-        label(b,'Read the quest window',True)
+        label(b,'Manual regions  ·  For hands-free quests, use Learn',True)
         label(b,'Use windowed or borderless mode. Open a quest and point to the upper left of the dialogue text. Press Ctrl + Shift + F7. Point to the lower right of the text and press the same keys again. Exclude the title and buttons.')
         ttk.Label(b, textvariable=self.range_text, foreground='#236355').pack(anchor='w',pady=5)
         label(b,'Ctrl + Shift + F8 reads the selected area. F9 with the same modifiers toggles automatic reading. Ctrl + Shift + F10 stops playback.')
@@ -676,6 +678,8 @@ class App:
         self.generation = getattr(self,'generation',0)+1
 
     def reset(self):
+        if self.learning.active and self.automatic.get():
+            self.learning.end()
         self.stable = StableText()
         self.stop()
         self.note.set('Automatic reading enabled.' if self.automatic.get() else 'Automatic reading off.')
@@ -687,7 +691,13 @@ class App:
         g = screen.game()
         if not g:
             return
-        if vk in (117,118):
+        if vk == 116:
+            self.learning.pause()
+        elif vk in (114,115):
+            self.learning.poll(label='quest' if vk==114 else 'ignore')
+        elif vk in (117,118):
+            if self.learning.active:
+                self.learning.end()
             selecting_name = vk == 117
             try:
                 point = screen.cursor(g)
@@ -714,6 +724,9 @@ class App:
         elif vk == 119:
             self.capture(True)
         elif vk == 120:
+            if self.learning.active:
+                self.learning.pause()
+                return
             self.automatic.set(not self.automatic.get())
             self.reset()
 
@@ -721,8 +734,8 @@ class App:
         if self.busy or self.selection:
             return
         region = self.prefs.get('region')
-        if not region:
-            self.note.set('Select the text area with Ctrl + Shift + F7 first.')
+        if self.learning.active or not region:
+            self.learning.poll(manual)
             return
         name_region = self.prefs.get('name_region') if self.name_ocr.get() else None
         pinned = self.locked.get()
@@ -756,12 +769,14 @@ class App:
         threading.Thread(target=read, daemon=True).start()
 
     def scan(self):
-        if self.automatic.get() and screen.game():
+        if self.learning.active:
+            self.learning.poll()
+        elif self.automatic.get() and screen.game():
             self.capture(False)
-        self.scan_id = self.root.after(850,self.scan)
+        self.scan_id = self.root.after(530 if self.learning.active else 850,self.scan)
 
     def listen(self):
-        for vk in range(117,122):
+        for vk in range(114,122):
             if not screen.user.RegisterHotKey(None,vk,0x4006,vk):
                 self.status('Another app is using Ctrl + Shift + F'+str(vk-111))
         msg = wintypes.MSG()
@@ -786,14 +801,23 @@ class App:
                 if studio.accelerated(ROOT):
                     self.backend.set('Live')
                 self.setup_button.configure(state='normal',text=self.setup_label())
-            elif kind=='ocr':
+            elif kind=='reference':
+                message,failed = value
+                self.learning.ref.set(message)
+                if failed:
+                    self.learning.fetch_button.configure(state='normal')
+            elif kind in ('scene','ocr'):
+                if kind=='scene':
+                    value = self.learning.receive(value)
+                    if not value:
+                        continue
                 self.busy = False
                 serial, manual, result = value
                 if not result or serial != getattr(self,'generation',0):
                     continue
                 text, speaker = result
                 speaker = self.locked.get() or speaker
-                if not manual and not self.stable.offer(text,speaker):
+                if kind=='ocr' and not manual and not self.stable.offer(text,speaker):
                     continue
                 if not text:
                     self.note.set('No dialogue found. Check the selected area.')
@@ -824,7 +848,7 @@ class App:
         self.tick_id = self.root.after(55,self.tick)
 
     def close(self):
-        self.stop()
+        self.learning.end()
         self.studio.unload()
         self.save()
         self.root.after_cancel(self.tick_id)

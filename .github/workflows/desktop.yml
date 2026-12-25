@@ -1,7 +1,7 @@
 name: Windows companion
 on:
   push:
-    branches: [development/neural-next, development/ensemble, development/acting, development/live, main]
+    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, main]
     paths: ['companion/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           $notice = (Resolve-Path -LiteralPath uv-LICENSE.txt).Path
           [IO.File]::WriteAllText($notice, [IO.File]::ReadAllText($notice).Replace("`r`n","`n"))
           if ((Get-FileHash uv-LICENSE.txt).Hash -ne '1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3') { throw 'Unexpected uv license' }
-          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','live_audio.py','live_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
+          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','live_audio.py','live_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','learning.py','quest_index.py','vision.py','test_learning.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'
@@ -174,7 +174,7 @@ jobs:
             LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip LOTROVoice-12-scenes.wav SHA256SUMS.txt
 
   studio-release:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.5]')
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.6]')
     needs: verify
     runs-on: ubuntu-latest
     permissions:
@@ -193,12 +193,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          if gh release view v0.5.0-preview.1 >/dev/null 2>&1; then exit 0; fi
+          if gh release view v0.6.0-preview.1 >/dev/null 2>&1; then exit 0; fi
           cp samples/LOTROVoice-Live.mp3 dist/
           cd dist
           unzip -tq LOTROVoice-Next-Windows.zip
           sha256sum *.zip *.exe *.mp3 > SHA256SUMS.txt
-          gh release create v0.5.0-preview.1 --target "$GITHUB_SHA" --prerelease \
-            --title "LOTRO Voice Next 0.5 • Studio Live" \
-            --notes "Play LOTROVoice-Live.mp3 for 30 local performances. Use the unsigned x64 Windows installer or portable ZIP. Keep Standard for CPU play. On NVIDIA GPUs open Acting, install or upgrade Studio, choose Live, check Studio output and press Warm up before play. The upgrade reuses verified 0.4 weights. Choose Buffered for uninterrupted takes under heavier loads, or Classic for the original runtime. The desktop test on one RTX 5080 Laptop generated 47 seconds of audio in 30 seconds after warm-up. Results vary with hardware and game load. The public preview needs testing in actual quests. See the companion guide for requirements and the samples folder for listening notes." \
+          gh release create v0.6.0-preview.1 --target "$GITHUB_SHA" --prerelease \
+            --title "LOTRO Voice Next 0.6 • Learning Mode" \
+            --notes "Try hands-free English quests. Open Learn, optionally get the offline quest index, then choose Read + learn, Learn silently or Read only. No rectangles required. Learning keeps layout diagrams locally. No screenshots or transcripts go into the training set. The optional reference links English quest lines to NPC names and can correct close OCR matches. This preview needs live gameplay testing. Use windowed or borderless LOTRO. Ctrl+Shift+F5 pauses detection and Ctrl+Shift+F10 stops speech. The unsigned Windows x64 installer and portable ZIP reuse existing voices and settings. See the companion guide for controls, data sources and limits. The sampler features Studio Live performances." \
             LOTROVoice-Next-Setup.exe LOTROVoice-Next-Windows.zip LOTROVoice-Live.mp3 SHA256SUMS.txt
