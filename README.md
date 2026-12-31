@@ -4,9 +4,13 @@ A free Windows companion that reads visible English quest dialogue aloud in *The
 
 **[Download the community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Installation and keyboard guide](companion/README.md) · [MIT-licensed companion](companion/)**
 
-## Hands-free quests in preview 0.6.1
+## Hands-free quests in preview 0.7.0
 
-Open **Learn**, choose **Get quest index** for optional offline NPC matching, then **Read + learn**. Play with the English client in windowed or borderless mode. No rectangle selection is required. **Learn silently** collects layout examples without speaking. **Read only** leaves the training set untouched. The local classifier saves text-free diagrams, learns from matched quest panels and accepts optional corrections. The live counters distinguish verified layout saves from queued lines and playback starts. Press Ctrl+Shift+F5 to pause detection. [How it works, privacy and limits](companion/README.md#hands-free-quests).
+For this development build, extract the source ZIP, open **companion** and run **Learn-LOTRO.cmd**. The title bar should show **0.7.0 preview**. Previous installed launchers still start their original copy.
+
+The reader looks for the quest frame, separates the dialogue from the objective column and filters colored system instructions. Use **Learn → Diagnostics** to inspect the latest scan. Open **Shortcuts** to rebind or disable keys.
+
+For normal startup open **Learn**, choose **Get quest index** for optional offline NPC matching, then **Read + learn**. Play with the English client in windowed or borderless mode. No rectangle selection is required. **Learn silently** collects layout examples without speaking. **Read only** leaves the training set untouched. The local classifier saves text-free diagrams, learns from matched quest panels and accepts optional corrections. The live counters distinguish verified layout saves from queued lines and playback starts. Press Ctrl+Shift+F5 to pause detection. [How it works, privacy and limits](companion/README.md#hands-free-quests).
 
 ## Listen to Studio
 
@@ -26,7 +30,7 @@ Run **LOTROVoice-Next-Setup.exe** and open LOTRO Voice Next from Start, or extra
 
 - Assign a recurring voice automatically from 28 English Kokoro voices and 183 two-voice blends. Each blend combines learned styles before speech synthesis. Similar profiles can sound alike.
 - Pick a scene, adjust the pace, try a character register and save a performance. The Cast tab lets you find shared voices, change an assignment or pin a speaker.
-- For the manual fallback, mark the dialogue with Ctrl+Shift+F7 twice. Select an optional name area with Ctrl+Shift+F6 twice, or use the name plugin. Press Ctrl+Shift+F8 to read. Ctrl+Shift+F10 stops speech.
+- For the manual fallback, choose **Select text** and drag inside the preview, or mark opposite corners with Ctrl+Alt+Shift+D twice. Select an optional name area with Ctrl+Shift+F6 twice, or use the name plugin. Press Ctrl+Alt+Shift+R to read. Ctrl+Shift+F10 stops speech.
 - Let punctuation and phrase cues shape pauses, speed and emphasis. The app preserves the wording apart from text cleanup and your pronunciation substitutions.
 
 This unsigned preview supports Windows x64 with English OCR. The Windows checks exercise a clean installation, UI interactions, text recognition and Standard synthesis. GPU testing is separate. Live gameplay, audio-device compatibility, name accuracy, performance and subjective delivery still need listener testing.

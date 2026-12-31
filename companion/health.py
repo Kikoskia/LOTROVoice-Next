@@ -63,7 +63,7 @@ class Monitor:
             return
         self.last_progress = self.clock()
         self.counts['scans'] += 1
-        self.counts[source if source in ('error','empty','reference','controls','candidate','interface','unchanged') else 'empty'] += 1
+        self.counts[source if source in ('error','empty','reference','controls','candidate','interface','quotation','unchanged') else 'empty'] += 1
         self.errors = self.errors+1 if source=='error' else 0
         if source not in ('unchanged','error'):
             self.samples.append(round(elapsed*1000))

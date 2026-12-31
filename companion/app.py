@@ -1,6 +1,8 @@
 """LOTRO Voice Next, Windows community preview."""
 import screen
 import learning
+import controls
+import quest_panel
 import runtime_state
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -85,6 +87,14 @@ class App:
         self.summary = tk.StringVar()
         self.cast_filter = tk.StringVar(value='Everyone')
         self.try_history = []
+        self.keys = self.prefs.get('shortcuts')
+        if not controls.valid(self.keys):
+            self.keys = controls.DEFAULT.copy()
+        self.key_status = tk.StringVar()
+        self.key_changed = threading.Event()
+        self.key_changed.set()
+        self.picking = False
+        self.pending_read = None
         self.build()
         self.refresh()
         if self.recovered:
@@ -96,7 +106,7 @@ class App:
 
     def build(self):
         r = self.root
-        r.title('LOTRO Voice Next  •  Community preview')
+        r.title('LOTRO Voice Next  •  0.7.0 preview')
         # Keep the audition and cast controls visible on short displays.
         w,h = r.winfo_screenwidth(),r.winfo_screenheight()
         r.tk.call('tk','scaling',min(float(r.tk.call('tk','scaling')),1.6,w/670,h/605))
@@ -225,11 +235,14 @@ class App:
         label(c, 'Uses counts saved names sharing the exact profile. Changing a suggestion only takes effect after Save voice. Select Shared to find repeats.')
         self.refresh_cast()
         label(b,'Manual regions  ·  For hands-free quests, use Learn',True)
-        label(b,'Use windowed or borderless mode. Open a quest and point to the upper left of the dialogue text. Press Ctrl + Shift + F7. Point to the lower right of the text and press the same keys again. Exclude the title and buttons.')
-        ttk.Label(b, textvariable=self.range_text, foreground='#236355').pack(anchor='w',pady=5)
-        label(b,'Ctrl + Shift + F8 reads the selected area. F9 with the same modifiers toggles automatic reading. Ctrl + Shift + F10 stops playback.')
+        label(b,'Choose Select text, switch to LOTRO and drag over the dialogue in the preview. Return to LOTRO to hear it once. A new selection ends Learn mode.')
+        box = row(b)
+        for text,action in [('Select text', self.select_text),('Select name',lambda:controls.picker(self,True)),
+                            ('Read once',self.arm_read),('Shortcuts',self.edit_keys)]:
+            ttk.Button(box,text=text,command=action).pack(side='left',padx=(0,6))
+        ttk.Label(b,textvariable=self.range_text,foreground='#236355').pack(anchor='w',pady=4)
+        ttk.Label(b,textvariable=self.key_status,wraplength=670).pack(anchor='w')
         ttk.Checkbutton(b, text='Read automatically while LOTRO is active', variable=self.automatic, command=self.reset).pack(anchor='w', pady=5)
-        label(b,'Automatic reading starts off and can pick up unrelated text. For visible speaker names, use Ctrl + Shift + F6 twice on the name alone. Check the results on Cast.')
         ttk.Checkbutton(b,text='Read the selected name area instead of the plugin',variable=self.name_ocr,command=self.reset).pack(anchor='w')
         label(b,'Automatic casting for named speakers',True)
         box = row(b)
@@ -340,7 +353,7 @@ class App:
 
     def recall_quest(self):
         if self.quest is None:
-            self.note.set('Read a quest this session with Ctrl + Shift + F8 first.')
+            self.note.set('Read a quest this session first.')
             return
         text,name = self.quest
         self.speaker.set(name)
@@ -686,24 +699,60 @@ class App:
             self.pause_button.configure(text='Resume')
 
     def stop(self):
+        self.pending_read = None
         self.pipeline.stop()
         self.pause_button.configure(text='Pause')
         self.note.set('Stopped.')
         self.generation = getattr(self,'generation',0)+1
 
     def reset(self):
+        if self.automatic.get() and not self.prefs.get('region'):
+            self.automatic.set(False)
+            self.note.set('Select a dialogue area first.')
+            return
         if self.learning.active and self.automatic.get():
             self.learning.end()
         self.stable = StableText()
         self.stop()
         self.note.set('Automatic reading enabled.' if self.automatic.get() else 'Automatic reading off.')
 
+    def edit_keys(self):
+        return controls.editor(self)
+
+    def select_text(self):
+        controls.picker(self)
+
+    def set_area(self,rect,name):
+        if self.learning.active:
+            self.learning.end()
+        self.selection = None
+        self.automatic.set(False)
+        if name:
+            self.name_ocr.set(True)
+        self.prefs['name_region' if name else 'region'] = rect
+        self.save()
+        self.reset()
+        self.range_text.set('Speaker area saved.' if name else 'Area saved. Use Read once or your read shortcut.')
+
+    def arm_read(self,window=None):
+        if not self.prefs.get('region'):
+            self.select_text()
+            return
+        if self.learning.active:
+            self.learning.end()
+        self.automatic.set(False)
+        self.selection = None
+        self.pending_read = (window,time.monotonic()+20)
+        self.note.set("Switch back to LOTRO within 20 seconds to read the selected area.")
+        self.schedule_scan(150)
+
     def hotkey(self, vk):
         if vk == 121:
+            self.pending_read = None
             self.stop()
             return
         g = screen.game()
-        if not g:
+        if not g or self.picking:
             return
         if vk == 116:
             self.learning.pause()
@@ -726,12 +775,7 @@ class App:
                     self.selection = None
                     if abs(x-a)*g[3] < (25 if selecting_name else 90) or abs(y-b)*g[4] < (10 if selecting_name else 30):
                         raise ValueError('Area too small. Please select both corners again.')
-                    if selecting_name:
-                        self.name_ocr.set(True)
-                    self.prefs['name_region' if selecting_name else 'region'] = [min(x,a),min(y,b),max(x,a),max(y,b)]
-                    self.save()
-                    self.reset()
-                    self.range_text.set('Speaker area saved.' if selecting_name else 'Area saved. Press Ctrl + Shift + F8 in LOTRO to read.')
+                    self.set_area([min(x,a),min(y,b),max(x,a),max(y,b)],selecting_name)
                     self.root.bell()
             except ValueError as exc:
                 self.range_text.set(str(exc))
@@ -761,7 +805,7 @@ class App:
         name_region = self.prefs.get('name_region') if self.name_ocr.get() else None
         pinned = self.locked.get()
         if self.name_ocr.get() and not name_region and not pinned:
-            self.note.set('Select a speaker name with Ctrl + Shift + F6 twice first.')
+            self.note.set('Use Select name on the In game tab first.')
             return
         g = screen.game()
         if not g:
@@ -784,8 +828,11 @@ class App:
                             speaker = screen.npc()
                     image = screen.capture(region)
                     if image is not None:
-                        text = clean(asyncio.run(screen.recognize(image)))
-                        if screen.game() == g:
+                        raw = asyncio.run(screen.recognize(image))
+                        text = clean(raw)
+                        if quest_panel.unsafe(raw):
+                            self.status("Blocked private text or interface. Select dialogue only.")
+                        elif screen.game() == g:
                             result = (text, speaker)
             except Exception as exc:
                 self.status('Reading failed. '+str(exc))
@@ -803,7 +850,19 @@ class App:
             if self.scans.expire():
                 self.learning.stable.update(None)
                 self.note.set('Capture timed out. Retrying.')
-            if self.learning.active:
+            if self.picking:
+                interval = 250
+            elif self.pending_read:
+                window,deadline = self.pending_read
+                game = screen.game()
+                if time.monotonic()>deadline or (game and window and game!=window):
+                    self.pending_read = None
+                    self.note.set('Read cancelled. Check window position and try again.')
+                elif game and not self.busy:
+                    self.pending_read = None
+                    self.capture(True)
+                interval = 160
+            elif self.learning.active:
                 self.learning.poll()
                 self.learning.health_check()
                 interval = self.learning.interval()
@@ -815,13 +874,21 @@ class App:
             self.scan_id = self.root.after(interval,self.scan)
 
     def listen(self):
-        for vk in range(114,122):
-            if not screen.user.RegisterHotKey(None,vk,0x4006,vk):
-                self.status('Another app is using Ctrl + Shift + F'+str(vk-111))
+        # Registration and removal must occur on the same Windows thread.
+        user = screen.user
         msg = wintypes.MSG()
-        while screen.user.GetMessageW(ctypes.byref(msg),None,0,0) > 0:
-            if msg.message == 0x0312:
-                self.events.put(('key', msg.wParam))
+        bound = {}
+        while True:
+            if self.key_changed.is_set():
+                self.key_changed.clear()
+                bound,failed = controls.register(user,self.keys,bound)
+                self.events.put(('keys','Unavailable: '+', '.join(failed) if failed else
+                                 f'{len(bound)} shortcuts enabled. Choose Shortcuts to edit or disable.'))
+            while user.PeekMessageW(ctypes.byref(msg),None,0x312,0x312,1):
+                pair = (msg.lParam & 0xf,(msg.lParam >> 16) & 0xffff)
+                if bound.get(msg.wParam)==pair:
+                    self.events.put(('key', msg.wParam))
+            self.key_changed.wait(.04)
 
     def tick(self):
         try:
@@ -839,6 +906,10 @@ class App:
                 break
             if kind=='key':
                 self.hotkey(value)
+            elif kind=='keys':
+                self.key_status.set(value)
+                if value.startswith('Unavailable'):
+                    self.note.set(value)
             elif kind=='played':
                 marker,serial,elapsed,total = value
                 monitor = self.learning.monitor
@@ -926,5 +997,8 @@ class App:
 
 if __name__ == '__main__':
     root = tk.Tk()
-    App(root)
+    ui = App(root)
+    if os.environ.get('LOTROVOICE_READ_LEARN')=='1':
+        ui.book.select(ui.learning.tab)
+        ui.learning.start(True,True)
     root.mainloop()

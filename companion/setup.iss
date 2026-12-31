@@ -1,7 +1,7 @@
 [Setup]
 AppId=Kikoskia.LOTROVoiceNext
 AppName=LOTRO Voice Next
-AppVersion=0.6.2-preview.1
+AppVersion=0.7.0-preview.1
 AppPublisher=LOTRO Voice Next contributors
 AppPublisherURL=https://github.com/Kikoskia/LOTROVoice-Next
 DefaultDirName={localappdata}\Programs\LOTROVoiceNext
@@ -19,6 +19,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "Fresh copy\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
+Name: "{autoprograms}\LOTRO Voice Next - Read and learn"; Filename: "{app}\Learn-LOTRO.cmd"; WorkingDir: "{app}"
 Name: "{autoprograms}\LOTRO Voice Next"; Filename: "{app}\Start LOTRO Voice.cmd"; WorkingDir: "{app}"
 Name: "{autodesktop}\LOTRO Voice Next"; Filename: "{app}\Start LOTRO Voice.cmd"; WorkingDir: "{app}"; Tasks: desktopicon
 [Run]

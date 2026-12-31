@@ -11,7 +11,7 @@ import quest_index
 PRIVATE = re.compile(r'@|https?://|\b(?:password|account name|username|private message|whispers?|tells you|kinship chat|credit card|login|log in|sign in|billing|email address|enter code)\b', re.I)
 CHAT = re.compile(r'\[.{1,28}\]|^\w{2,24}\s*:|\b(?:says|tells|shouts|chat channel|world chat)\b\s*[:,]', re.I)
 BLOCK = re.compile(r'\b(?:backpacks?|inventory|bags? ?\d|item level|durability|armou?r value|binds? (?:on|to)|bound to|sell value|minimum level|requires level|damage per second|auction house|wallet|mailbox|quest log|crafting panel|vendor|key mapping|options|settings|graphics|audio options|interface settings|logout|log out|quit game|character panel|equipment|vault|lotro store|buyback|trade request|delete item|fellowship invitation|invite to|confirm purchase|auctioneer)\b|[+]\d+|\d+ ?/ ?\d+', re.I)
-META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\b|choose (?:one|a reward)|select a reward|bestow quest|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
+META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\s*:?$|choose (?:one|a reward)|select a reward|bestow quest|completing this quest will|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
 BUTTON = re.compile(r'^(?:accept|decline|finish|continue|complete|bestow)(?: now| quest)?$', re.I)
 SIDE = re.compile(r'^(?:next|quest) objectives?\b', re.I)
 NAME = re.compile(r'^(?:NPC|speaker|talking to)\s*:\s*(.+)$', re.I)
@@ -76,13 +76,16 @@ def prose(s):
 def detect(boxes, size, reference=None, target='', lookup=None):
     width, height = size
     lines = rows(boxes)
-    if not lines or any(PRIVATE.search(a.text) for a in lines):
+    if not lines or any(PRIVATE.search(a.text) or re.match(r'^(knowledgebase|contact support|my tickets|report a bug)$',a.text,re.I) for a in lines):
         return None
     h = max(6, median(a.b-a.y for a in lines))
     buttons = [a for a in lines if BUTTON.match(title(a.text))]
     sides = [a for a in lines if SIDE.match(title(a.text))]
     levels = [a for a in lines if re.match(r'q[uwv]est leve[lie]', title(a.text))]
     rewards = [a for a in lines if re.match(r'^(quest )?rewards?$', title(a.text))]
+    # An isolated OK is never sufficient. Require quoted speech, a title,
+    # a centred button below the text and no nearby interface/chat hazard.
+    ok = [a for a in lines if title(a.text) in ('ok','okay')]
     blocked = [a for a in lines if BLOCK.search(a.text)]
     hazards = blocked + [a for a in lines if CHAT.search(a.text) and not NAME.match(a.text) and not META.match(a.text)]
     candidates = []
@@ -117,8 +120,17 @@ def detect(boxes, size, reference=None, target='', lookup=None):
         level = any(x-3*h < a.x < x+30*h and 0 < y-a.y < 10*h for a in levels)
         if side and any(abs(a.x-side.x)<4*h and 0<a.y-side.y<32*h for a in rewards):
             level = True
+        quoted = bool(re.match(r"""^[‘’'“"]""",start.text))
+        confirm = [a for a in ok if x+3*h<a.x<x+50*h and end<a.y<y+70*h]
+        headings = [a for a in lines if x+4*h<a.x<x+48*h and h<y-a.y<9*h
+                    and len(a.text.split())>=2 and not BLOCK.search(a.text)
+                    and not re.search(r"(?i)\b(?:says|whispers|tells|chat|shouts)\b",a.text)
+                    and (not CHAT.search(a.text) or re.match(r"(?i)^crafting\s*:",a.text))]
+        reminder = bool(quoted and confirm and headings)
+        if reminder:
+            nearby = confirm
         excluded = any(x-3*h < a.x < right and y-9*h < a.y < end+7*h
-                       for a in hazards)
+                       for a in hazards if not (reminder and a in headings))
         if excluded:
             continue
         text = clean('\n'.join(a.text for a in group))
@@ -132,6 +144,8 @@ def detect(boxes, size, reference=None, target='', lookup=None):
             if not META.match(s) and not re.search(r'[.!?]', s) and len(s.split()) <= 3 and s.istitle():
                 name = speaker_name(s)
         flags = [bool(side),level,bool(nearby),len(nearby)>=2,bool(name)]
+        if reminder:
+            flags[1] = True
         score = (9*bool(side) + 5*level + 3*min(2,len(nearby)) + 3*bool(name)
                  + min(8,len(group)) + min(3,len(text)/140) + bool(re.search('[.!?]',text)))
         candidates.append((score,group,flags,text,name,nearby,side))
@@ -151,6 +165,10 @@ def detect(boxes, size, reference=None, target='', lookup=None):
         if strong or speaker or side_on or level or named or button or (len(group)>=2 and not blocked):
             shape = layout(group,flags,nearby+([side] if side else []),False)
             source = 'reference' if speaker else 'controls' if strong else 'candidate'
+            if (not any(flags) and not blocked and len(group)>=2 and len(text.split())>=6
+                    and re.match(r"""^[‘’'“"]""",text) and re.search(r"""[.!?][‘’'”"]?$""",text)):
+                # A quote alone permits correction, never automatic approval.
+                source = 'quotation'
             return Scene(fixed, speaker or name or speaker_name(target),
                          'quest' if speaker or strong else 'uncertain',shape,source)
     if blocked:
@@ -175,7 +193,7 @@ def valid_item(item):
         return False
     data = item['layout']
     if (item['label'] not in LABELS or type(item['manual'])!=bool or
-        item['source'] not in ('reference','candidate','controls','interface') or
+        item['source'] not in ('reference','candidate','controls','interface','quotation') or
         not isinstance(data,dict) or set(data)!={'rows','marks','cues','veto','scale','aspect'}):
         return False
     binary = lambda x: type(x)==int and x in (0,1)
@@ -219,8 +237,14 @@ class Memory:
         if scene.layout['veto']:
             return False
         cues = scene.layout['cues']
+        if scene.source=='quotation':
+            # Only the most recent close, explicit match can authorize unmarked text.
+            for e in reversed(self.items):
+                if e['manual'] and e['source']=='quotation' and distance(scene.layout,e['layout'])<=10:
+                    return e['label']=='quest'
+            return False
         matches = sorted((distance(scene.layout,e['layout']),-i,e['label'])
-                          for i,e in enumerate(self.items) if e['manual'])
+                          for i,e in enumerate(self.items) if e['manual'] and e['source']!='quotation')
         if matches and matches[0][0] <= 34:
             return matches[0][2]=='quest' and bool(any(cues) or scene.source=='reference')
         if scene.category=='quest':
@@ -234,7 +258,7 @@ class Memory:
         items = self.items.copy()
         if replace is not None:
             items.pop(replace)
-        if label=='quest' and not any(scene.layout['cues']) and scene.source!='reference':
+        if label=='quest' and not any(scene.layout['cues']) and scene.source not in ('reference','quotation'):
             return False
         if scene.layout['veto'] and label=='quest':
             return False

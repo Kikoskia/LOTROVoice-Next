@@ -16,6 +16,19 @@ app.ROOT = Path('check')
 app.PREFS = app.ROOT / 'settings.json'
 app.App.listen = lambda self: None
 ui = app.App(root)
+editor = ui.edit_keys()
+editor.destroy()
+ui.learning.debug.set(True)
+ui.learning.explain('Quest buttons', 'Follow the trail.')
+assert 'Follow the trail' in ui.learning.preview.get()
+ui.learning.debug.set(False)
+assert not ui.learning.preview.get()
+ui.set_area([.15,.2,.45,.5],False)
+assert ui.prefs['region']==[.15,.2,.45,.5]
+ui.arm_read()
+assert ui.pending_read
+ui.stop()
+assert not ui.pending_read
 ui.speaker.set("Strider")
 ui.lookup()
 assert ui.role.get() == 'Ranger'

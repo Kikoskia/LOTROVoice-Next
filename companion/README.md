@@ -1,6 +1,12 @@
-# LOTRO Voice Next — Windows community preview 0.6.2
+# LOTRO Voice Next — Windows community preview 0.7.0
 
 Read English quest dialogue aloud with 28 local English Kokoro voices and 183 two-voice blends. Choose a narrator, cast individual characters and adjust the pace or pronunciation. No login, subscription, cloud speech service or earlier LOTROVoice installation is needed.
+
+## Test this preview
+
+Close the previous companion. Extract to a fresh folder and double-click **Learn-LOTRO.cmd** (inside **companion** in a source archive). This starts Read + learn. The normal **Start LOTRO Voice.cmd** starts with scanning off. Existing voice models, cast and Studio preferences are reused. First-time setup requires internet access. Check that the title says **0.7.0 preview**.
+
+Open an unobstructed quest with the English client in front. Leave it open for two scans. Enable **Learn → Diagnostics** before switching to the game to view the last scan, its decision, elapsed scan time and up to 86 characters of approved dialogue on return. Disable it before sharing your screen. This preview is held in memory. **Queued** counts submitted narration, and **Started** counts audio accepted by Windows. Use **Acting → Play take** with your own text to test the selected output independently.
 
 ## Listen before installing
 
@@ -22,10 +28,10 @@ Already using an older version? Close the old version, back up `%LOCALAPPDATA%\L
 Use a windowed or borderless English client and close other quest readers. **Get quest index** optionally downloads about 75 MB of English quest and speaker data from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore). Both files are checked against fixed SHA-256 hashes. The offline index has 42,242 distinct text and speaker pairs. No game dialogue is bundled in the installer. Game texts retain their original rights. The approach was informed by [LOTRO Spoken's public description](https://www.lotrointerface.com/downloads/info1367). This implementation is independent.
 
 - **Read + learn** reads likely quest dialogue and learns from normal play. **Learn silently** saves layouts without synthesizing speech. **Read only** uses existing corrections without saving new layouts. All three modes end when you close the app. **End** stops scanning and playback. **Pause** on Learn pauses scanning. The bottom Pause controls audio only.
-- Keep the quest open for two scans. Windows OCR looks for a cluster of text beside quest controls and excludes nearby objectives, rewards and many other interface elements. Reference matches can supply a speaker and correct closely matching full passages. Partial matches keep the visible text. A pinned speaker takes priority. Other fallbacks include the optional VoiceNext plugin, a recognized speaker heading and the narrator.
-- For feedback, use **Ctrl+Shift+F3** on a missed dialogue panel or **Ctrl+Shift+F4** to ignore a false positive while it remains visible. These optional corrections require a learning session. **Ctrl+Shift+F5** pauses or resumes. **F10** with the same modifiers stops queued speech. Review diagrams with **Previous** and **Next**. **Dialogue** and **Ignore** change a label. **Delete** removes one example. **Clear all** ends scanning and deletes the learning set. Hard exclusions and missing cues can still prevent playback.
+- Keep the quest open for two scans. The default skin detector checks the title strip, vertical borders, two panes and bottom buttons, including single-button reminders. It enlarges neutral text from the left pane for OCR and removes strongly colored instruction rows. It can miss custom skins, colored story text or partly covered panels. Close Help first. When no frame is identified, Windows OCR looks for a cluster of text beside quest controls and excludes nearby objectives, rewards and many other interface elements. Reference matches can supply a speaker and correct closely matching full passages. Partial matches keep the visible text. A pinned speaker takes priority. Other fallbacks include the optional VoiceNext plugin, a recognized speaker heading and the narrator.
+- For feedback, use **Ctrl+Shift+F3** on a missed dialogue panel or **Ctrl+Shift+F4** to ignore a false positive while it remains visible. These optional corrections require a learning session. **Ctrl+Shift+F5** pauses or resumes. **F10** with the same modifiers stops queued speech. Review diagrams with **Previous** and **Next**. **Dialogue** and **Ignore** change a label. **Delete** removes one example. **Clear all** ends scanning and deletes the learning set. A complete multi-line quotation without recognizable buttons can be confirmed explicitly. Only similar quoted layouts can reuse this correction. Unmarked ordinary paragraphs, chat and blocked interfaces still require a safer selection or remain silent.
 - While enabled, the app processes visible pixels within the foreground LOTRO client in memory. It masks the default lower-left chat area and bottom strip before OCR. Moved chat and overlays may still be visible. Pause before displaying private information. No microphone or system audio is captured. Scanning sends no data out.
-- The file `learning/layouts-v1.json` under the app data folder contains normalized row and control rectangles, scale, aspect ratio, flags, source category and labels. No screenshot, transcript or NPC name goes into it. A rolling limit of 120 automatic and 50 corrected examples per class keeps at most 510. Corrections influence closely matching layouts immediately. Three nearby reference-confirmed layouts can help recognize a partly obscured quest. This is a small local nearest-neighbour classifier for screen layouts. Voice models stay unchanged. Cast settings, the speech cache and `reference.db` are separate. Close the app to remove the optional reference file.
+- Existing v1 layouts are copied on first launch. Clear all deletes both versions. The file `learning/layouts-v2.json` under the app data folder contains normalized row and control rectangles, scale, aspect ratio, flags, source category and labels. No screenshot, transcript or NPC name goes into it. A rolling limit of 120 automatic and 50 corrected examples per class keeps at most 510. Corrections influence closely matching layouts immediately. Three nearby reference-confirmed layouts can help recognize a partly obscured quest. This is a small local nearest-neighbour classifier for screen layouts. Voice models stay unchanged. Cast settings, the speech cache and `reference.db` are separate. Close the app to remove the optional reference file.
 - This experimental detector can miss short or fast-changing pages, read unrelated text, pick a wrong speaker or repeat a line after scrolling. It targets quest panels. Ambient speech bubbles, books and cinematics have no dedicated support. Keep other overlays hidden and switch to the manual fallback as needed.
 
 ### Check collection while playing
@@ -48,14 +54,16 @@ On one RTX 5080 Laptop GPU, a controlled comparison with 0.6.1 measured the foll
 
 ## Manual fallback
 
-1. Close other quest readers to prevent double playback. Use a windowed or borderless LOTRO client and open a quest. With LOTRO in front, point to the upper left of the **dialogue body** and press Ctrl+Shift+F7. Move to the lower right of the text and press the same shortcut again. Exclude titles, buttons and objectives. You do not need to click or drag.
-2. Press Ctrl+Shift+F8 to read the selected area. Repeat the two-corner selection if you move or resize the quest pane or change the UI scale. This preview reads visible text. Scroll manually to read additional passages.
+1. Open a quest. Choose **Learn → Select text** or **In game → Select text**, then switch to LOTRO within 20 seconds. The preview is a temporary, masked screenshot held in memory. Drag around just the dialogue, excluding the title, buttons, objectives and chat. Escape cancels. Saving a region ends hands-free learning.
+2. Return to the same game window within 20 seconds to hear it once. Use **In game → Read once** to repeat. Choose **Learn → Read + learn** again to resume automatic detection. Use **Select name** for an optional speaker region in manual mode.
+3. Alternatively, point at two opposite corners and press Ctrl+Alt+Shift+D at each corner. Ctrl+Alt+Shift+R reads the area. Reselect after moving or resizing the panel.
+4. In **Learn → Shortcuts**, pick a combination or **Off** for each action. **Apply** saves and registers the changes immediately. Unavailable keys are listed on **In game**. The previous F7 and F8 bindings are off by default. These shortcuts are global while the app runs. No game bindings are modified.
 
 | Keyboard shortcut | Action |
 |---|---|
 | Ctrl+Shift+F6 | Mark opposite corners around a visible NPC name only (optional) |
-| Ctrl+Shift+F7 | Mark one corner, then the opposite corner |
-| Ctrl+Shift+F8 | Read the area now, or scan for a panel if no region is saved |
+| Ctrl+Alt+Shift+D | Mark one corner, then the opposite corner |
+| Ctrl+Alt+Shift+R | Read the area now, or scan for a panel if no region is saved |
 | Ctrl+Shift+F9 | Toggle manual-region reading, or pause active hands-free detection |
 | Ctrl+Shift+F10 | Stop speech and clear the queue |
 

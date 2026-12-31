@@ -1,7 +1,7 @@
 name: Windows companion
 on:
   push:
-    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, main]
+    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, development/quest-panels, main]
     paths: ['companion/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           $notice = (Resolve-Path -LiteralPath uv-LICENSE.txt).Path
           [IO.File]::WriteAllText($notice, [IO.File]::ReadAllText($notice).Replace("`r`n","`n"))
           if ((Get-FileHash uv-LICENSE.txt).Hash -ne '1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3') { throw 'Unexpected uv license' }
-          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','live_audio.py','live_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','dialogue.py','voice.py','screen.py','health.py','test_health.py','runtime_state.py','test_response.py','learning.py','quest_index.py','vision.py','test_learning.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
+          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','live_audio.py','live_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','controls.py','quest_panel.py','test_panels.py','Learn-LOTRO.cmd','dialogue.py','voice.py','screen.py','health.py','test_health.py','runtime_state.py','test_response.py','learning.py','quest_index.py','vision.py','test_learning.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'
@@ -51,9 +51,11 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'VoiceInstall'
           $process = Start-Process -FilePath '.\LOTROVoice-Next-Setup.exe' -WindowStyle Hidden -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$target"
           if ($process.ExitCode -ne 0) { throw 'Installer failed' }
-          foreach ($name in 'Start LOTRO Voice.cmd','uv.exe','uv-LICENSE.txt','app.py','acting_worker.py','studio_setup.py','live_audio.py','live_benchmark.py') {
+          foreach ($name in 'Start LOTRO Voice.cmd','Learn-LOTRO.cmd','controls.py','quest_panel.py','uv.exe','uv-LICENSE.txt','app.py','acting_worker.py','studio_setup.py','live_audio.py','live_benchmark.py') {
             if (!(Test-Path -LiteralPath (Join-Path $target $name))) { throw "Missing $name" }
           }
+          & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -m unittest test_panels -v
+          if ($LASTEXITCODE -ne 0) { throw 'Quest panel tests failed' }
           & "$target\uv.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'Bundled uv is unavailable' }
       - uses: actions/upload-artifact@v4

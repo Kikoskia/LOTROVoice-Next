@@ -9,18 +9,24 @@ from tkinter import messagebox, ttk
 import screen
 import quest_index
 import vision
+import quest_panel
 
 
 class Learning:
     def __init__(self, host, root):
         self.host = host
         self.db = root/'reference.db'
-        self.path = root/'learning'/'layouts-v1.json'
+        self.path = root/'learning'/'layouts-v2.json'
         self.memory = None
         self.monitor = Monitor(self.path.parent)
         self.signature = self.current = None
         self.retry_after = self.next_frame = 0
         self.health = tk.StringVar()
+        self.debug = tk.BooleanVar(value=False)
+        self.detail = tk.StringVar(value="No scan yet")
+        self.preview = tk.StringVar()
+        self.summary = self.safe_text = ""
+        self.debug.trace_add("write", self.details)
         self.active = self.paused = self.reading = self.saving = False
         self.epoch = 0
         self.first_frame = self.retry_scene = self.lookup = None
@@ -57,8 +63,12 @@ class Learning:
         button(f,'End',self.end)
         ttk.Label(tab,textvariable=self.status,foreground='#206252',wraplength=675).pack(anchor='w')
         ttk.Label(tab,textvariable=self.health,foreground='#235249',wraplength=670).pack(anchor='w')
-        ttk.Label(tab,text='Ctrl + Shift with F3 confirms dialogue, F4 ignores this layout, F5 pauses or resumes scanning.',
-                  wraplength=665).pack(anchor='w',pady=3)
+        f = bar()
+        ttk.Checkbutton(f,text="Diagnostics",variable=self.debug).pack(side='left')
+        button(f,"Shortcuts",host.edit_keys)
+        button(f,"Select text",host.select_text)
+        ttk.Label(tab,textvariable=self.detail,wraplength=690).pack(anchor="w")
+        ttk.Label(tab,textvariable=self.preview,wraplength=690,foreground='#206252').pack(anchor="w")
         f = bar()
         self.fetch_button = button(f,'Get quest index',self.fetch)
         if self.db.exists():
@@ -77,10 +87,27 @@ class Learning:
         button(f,'Delete',lambda:self.label(None))
         button(f,'Clear all',self.clear)
         try:
+            previous = self.path.with_name("layouts-v1.json")
+            if not self.path.exists() and previous.is_file():
+                migrated = vision.Memory(previous)
+                migrated.path = self.path
+                migrated.commit(migrated.items)
             self.memory = vision.Memory(self.path)
         except (OSError,ValueError):
             self.info.set('Could not open saved layouts. Clear all to reset them.')
         self.move(-1)
+        self.details()
+
+    def details(self,*args):
+        if not self.debug.get():
+            self.safe_text = ''
+        self.detail.set(self.summary if self.debug.get() else "Diagnostics shows the last decision and a local dialogue preview.")
+        self.preview.set(self.safe_text if self.debug.get() else "")
+
+    def explain(self, reason, text=""):
+        self.summary = reason
+        self.safe_text = text[:86] if self.debug.get() else ""
+        self.details()
 
     def move(self, step):
         if self.memory:
@@ -148,10 +175,12 @@ class Learning:
         self.host.automatic.set(False)
         self.host.selection = None
         self.active,self.reading,self.saving,self.paused = True,read,save,False
+        self.host.pending_read = None
         self.mode = ('Read + learn' if read else 'Learn silently') if save else 'Read only'
         self.pause_button.configure(text='Pause')
         self.status.set(self.mode+'  ·  Waiting for LOTRO')
-        self.host.note.set(self.mode+'  ·  Ctrl + Shift + F5 pauses detection.')
+        self.host.note.set(self.mode+'  ·  Use Pause here to suspend detection.')
+        self.explain('Waiting for a foreground game window')
 
     def end(self):
         self.invalidate()
@@ -160,6 +189,8 @@ class Learning:
         self.monitor.finish()
         self.active = self.paused = self.reading = self.saving = False
         self.status.set('Off  ·  No new samples')
+        self.safe_text = ''
+        self.details()
         self.pause_button.configure(text='Pause')
 
     def pause(self):
@@ -172,10 +203,11 @@ class Learning:
             self.host.note.set(self.status.get())
 
     def clear(self):
-        if messagebox.askyesno('Clear learning history','Stop detection and delete all saved learning diagrams and corrections?'):
+        if messagebox.askyesno('Clear learning history','Stop detection and delete all saved learning diagrams and corrections, including earlier versions?'):
             self.end()
             try:
                 self.path.unlink(missing_ok=True)
+                self.path.with_name('layouts-v1.json').unlink(missing_ok=True)
                 self.monitor.path.unlink(missing_ok=True)
                 self.health.set('')
                 self.memory = vision.Memory(self.path)
@@ -252,6 +284,7 @@ class Learning:
         self.signature = None if not ok else self.signature
         if self.monitor.active:
             self.monitor.counts['queued' if ok else 'rejected'] += 1
+        self.explain(self.summary + (" · Queued" if ok else " · Voice request declined"), self.safe_text)
         self.current = None
 
     def poll(self, manual=False, label=None):
@@ -270,6 +303,7 @@ class Learning:
                 self.status.set(self.mode+'  ·  Waiting for LOTRO')
             return
         if self.host.busy and label and len(self.host.scans.pending)>=2:
+            self.explain('Capture busy. Retry correction.')
             return
         if self.host.busy and not label:
             return
@@ -292,6 +326,7 @@ class Learning:
             count = 0
             skipped = False
             entry = None
+            reason = "Scanning"
             def lookup(db,text):
                 nonlocal entry
                 if cached and cached[0]==text:
@@ -304,24 +339,40 @@ class Learning:
                 if image is None:
                     raise RuntimeError('Window unavailable or too small')
                 target = screen.npc()
-                pixels = image.tobytes('raw','BGRA')
-                stamp = (image.size,zlib.crc32(pixels),target)
-                skipped = allow_skip and stamp==signature
-                if not skipped:
-                    boxes = asyncio.run(screen.recognize(image,True,pixels))
-                    count = len(boxes)
-                    if screen.game()==g:
-                        scene = vision.detect(boxes,image.size,self.db,target,lookup)
+                panel = quest_panel.locate(image)
+                if panel and panel.covered:
+                    reason = "Overlay detected. Close Help and reopen the quest."
+                else:
+                    pixels = (image.crop(panel.body) if panel else image).tobytes('raw','BGRA')
+                    stamp = (image.size,panel,zlib.crc32(pixels),target)
+                    skipped = allow_skip and stamp==signature
+                    if not skipped:
+                        page = image
+                        if panel:
+                            page = quest_panel.prepare(image,panel)
+                            pixels = page.tobytes('raw','BGRA')
+                        boxes = asyncio.run(screen.recognize(page,True,pixels))
+                        count = len(boxes)
+                        if screen.game()==g:
+                            if panel:
+                                scene,reason = quest_panel.extract(boxes,image.size,panel,page.size,
+                                                                  self.db,target,lookup)
+                            else:
+                                scene = vision.detect(boxes,image.size,self.db,target,lookup)
+                                reason = ("Text layout" if scene else
+                                          "No text. Check English OCR" if not count else
+                                          "No safe quest found. Try Select text")
             except Exception as exc:
                 error = str(exc)[:140] or 'Scan unavailable'
             finally:
-                metrics = (stamp,skipped,time.monotonic()-started,count,ticket,started,entry)
+                metrics = (stamp,skipped,time.monotonic()-started,count,ticket,started,entry,reason)
                 self.host.events.put(('scene',(token,g,manual,label,scene,error,metrics)))
         threading.Thread(target=work,daemon=True).start()
 
     def receive(self,event):
         token,g,manual,label,scene,error,metrics = event
-        stamp,skipped,elapsed,count,ticket,started,entry = metrics
+        stamp,skipped,elapsed,count,ticket,started,entry,*notes = metrics
+        reason = notes[0] if notes else "Scan"
         host = self.host
         if not host.scans.release(ticket):
             return
@@ -336,14 +387,21 @@ class Learning:
         self.lookup = entry
         if error:
             self.stable.update(None)
+            self.explain('Scan failed. '+error)
             self.status.set('Scan failed. '+error)
             return
         now = time.monotonic()
+        diagnostic = f"{reason} · {count} words · {round(elapsed*1000)} ms"
+        self.explain(diagnostic)
         stable,new = self.stable.update(scene,manual or bool(label),now)
         if not stable or manual or label or self.first_frame is None:
             self.first_frame = started
         mode = self.mode if self.active else 'One scan'
         if not stable:
+            if scene:
+                self.explain(diagnostic+" · Waiting for confirmation")
+            if label and not scene:
+                self.explain(diagnostic+" · Correction not saved")
             if not scene:
                 self.signature,self.next_frame = stamp,now+1.8
             elif self.active and scene.category=='quest':
@@ -353,7 +411,8 @@ class Learning:
                 host.schedule_scan(max(55,round(dwell-1000*(now-started))))
             self.status.set(mode+'  ·  '+('Checking panel …' if scene else 'Looking for dialogue …'))
             return
-        if label=='quest' and (scene.layout['veto'] or not scene.text or not any(scene.layout['cues']) and scene.source!='reference'):
+        if label=='quest' and (scene.layout['veto'] or not scene.text or not any(scene.layout['cues']) and scene.source not in ('reference','quotation')):
+            self.explain(diagnostic+' · Correction blocked. Select just the dialogue.')
             self.status.set(mode+'  ·  No safe dialogue cues')
             return
         if self.saving and (label or now-self.last_save>1.4 or scene.category=='quest' and new):
@@ -372,6 +431,14 @@ class Learning:
         allowed = self.memory.decide(scene) if self.memory else scene.category=='quest'
         state = ('Dialogue' if allowed else 'Silent')+'  ·  '+scene.source
         self.status.set(mode+'  ·  '+state)
+        decision = ('Blocked interface' if scene.layout['veto'] else
+                    'Ignored or insufficient cues' if not allowed else
+                    'Learning silently' if self.active and not self.reading else
+                    'Already read' if not new else 'Dialogue')
+        if label:
+            decision = "Correction saved · "+decision
+        self.explain(f"{diagnostic} · {scene.source} · {decision}",
+                     scene.text if allowed and not scene.layout['veto'] else '')
         if (self.reading or manual and not self.active) and new and scene.text and allowed and label!='ignore':
             if not manual and now<self.retry_after and self.stable.same(scene,self.retry_scene):
                 self.signature = None

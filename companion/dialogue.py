@@ -11,7 +11,7 @@ from performance import direct
 
 CONTROL = re.compile(
     r'(?:(?:next |quest )?objectives?|(?:quest )?rewards?|(?:choose|select) (?:a |one )?reward|'
-    r'(?:accept|decline|finish|complete|continue|bestow|cancel|close)(?: quest| now)?)\s*:?', re.I)
+    r'(?:accept|decline|finish|complete|continue|bestow|cancel|close|ok|okay)(?: quest| now)?)\s*:?', re.I)
 
 
 def clean(text):
