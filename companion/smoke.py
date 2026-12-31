@@ -104,6 +104,20 @@ try:
     positioned = asyncio.run(screen.recognize(img,True))
     assert any('road' in word[0].lower() for word in positioned)
     print('Windows OCR smoke passed:', result)
+    # Run actual Windows OCR on the neutral dialogue channel with a colored footer.
+    import quest_panel
+    card = Image.new("RGBA",(900,450),"#0b1823")
+    draw = ImageDraw.Draw(card)
+    font = ImageFont.truetype("arial.ttf",26)
+    draw.text((38,60),"Take the northern road.",font=font,fill="#c0c0c0")
+    draw.text((38,120),"Quest notice",font=font,fill="yellow")
+    panel = quest_panel.Panel((26,35,700,380),(420,405,480,434),1)
+    page = quest_panel.prepare(card,panel)
+    boxes = asyncio.run(screen.recognize(page,True))
+    scene,reason = quest_panel.extract(boxes,card.size,panel,page.size)
+    assert scene and scene.category=="quest" and "road" in scene.text.lower(),reason
+    assert "notice" not in scene.text.lower()
+    print("Windows quest body OCR passed")
 except RuntimeError as problem:
     if 'Enable English OCR' not in str(problem):
         raise

@@ -10,7 +10,8 @@ from time import perf_counter
 
 PACK = 'kokoro-multi-lang-v1_0'
 URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/' + PACK + '.tar.bz2'
-DIGEST = '60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4'
+# sherpa-onnx tts-models release asset 946910198, published 2026-12-26.
+DIGEST = '554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c'
 from ensemble import NAMES, PAIRS
 
 # The model expects its original number of rows. Keep all 28 English rows
