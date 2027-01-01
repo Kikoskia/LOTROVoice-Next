@@ -1,7 +1,7 @@
 name: Windows companion
 on:
   push:
-    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, development/quest-panels, main]
+    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, development/quest-panels, claude/trusting-ptolemy-k6tszr, main]
     paths: ['companion/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
@@ -19,11 +19,40 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest discover -v
-      - run: |
+      - name: Unit and interface tests
+        run: |
+          python -m pip install --quiet --only-binary :all: -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dependencies unavailable' }
+          python -m unittest discover -v
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
+      - name: Set up like a first start and read drawn quests end to end
+        run: |
           & ".\Start LOTRO Voice.cmd" --check
           if ($LASTEXITCODE -ne 0) { throw 'Windows test failed' }
           if ((Get-ChildItem auditions -Filter *.wav).Count -ne 4) { throw 'Missing audio' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: companion/shots
+          retention-days: 14
+      - name: Start from the launcher as a player would
+        run: |
+          # Without the marker the launcher must finish setup in a window of its own, then open the app.
+          Remove-Item -LiteralPath "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\ready.txt"
+          Start-Process -FilePath '.\Start LOTRO Voice.cmd' -WindowStyle Minimized
+          $app = $null
+          foreach ($i in 1..60) {
+            Start-Sleep 2
+            $app = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object CommandLine -Match 'app\.py'
+            if ($app) { break }
+          }
+          if (!$app) { throw 'The launcher did not open the app' }
+          Start-Sleep 8
+          if (!(Get-Process -Id $app[0].ProcessId -ErrorAction SilentlyContinue)) { throw 'The app closed by itself' }
+          $app | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          $log = "$env:LOCALAPPDATA\LOTRO Voice Next\companion.log"
+          if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log; throw 'The app logged an error' }
       - name: Package verified sources only
         run: |
           Copy-Item -LiteralPath "$env:LOCALAPPDATA\LOTRO Voice Next\tools\uv.exe" -Destination uv.exe
@@ -31,7 +60,11 @@ jobs:
           $notice = (Resolve-Path -LiteralPath uv-LICENSE.txt).Path
           [IO.File]::WriteAllText($notice, [IO.File]::ReadAllText($notice).Replace("`r`n","`n"))
           if ((Get-FileHash uv-LICENSE.txt).Hash -ne '1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3') { throw 'Unexpected uv license' }
-          $files = @('uv.exe','uv-LICENSE.txt','acting_assets.py','acting_worker.py','studio.py','studio_setup.py','studio_benchmark.py','live_audio.py','live_benchmark.py','direction.py','test_studio.py','ensemble.py','scenes.py','gallery.py','listening.html','performance.py','test_ensemble.py','app.py','controls.py','quest_panel.py','test_panels.py','Learn-LOTRO.cmd','dialogue.py','voice.py','screen.py','health.py','test_health.py','runtime_state.py','test_response.py','learning.py','quest_index.py','vision.py','test_learning.py','requirements.txt','test_companion.py','smoke.py','README.md','LICENSE','Start LOTRO Voice.cmd','plugin')
+          $files = @('uv.exe','uv-LICENSE.txt','README.md','LICENSE','Start LOTRO Voice.cmd','requirements.txt','lotro-voice.ico','plugin','ui',
+            'app.py','core.py','watcher.py','narration.py','player.py','hotkeys.py','controls.py','screen.py','vision.py','quest_panel.py','quest_index.py',
+            'dialogue.py','performance.py','direction.py','ensemble.py','voice.py','live_audio.py','health.py','runtime_state.py',
+            'studio.py','studio_setup.py','studio_benchmark.py','live_benchmark.py','acting_assets.py','acting_worker.py',
+            'scenes.py','gallery.py','listening.html','smoke.py') + (Get-ChildItem test_*.py -Name)
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'
@@ -51,11 +84,13 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'VoiceInstall'
           $process = Start-Process -FilePath '.\LOTROVoice-Next-Setup.exe' -WindowStyle Hidden -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$target"
           if ($process.ExitCode -ne 0) { throw 'Installer failed' }
-          foreach ($name in 'Start LOTRO Voice.cmd','Learn-LOTRO.cmd','controls.py','quest_panel.py','uv.exe','uv-LICENSE.txt','app.py','acting_worker.py','studio_setup.py','live_audio.py','live_benchmark.py') {
+          foreach ($name in 'Start LOTRO Voice.cmd','lotro-voice.ico','core.py','ui\window.py','uv.exe','uv-LICENSE.txt','app.py','acting_worker.py','studio_setup.py','plugin\VoiceNext.plugin') {
             if (!(Test-Path -LiteralPath (Join-Path $target $name))) { throw "Missing $name" }
           }
-          & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -m unittest test_panels -v
-          if ($LASTEXITCODE -ne 0) { throw 'Quest panel tests failed' }
+          Push-Location $target
+          & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -m unittest test_panels test_ui
+          if ($LASTEXITCODE -ne 0) { throw 'Installed copy failed its tests' }
+          Pop-Location
           & "$target\uv.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'Bundled uv is unavailable' }
       - uses: actions/upload-artifact@v4
