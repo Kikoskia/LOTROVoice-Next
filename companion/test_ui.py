@@ -1,0 +1,198 @@
+"""The interface, driven without a screen, a sound device or the game."""
+import importlib.util
+import os
+import pathlib
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+HAVE = importlib.util.find_spec('PySide6') is not None
+
+
+class Sink:
+    def write(self, pcm):
+        time.sleep(len(pcm)/48000/20)
+
+    def close(self):
+        pass
+
+
+@unittest.skipUnless(HAVE, 'PySide6 is not installed')
+class Interface(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import app
+        cls.app = app
+        from PySide6.QtWidgets import QApplication
+        cls.qt = QApplication.instance() or app.application(['test'])
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.core, self.window = self.app.build(pathlib.Path(self.folder.name), Sink)
+        self.core.voices_ready = True
+        self.core.engine.make = self.make
+        self.made = []
+        self.core.player.start()
+        self.window.show()
+
+    def tearDown(self):
+        self.window.beat.stop()
+        self.window.tray.hide()
+        self.window.hide()
+        self.core.close()
+        self.pump(.05)
+        self.window.deleteLater()
+        self.pump(.02)
+        self.folder.cleanup()
+
+    def make(self, text, sid, *_):
+        import wave
+        self.made.append((text, sid))
+        path = pathlib.Path(self.folder.name)/f'{len(self.made)}.wav'
+        with wave.open(str(path), 'wb') as w:
+            w.setparams((1, 2, 24000, 0, 'NONE', ''))
+            w.writeframes(b'\x10\x00'*12000)
+        return path
+
+    def pump(self, seconds=.1, until=lambda: False):
+        end = time.monotonic()+seconds
+        while time.monotonic() < end and not until():
+            self.qt.processEvents()
+            time.sleep(.004)
+
+    def test_dialogue_shows_up_everywhere(self):
+        self.core.dialogue('Well met. The road is long.', 'Halbarad', False, time.monotonic())
+        home = self.window.home
+        self.pump(3, lambda: home.name.text() == 'Halbarad')
+        self.assertEqual(home.name.text(), 'Halbarad')
+        self.assertEqual(home.words.toPlainText(), 'Well met. The road is long.')
+        self.assertEqual(self.window.bar.name.text(), 'Halbarad')
+        self.pump(4, lambda: not self.core.current)
+        self.assertIn('Halbarad', [c['name'] for c in self.core.characters()])
+        home.change_voice()
+        self.assertEqual(self.window.pages.currentIndex(), 1)
+        self.assertEqual(self.window.cast.title.text(), 'Halbarad')
+
+    def test_a_voice_change_is_kept_and_heard(self):
+        self.core.assign('Broin')
+        self.pump()
+        self.window.open_character('Broin')
+        cast = self.window.cast
+        cast.choose(24)
+        self.pump(2, lambda: self.made)
+        self.assertEqual(self.core.character('Broin')['sid'], 24)
+        self.assertEqual(self.made[-1][1], 24)
+        self.assertTrue(cast.reset.isVisibleTo(self.window))
+        seen = {24}
+        for _ in range(5):
+            cast.another()
+            sid = self.core.character('Broin')['sid']
+            self.assertNotIn(sid, seen)
+            seen.add(sid)
+        cast.release()
+        self.assertFalse(self.core.character('Broin')['manual'])
+
+    def test_characters_can_be_found_added_and_forgotten(self):
+        cast = self.window.cast
+        for name in ('Broin', 'Lobelia'):
+            self.core.assign(name)
+        self.pump()
+        self.assertEqual(cast.list.count(), 3)
+        cast.search.setText('lob')
+        self.assertEqual(cast.list.count(), 1)
+        cast.search.setText('Gloin of Erebor')
+        self.assertTrue(cast.new.isVisibleTo(cast))
+        cast.add()
+        self.pump()
+        self.assertEqual(cast.title.text(), 'Gloin of Erebor')
+        cast.forget()
+        self.pump()
+        self.assertEqual(cast.list.count(), 3)
+        self.assertEqual(cast.title.text(), 'Narrator')
+
+    def test_setup_progress_and_trouble(self):
+        home = self.window.home
+        self.core.voices_ready = False
+        self.core.progress('Downloading voices', .5)
+        self.pump()
+        self.assertTrue(home.setup.isVisibleTo(self.window))
+        self.assertEqual(home.bar.value(), 500)
+        self.assertFalse(home.sample.isEnabled())
+        self.core.step, self.core.problem = None, 'No connection.'
+        self.window.refresh()
+        self.assertTrue(home.again.isVisibleTo(self.window))
+        self.core.problem, self.core.voices_ready = '', True
+        self.window.refresh()
+        self.assertFalse(home.setup.isVisibleTo(self.window))
+
+    def test_the_expressive_voice_is_offered_once(self):
+        home = self.window.home
+        self.core.gpu = 'NVIDIA', 12000
+        self.window.refresh()
+        self.assertTrue(home.offer.isVisibleTo(self.window))
+        home.decline()
+        self.pump()
+        self.assertFalse(home.offer.isVisibleTo(self.window))
+
+    def test_shortcuts(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        import controls
+        key = self.window.settings.keys[0]
+        key.setChecked(True)
+        QTest.keyClick(key, Qt.Key.Key_G, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+        self.assertEqual(self.core.prefs['shortcuts'][0], 'Ctrl+Alt+G')
+        other = self.window.settings.keys[1]
+        other.setChecked(True)
+        QTest.keyClick(other, Qt.Key.Key_G, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+        self.assertEqual(self.core.prefs['shortcuts'][1], controls.DEFAULT[1])
+        for index in range(len(controls.ACTIONS)):
+            self.window.key(index)
+
+    def test_closing_hides_to_the_tray_when_there_is_one(self):
+        from PySide6.QtWidgets import QSystemTrayIcon
+        with patch.object(QSystemTrayIcon, 'isSystemTrayAvailable', return_value=True):
+            self.window.close()
+            self.assertFalse(self.window.isVisible())
+            self.assertTrue(self.window.beat.isActive())
+            self.window.reveal()
+            self.assertTrue(self.window.isVisible())
+            self.core.set('tray', False)
+            self.window.close()
+            self.assertFalse(self.window.beat.isActive())
+
+    def test_marking_an_area(self):
+        from PIL import Image
+        import screen
+        from ui.picker import Picker
+        picker = Picker(self.window)
+        game = (1, 0, 0, 1920, 1080)
+        with patch.object(screen, 'game', return_value=game), \
+                patch.object(screen, 'frame', return_value=Image.new('RGBA', (1920, 1080))):
+            picker.begin()
+            self.pump(1.5, picker.isVisible)
+        self.assertTrue(picker.isVisible())
+        picker.finish((10, 10), (12, 12), (960, 540))
+        self.assertNotIn('region', self.core.prefs)
+        picker.finish((96, 54), (480, 270), (960, 540))
+        self.assertEqual(self.core.prefs['region'], [.1, .1, .5, .5])
+        self.assertEqual(self.core.watcher.region, [.1, .1, .5, .5])
+
+    def test_settings_reach_the_core(self):
+        page = self.window.settings
+        page.pace(110)
+        page.word.setText('Eärendil')
+        page.sound.setText('Eh-aren-dil')
+        page.add_word()
+        self.assertEqual(self.core.prefs['speed'], 1.1)
+        self.assertEqual(self.core.narrator.rules, {'Eärendil': 'Eh-aren-dil'})
+        page.drop_word('Eärendil')
+        self.assertEqual(self.core.narrator.rules, {})
+        self.window.bar.volume.setValue(40)
+        self.assertEqual(self.core.player.volume, 40)
+
+
+if __name__ == '__main__':
+    unittest.main()
