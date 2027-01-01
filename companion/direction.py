@@ -4,7 +4,7 @@ import re
 from collections import Counter
 
 from ensemble import FEMALE, key_for, suggest
-from performance import infer, phrases, DIRECTIONS
+from performance import infer, phrases, DELIVERY
 
 ACTORS = ('Ryan','Aiden','Serena','Vivian','Uncle_Fu','Sohee','Eric','Dylan','Ono_Anna')
 LOW = ('Ryan','Aiden','Uncle_Fu','Eric','Dylan')
@@ -176,8 +176,8 @@ def plan(text, role, speed, register, strength):
         mood = mood if strength and mood in MOODS else 'Natural'
         direction = (f'{background} {register} character, {pace} pace. {note} '
                      f'{MOODS[mood]} Play it with {intensity} emotion. Speak only the supplied words.')
-        _,level,gap = DIRECTIONS.get(mood,(1.,1.,110))
+        _,_,level,pause = DELIVERY[mood]
         seed = int.from_bytes(hashlib.sha256((role['actor']+line).encode()).digest()[:4],'big')
         seed = (seed + role.get('variation',0)) % 2**32
         yield dict(text=line,actor=role['actor'],instruction=direction,seed=seed,
-                   gap=gap,level=round(1+strength*(level-1),3),mood=mood)
+                   gap=0,pause=pause,level=round(10**(strength*level/40),3),mood=mood)

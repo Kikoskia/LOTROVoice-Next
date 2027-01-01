@@ -6,17 +6,26 @@ set "VENV=%BASE%\runtime-020"
 set "UV=%BASE%\tools\uv.exe"
 set "UV_PYTHON_INSTALL_DIR=%BASE%\python"
 set "UV_CACHE_DIR=%BASE%\download-cache"
-if exist "%VENV%\ready.txt" if exist "%VENV%\Scripts\pythonw.exe" goto launch
-echo LOTRO Voice Next  -  Windows x64
-echo.
-echo Initial setup will download uv, Python and the audio and OCR libraries
-echo from GitHub and PyPI into your local application data. No administrator
-echo rights or subscription needed. You can remove this folder to uninstall:
-echo %BASE%
-echo.
+if not exist "%VENV%\Scripts\pythonw.exe" goto first
+rem The marker is a copy of the requirements, so an update installs what it adds.
+fc /b "%VENV%\ready.txt" requirements.txt >nul 2>&1 && goto launch
+:first
 if /i "%~1"=="--check" goto prepare
-choice /m "Continue with setup"
-if errorlevel 2 exit /b 0
+rem Shortcuts start minimised. Setup deserves a visible window.
+if not defined LVN_VISIBLE (
+  set "LVN_VISIBLE=1"
+  start "LOTRO Voice Next" cmd /c ""%~f0""
+  exit /b 0
+)
+echo.
+echo   LOTRO Voice Next
+echo   Getting ready for the first start. This takes a minute or two.
+echo   The app opens by itself when it is done.
+echo.
+echo   Python and the audio, text and window libraries are downloaded from
+echo   GitHub and PyPI into your own user folder. No administrator rights needed.
+echo   %BASE%
+echo.
 :prepare
 if exist "%~dp0uv.exe" (
   set "UV=%~dp0uv.exe"
@@ -32,18 +41,19 @@ if not exist "%VENV%\Scripts\python.exe" (
 )
 "%UV%" --no-config pip install --only-binary :all: --python "%VENV%\Scripts\python.exe" -r requirements.txt
 if errorlevel 1 goto fail
-"%VENV%\Scripts\python.exe" -I -c "import tkinter, sherpa_onnx, PIL, winrt.windows.media.ocr"
+"%VENV%\Scripts\python.exe" -I -c "import sherpa_onnx, PIL, PySide6.QtWidgets, PySide6.QtSvg, PySide6.QtNetwork, winrt.windows.media.ocr"
 if errorlevel 1 goto fail
-echo Ready>"%VENV%\ready.txt"
+copy /y requirements.txt "%VENV%\ready.txt" >nul
 :launch
 if /i "%~1"=="--check" goto check
 start "" "%VENV%\Scripts\pythonw.exe" "%~dp0app.py"
 exit /b 0
 :check
-"%VENV%\Scripts\python.exe" smoke.py
+"%VENV%\Scripts\python.exe" -u -X faulthandler smoke.py
 exit /b %errorlevel%
 :fail
-echo Setup could not finish. Check the message above and retry.
+echo.
+echo Setup could not finish. Check your internet connection and the message above, then open the app again.
 if /i "%~1"=="--check" exit /b 1
 pause
 exit /b 1

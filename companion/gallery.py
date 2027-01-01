@@ -5,10 +5,11 @@ import sys
 import wave
 from pathlib import Path
 from ensemble import NAMES, FEMALE
-from performance import direct, DIRECTIONS
+from performance import direct
 from scenes import COMMON, SCENES
 from voice import install, Engine
 
+MOODS = ('Natural','Warm','Urgent','Hushed','Sorrowful','Resolute','Joyful','Curious','Ominous')
 DEST = Path('gallery')
 ROOT = Path('check')
 
@@ -19,7 +20,7 @@ def catalogue():
         if sid < 28:
             yield sid, *SCENES[sid]
             if sid == 26:
-                for mood in DIRECTIONS:
+                for mood in MOODS:
                     yield sid, 'Same voice', mood, 'I thought we had lost you. Come inside.'
 
 
@@ -40,8 +41,8 @@ def render(shard, total):
         if sid % total != shard:
             continue
         clips = []
-        for phrase, rate, gain, gap, _ in direct(item['line'], mode=item['mood']):
-            path = engine.make(phrase, sid, rate, gain, gap)
+        for line in direct(item['line'], mode=item['mood']):
+            path = engine.make(line.text, sid, line.tempo, line.level, line.pause, line.pitch)
             with wave.open(str(path)) as w:
                 assert (w.getnchannels(),w.getframerate(),w.getsampwidth()) == (1,24000,2)
                 clips.append(w.readframes(w.getnframes()))

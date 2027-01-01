@@ -63,7 +63,7 @@ class Monitor:
             return
         self.last_progress = self.clock()
         self.counts['scans'] += 1
-        self.counts[source if source in ('error','empty','reference','controls','candidate','interface','unchanged') else 'empty'] += 1
+        self.counts[source if source in ('error','empty','reference','controls','candidate','interface','quotation','unchanged') else 'empty'] += 1
         self.errors = self.errors+1 if source=='error' else 0
         if source not in ('unchanged','error'):
             self.samples.append(round(elapsed*1000))
@@ -95,7 +95,7 @@ class Monitor:
                     to_playback_median_ms=median(self.latency) if self.latency else None)
 
     def flush(self,force=False):
-        if not self.active or (not force and self.clock()-self.last_write<4):
+        if not self.active or (not force and self.clock()-self.last_write<60):
             return
         self.last_write = self.clock()
         self.disk_error = False

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 import dataclasses
 import quest_index
-from vision import detect, Memory, Stable, rows
+from vision import Heard, Memory, detect
 
 
 def box(t,x,y):
@@ -34,6 +34,11 @@ class Tests(unittest.TestCase):
             self.assertEqual(s.text,'We should take the long road home. Keep the lantern lit!')
             self.assertEqual(s.npc,'Mirabel')
             self.assertTrue(self.mem.decide(s))
+
+    def test_misread_name_label(self):
+        boxes = [(t.replace('NPC:','NPC.'),*b) for t,*b in panel()]
+        scene = detect(boxes,self.size)
+        self.assertEqual(scene.npc,'Mirabel')
 
     def test_chat_login(self):
         for word in ['Password','Email address','Private message','tells you','hello@invalid']:
@@ -84,36 +89,67 @@ class Tests(unittest.TestCase):
         for s in ['Mirabel','lantern','should','Level','Rewards','Accept']:
             self.assertNotIn(s,data)
 
-    def test_stability(self):
-        tracker = Stable()
-        self.assertFalse(tracker.update(self.scene)[0])
-        self.assertEqual(tracker.update(self.scene),(True,True))
-        tracker.spoken = self.scene
-        self.assertFalse(tracker.update(self.scene)[1])
-        for _ in range(2):
-            tracker.update(None)
-        self.assertTrue(tracker.update(self.scene)[1])
+    def test_nothing_is_said_twice(self):
+        heard = Heard()
+        text = self.scene.text
+        self.assertIsNone(heard.find(text,0))
+        self.assertEqual(heard.fresh(text,'Mirabel',0),text)
+        for now in range(10,200,20):        # Seen now and then, it stays known.
+            self.assertTrue(heard.find(text.replace('lantern','lantem'),now))
+        self.assertTrue(heard.find('Keep the lantern lit and',200) is None)
+        self.assertTrue(heard.find(text[:33],200))      # Part of it, after scrolling back.
+        self.assertIsNone(heard.find(text,200+heard.KEEP))
 
     def test_lookup(self):
         line = 'Come with us and make haste to the river before the sun goes down behind the western hills.'
-        quest_index.index(self.file,[(line,'Fastfoot')])
-        self.assertEqual(quest_index.match(self.file,line.replace('haste','hastc')),(line,'Fastfoot'))
+        library = self.library([(1,[(line,'Fastfoot')],[],[])])
+        self.assertEqual(library.match(line.replace('haste','hastc')),(line,'Fastfoot',1))
+        self.assertEqual(library.match(line.replace(' the river',' the River,')).npc,'Fastfoot')
         part = line[:line.index('behind')].strip()
-        self.assertEqual(quest_index.match(self.file,part),(part,'Fastfoot'))
+        self.assertEqual(library.match(part),(part,'Fastfoot',1))
 
     def test_no_ambiguous_match(self):
         line = 'Come with us and make haste to the river before the sun goes down behind the hills.'
-        quest_index.index(self.file,[(line,'Fastfoot'),(line,'Hare')])
-        self.assertEqual(quest_index.match(self.file,line),(line,''))
+        library = self.library([(1,[(line,'Fastfoot'),(line,'Hare')],[],[])])
+        self.assertEqual(library.match(line)[:2],(line,''))
+        self.assertEqual(library.match(line.replace('haste','hastc')).npc,'')
 
     def test_placeholders(self):
-        raw = 'Good morning {PLAYER} and welcome back to our little village by the old stone bridge!'
-        quest_index.index(self.file,[(raw,'Hare')])
-        line = raw.replace('{PLAYER}','Traveler')
-        self.assertEqual(quest_index.match(self.file,line),(line,'Hare'))
+        raw = 'Good morning, ${PLAYER}, and welcome back to our little village by the old stone bridge!'
+        more = 'You have done well, ${PLAYER}, and the whole village will remember what happened here today.'
+        last = 'Farewell, ${PLAYER}! Come again when the apples are ripe.'
+        library = self.library([(1,[(raw,'Hare'),(more,'Hare'),(last,'Hare')],[],[])])
+        for line in (raw,more):
+            line = line.replace('${PLAYER}','Brandorin')
+            self.assertEqual(library.match(line)[:2],(line,'Hare'))
+        # Two readings agree on the name, so lines to come can be completed.
+        self.assertEqual(library.ahead(2),[(last.replace('${PLAYER}','Brandorin'),'Hare')])
+
+    def test_what_comes_next(self):
+        say = 'This is line number {} of a story about a mill and its keeper.'.format
+        library = self.library([
+            (10,[(say(1),'A'),(say(2),'B'),(say(3),'A')],[11],[]),
+            (11,[(say(4),'C'),(say(5),'C')],[],[]),
+            (12,[(say(6),'D')],[],[10])])
+        number = library.match(say(1)).line
+        self.assertEqual([t for t,_ in library.ahead(number)],[say(2),say(3),say(4),say(6)])
+        self.assertEqual(library.ahead(99),[])
 
     def test_download_integrity(self):
         self.file.write_bytes(b'wrong')
         with self.assertRaises(ValueError):
-            quest_index.install(self.file,lambda _:None,[self.file])
-        self.assertEqual(self.file.read_bytes(),b'wrong')
+            quest_index.install(self.file.parent,lambda *_:None,[self.file]*3)
+        self.assertEqual([p.name for p in self.file.parent.iterdir()],[self.file.name])
+
+    def test_a_damaged_library_is_simply_absent(self):
+        (self.file.parent/quest_index.NAME).write_bytes(b'not a database'*100)
+        library = quest_index.Library(self.file.parent)
+        self.assertFalse(library.ready)
+        self.assertEqual(library.match('a b c d e f g h i j k l m n o p q r s t u v w').npc,'')
+        self.assertIsNone(library.gender('Hare'))
+
+    def library(self, records, folk=()):
+        quest_index.build(self.file.parent/quest_index.NAME,records,folk)
+        library = quest_index.Library(self.file.parent)
+        self.addCleanup(library.close)
+        return library

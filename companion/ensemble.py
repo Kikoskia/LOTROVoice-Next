@@ -12,7 +12,21 @@ WOMEN = set(range(11)) | set(range(20,24))
 PAIRS = [(i, i) for i in range(28)] + [
     (a, b) for a, b in combinations(range(28), 2) if (a in WOMEN) == (b in WOMEN)]
 NAMES = [BASE[a] if a == b else BASE[a]+' + '+BASE[b] for a, b in PAIRS]
+# Blends kept in memory for automatic casting. See voice.choose_blends.
+HOUSE = [NAMES.index(n) for n in (
+    'Daniel + George|Daniel + Lewis|George + Lewis|Fable + George|Fable + Lewis|Michael + Daniel|'
+    'Fenrir + Onyx|Onyx + Lewis|Fenrir + Lewis|Puck + Fable|Liam + Daniel|Echo + George|Fenrir + Michael|'
+    'Alice + Emma|Alice + Lily|Emma + Isabella|Isabella + Lily|Heart + Emma|Bella + Alice|'
+    'Aoede + Isabella|Kore + Emma|Nova + Alice|Sarah + Isabella|Bella + Heart|Nicole + Isabella').split('|')]
+# Adam and Santa are the two weakest recordings in the model. Keep them for
+# people who pick them, and out of automatic casting.
+CASTING = [i for i in range(28) if BASE[i] not in ('Adam','Santa')] + HOUSE
 FEMALE = {i for i,(a,b) in enumerate(PAIRS) if a in WOMEN}
+# Accent, and where the voice sits. Measured from the model, for people choosing by ear.
+CHARACTER = dict(zip(BASE, [
+    *('American · '+d for d in ('low','medium','high','high','high','low','low','low','medium','medium','low',
+                                'medium','medium','light','light','medium','medium','deep','medium','light')),
+    *('British · '+d for d in ('high','medium','high','medium','medium','medium','light','deep'))]))
 POOLS = {
     'Any': list(range(28)), 'British': list(range(20, 28)),
     'Dwarf': [17, 27, 14, 24, 5, 23], 'Elf': [22, 21, 25, 26, 3, 1],
@@ -29,6 +43,19 @@ REGISTERS = {
 }
 TEMPO = {'Balanced':1., 'Bright':1.025, 'Gentle':.975, 'Grave':.935,
          'Commanding':.99, 'Weathered':.95}
+
+
+# Apparent size of a people, in semitones, and how far individuals spread around it.
+BUILD = {'Dwarf':-1.6,'Hobbit':1.1,'Elf':.2,'Orc':-2.4,'Ent':-3.,'Wizard':-.7,'Ranger':-.5,'Rider':-.3}
+SPREAD = .9
+
+
+def describe(sid):
+    a, b = PAIRS[sid]
+    if a == b:
+        return CHARACTER[BASE[a]]
+    accents = {CHARACTER[BASE[i]].split(' · ')[0] for i in (a, b)}
+    return 'Blend · '+(accents.pop() if len(accents) == 1 else 'mixed accent')
 
 
 def identity(value):
@@ -139,12 +166,19 @@ def suggest(name, prefs):
     return group,style,register
 
 
-def propose(name, prefs, hints=None, avoid=None):
+def build(key, group):
+    """A lasting personal register, so that two people sharing a voice still differ."""
+    if not key:
+        return 0.
+    return round(BUILD.get(group,0.) + SPREAD*(digest(key+'/build')/2**63-1), 2)
+
+
+def propose(name, prefs, hints=None, avoid=None, pool=None):
     key = key_for(name,prefs)
     group, style, register = hints or suggest(key,prefs)
     base = set(POOLS.get(group,POOLS['Any']))
     tone = set(REGISTERS.get(register,[]))
-    choices = [i for i in range(len(PAIRS)) if i != avoid
+    choices = [i for i in (pool or range(len(PAIRS))) if i != avoid
                and (style == 'Any' or (i in FEMALE) == (style == 'Female'))]
     if group == 'British':
         choices = [i for i in choices if set(PAIRS[i]) <= base]
@@ -162,7 +196,7 @@ def propose(name, prefs, hints=None, avoid=None):
     return min(choices,key=rank)
 
 
-def cast(name, prefs, forced=None):
+def cast(name, prefs, forced=None, pool=None):
     if valid(forced):
         return forced
     key = key_for(name,prefs)
@@ -170,9 +204,9 @@ def cast(name, prefs, forced=None):
         sid = prefs.get('narrator',26)
         return sid if valid(sid) else 26
     sid = prefs.get('assignments',{}).get(key)
-    return sid if valid(sid) else propose(key,prefs)
+    return sid if valid(sid) else propose(key,prefs,pool=pool)
 
-def remember(name, prefs, sid=None, hints=None, mode='Follow dialogue', manual=False):
+def remember(name, prefs, sid=None, hints=None, mode='Follow dialogue', manual=False, pool=None):
     key = key_for(name,prefs)
     if not key:
         return cast('',prefs), prefs.get('narrator_register','Balanced'), prefs.get('narrator_mode','Follow dialogue')
@@ -180,9 +214,12 @@ def remember(name, prefs, sid=None, hints=None, mode='Follow dialogue', manual=F
     details = prefs.setdefault('cast_notes',{})
     if manual or not valid(assignments.get(key)):
         group,style,register = hints or suggest(key,prefs)
-        assignments[key] = sid if valid(sid) else propose(key,prefs,(group,style,register))
+        new = not valid(assignments.get(key))
+        assignments[key] = sid if valid(sid) else propose(key,prefs,(group,style,register),pool=pool)
+        # Characters cast by earlier versions have no build and keep their exact sound.
+        pitch = build(key,group) if new else details.get(key,{}).get('pitch',0.)
         details[key] = dict(name=' '.join(name.split()),group=group,style=style,
-                            register=register,mode=mode,manual=manual)
+                            register=register,mode=mode,manual=manual,pitch=pitch)
     sid = assignments[key]
     info = details.get(key,{})
     prefs['recent'] = ([i for i in prefs.get('recent',[]) if i!=sid]+[sid])[-6:]
