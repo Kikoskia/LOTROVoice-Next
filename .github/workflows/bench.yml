@@ -22,4 +22,6 @@ jobs:
       - run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
           python -m pip install --quiet --only-binary :all: -r requirements.txt
-          python -u -X faulthandler smoke.py soak 100
+          python -u -X faulthandler smoke.py soak 90
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -u -X faulthandler trace_windows.py

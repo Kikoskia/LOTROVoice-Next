@@ -223,7 +223,7 @@ class PlayerTests(unittest.TestCase):
         player.add(Clip(tone(.5)))
         self.assertTrue(wait(lambda: True in writes))
         self.assertLessEqual(writes.index(True)-before, 2)
-        self.assertEqual(sizes[writes.index(True)], 11)
+        self.assertEqual(sizes[writes.index(True)], 8)
 
     def test_speech_without_a_device_is_dropped_in_time(self):
         told = []

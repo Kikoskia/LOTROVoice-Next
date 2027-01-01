@@ -14,8 +14,8 @@ import time
 RATE = 24000
 BLOCK = 480            # 20 ms
 RELEASE = 25           # Seconds of silence before the device is handed back.
-IDLE, BUSY = 2, 11     # Blocks the device may hold. Few while silent, so that speech starts at once.
-SOON, FADE = 35, 5     # A sentence makes way within this many blocks, and fades over the last few.
+IDLE, BUSY = 2, 8      # Blocks the device may hold. Few while silent, so that speech starts at once.
+SOON, FADE = 28, 5     # A sentence makes way within this many blocks, and fades over the last few.
 FORGET = 20            # Seconds without a device after which waiting speech is dropped.
 PREBUFFER = .35        # Seconds to hold of a live stream before it may start.
 
@@ -216,7 +216,7 @@ class Player:
         clip, self.current = self.current, None
         self.cut = self.ending = 0
         self.gate = 0.
-        self.rest = 6
+        self.rest = 4
         return clip
 
     def _open(self):

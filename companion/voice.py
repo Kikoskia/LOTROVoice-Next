@@ -411,6 +411,7 @@ class Engine:
         """The same as a WAV file, for tools that want one."""
         path = self.shelf.path(self.key(text, sid, speed, level, gap, pitch))
         pcm = self.speech(text, sid, speed, level, gap, pitch)
+        self.shelf.flush()
         if not cached_pcm(path):
             write_pcm(path, pcm)
         return path
