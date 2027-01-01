@@ -85,32 +85,34 @@ class PlayerTests(unittest.TestCase):
         self.player.pause(False)
         self.assertTrue(np.any(self.run_blocks(5)))
 
-    def test_new_dialogue_waits_for_a_breath(self):
-        # A short rest of a sentence is always heard.
+    def test_new_dialogue_lets_a_short_rest_finish(self):
         self.player.add(Clip(tone(.5)))
         self.player.add(Clip(tone(.5)))
         self.run_blocks(5)
         self.player.finish_line()
         x = self.run_blocks(40)
         self.assertEqual(round(np.count_nonzero(np.abs(x) > 50)/RATE, 1), .4)
-        # A long one ends at the next pause, and never in the middle of a sound.
-        self.player.add(Clip(tone(1)+bytes(2*RATE//4)+tone(5)))
-        self.run_blocks(15+6)
+
+    def test_new_dialogue_cuts_between_two_words(self):
+        # 300 ms of sound, a gap of 60 ms, and a lot more sound.
+        self.player.add(Clip(tone(.4)+bytes(2*BLOCK*3)+tone(5)))
+        self.run_blocks(5)
         self.player.finish_line()
         self.player.add(Clip(tone(.3)))
-        x = self.run_blocks(90)
-        sound = np.abs(x) > 50
-        self.assertAlmostEqual(np.flatnonzero(np.diff(np.flatnonzero(sound)) > 1000)[0]/RATE, .58, delta=.03)
-        self.assertAlmostEqual(np.count_nonzero(sound)/RATE, .88, delta=.05)
+        x = self.run_blocks(80)
+        loud = np.flatnonzero(np.abs(x) > 50)
+        gaps = np.flatnonzero(np.diff(loud) > 1000)
+        self.assertEqual(len(gaps), 1)
+        self.assertAlmostEqual(loud[gaps[0]]/RATE, .3, delta=.03)       # It ended where the gap was.
         self.assertFalse(self.player.busy)
 
-    def test_a_sentence_without_any_breath_fades(self):
+    def test_a_sentence_without_any_gap_fades(self):
         steady = self.jump(np.frombuffer(tone(.2), '<i2').astype(float))
         self.player.add(Clip(tone(9)))
         self.run_blocks(5)
         self.player.finish_line()
         x = self.run_blocks(160)
-        self.assertLess(np.flatnonzero(np.abs(x) > 50)[-1]/RATE, 1.2)
+        self.assertLess(np.flatnonzero(np.abs(x) > 50)[-1]/RATE, .8)
         self.assertLess(self.jump(x), steady*1.15)
 
     def test_new_dialogue_ends_a_pause(self):
@@ -500,6 +502,11 @@ WORKER = '''
         def __init__(self, *_):
             time.sleep(.2)
         def render(self, job, target, send=None, stopped=lambda: False):
+            # Loading a library while the parent is silent must not wait for its next word.
+            try:
+                import numpy, sqlite3
+            except ImportError:
+                pass
             if job['text'] == 'bad':
                 raise ValueError('unusable')
             for _ in range(40):

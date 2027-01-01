@@ -9,6 +9,9 @@ import sys
 import threading
 import time
 
+# Everything must be loaded before a thread begins to wait for input. Windows would block otherwise.
+import numpy as np
+from PIL import Image
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
@@ -55,7 +58,6 @@ class Game(QWidget):
             self.sheet = None
             if order['do'] in ('quest', 'plain'):
                 # A picture with only the window in it. The rest stays see-through.
-                from PIL import Image
                 blank = Image.new('RGB', self.size_, '#010203')
                 if order['do'] == 'quest':
                     zoom = min(1., self.size_[0]/1120, self.size_[1]/860)
@@ -63,7 +65,6 @@ class Game(QWidget):
                 else:
                     stage.plain(blank, order['name'], order['text'])
                 clear = blank.convert('RGBA')
-                import numpy as np
                 pixels = np.array(clear)
                 pixels[(pixels[:, :, :3] == (1, 2, 3)).all(axis=2)] = 0
                 self.sheet = self.convert(Image.fromarray(pixels))

@@ -15,8 +15,7 @@ RATE = 24000
 BLOCK = 480            # 20 ms
 RELEASE = 25           # Seconds of silence before the device is handed back.
 IDLE, BUSY = 2, 11     # Blocks the device may hold. Few while silent, so that speech starts at once.
-BREATH = 4             # Quiet blocks that count as a natural pause.
-PATIENCE = 45          # Blocks to wait for such a pause before fading out.
+SOON, FADE = 35, 5     # A sentence makes way within this many blocks, and fades over the last few.
 FORGET = 20            # Seconds without a device after which waiting speech is dropped.
 PREBUFFER = .35        # Seconds to hold of a live stream before it may start.
 
@@ -65,8 +64,7 @@ class Player:
         self.sink = None
         self.gain = 1.
         self.ready = False          # Keep the device open and running, because speech may come any moment.
-        self.ending = 0             # Blocks left to find a good place to stop the current sentence.
-        self.quiet = 0
+        self.ending = 0             # Blocks until the fade that makes way for something new.
         self.unheard = deque()      # Blocks that a vanished device never played.
         self.changed = False
         self.closed = False
@@ -95,13 +93,30 @@ class Player:
             self.wake.notify_all()
 
     def finish_line(self):
-        """Stop at the next natural pause, then go quiet. Anything held is let go."""
+        """Make way for something new: stop between two words, within a moment.
+
+        What is left of a sentence that ends soon anyway is always heard.
+        """
+        import numpy as np
         with self.wake:
             self.clips.clear()
+            clip = self.current
             if self.paused:
                 self.stop()
-            elif self.current is not None and not self.ending:
-                self.ending, self.quiet = PATIENCE, 0
+            elif clip is not None and not self.ending and not self.cut:
+                clip.fill()
+                blocks = len(clip.data)//(2*BLOCK)
+                if clip.complete and blocks <= SOON:
+                    return
+                blocks = min(blocks, SOON)
+                if blocks < FADE+3:
+                    self.cut = self.fade = FADE
+                    return
+                x = np.frombuffer(bytes(clip.data[:2*BLOCK*blocks]), '<i2').reshape(blocks, BLOCK).astype(np.float32)
+                energy = (x*x).mean(axis=1)
+                # The quietest 40 ms ahead. Of two alike the earlier one is better.
+                calm = (energy[FADE:-1]+energy[FADE+1:]+100.)*(1+np.arange(blocks-FADE-1)/SOON)
+                self.ending = int(calm.argmin())+1
 
     def keep_ready(self, on):
         with self.wake:
@@ -172,16 +187,11 @@ class Player:
                 self.gate = goal
                 block = x
                 self.level = float(np.sqrt(np.mean(x*x)))/32768
-                if self.ending and not self.cut and not (starved and not clip.data):
+                if self.ending and not self.cut:
                     self.ending -= 1
-                    self.quiet = self.quiet+1 if self.level < .006 else 0
-                    if self.quiet >= BREATH:
-                        ended = self._discard()
-                    elif not self.ending and len(clip.data) > 2*RATE*.3:
-                        self.cut, self.fade = 9, 8
-                if ended:
-                    pass
-                elif self.cut:
+                    if not self.ending:
+                        self.cut, self.fade = FADE+1, FADE
+                if self.cut:
                     self.cut -= 1
                     if self.cut <= 0 or self.gate <= 0:
                         ended = self._discard()

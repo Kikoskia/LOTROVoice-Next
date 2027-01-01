@@ -140,6 +140,30 @@ class Actor:
                     first=round(first or elapsed,3),peak_mib=round(torch.cuda.max_memory_allocated()/2**20))
 
 
+def incoming(stream=0):
+    """Lines from the parent process, without ever waiting inside a read.
+
+    Windows locks the input while a read is pending, and loading a library that
+    looks at it then waits forever. So look first and read only what has arrived.
+    """
+    if sys.platform != 'win32':
+        yield from sys.stdin
+        return
+    import ctypes
+    import msvcrt
+    peek = ctypes.WinDLL('kernel32').PeekNamedPipe
+    peek.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, *[ctypes.c_void_p]*3]
+    handle, ready, held = msvcrt.get_osfhandle(stream), ctypes.c_uint32(), b''
+    while peek(handle, None, 0, None, ctypes.byref(ready), None):
+        if not ready.value:
+            time.sleep(.008)
+            continue
+        *lines, held = (held+os.read(stream, ready.value)).split(b'\n')
+        for line in lines:
+            if line.strip():
+                yield line.decode('utf-8')
+
+
 def serve(actor, lines, reply):
     """Answer one job at a time. A cancel or a bad line never ends the process."""
     jobs = queue.Queue()
@@ -192,7 +216,7 @@ def main():
             raise
         sys.exit(1)
     if '--check' not in sys.argv:
-        serve(actor,sys.stdin,reply)
+        serve(actor,incoming(),reply)
 
 
 if __name__=='__main__':

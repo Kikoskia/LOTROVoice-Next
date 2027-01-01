@@ -62,7 +62,7 @@ class Narrator:
         return bool(self.jobs) or self.working is not None or self.player.busy
 
     def say(self, request, policy='switch'):
-        """policy: 'now' interrupts with a fade, 'switch' waits for the next natural pause,
+        """policy: 'now' interrupts with a fade, 'switch' fades out between two words first,
         'queue' waits for everything already promised."""
         with self.wake:
             if policy != 'queue':
