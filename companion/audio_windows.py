@@ -27,9 +27,24 @@ for busy in (False, True):
         time.sleep(.5); t = time.perf_counter(); p.add(Clip(tone(.25))); time.sleep(.5); o = onset(t); lat.append(round(1000*(o-t)) if o else None)
     print('busy' if busy else 'quiet', 'computer: request to sound in the recording, ms', lat, flush=True)
     chunks.clear(); p.add(Clip(tone(8))); time.sleep(9); x = recorded(); on = np.flatnonzero(np.abs(x) > .02); x = x[on[0]:on[-1]]
-    env = np.abs(x[:len(x)//(rate//200)*(rate//200)].reshape(-1, rate//200)).max(1); holes = int((env < .05).sum())
-    print('   8 s tone: heard for', round(len(x)/rate, 2), 's, holes of 5 ms:', holes, flush=True)
+    env = np.abs(x[:len(x)//(rate//200)*(rate//200)].reshape(-1, rate//200)).max(1); holes = int((env < .05).sum()); where = (np.flatnonzero(env < .05)*5).tolist()
+    print('   8 s tone: heard for', round(len(x)/rate, 2), 's, holes of 5 ms:', holes, 'at ms', where, 'of', round(1000*len(x)/rate), flush=True)
 stop.append(1)
+# The floor: the same cable driven through WASAPI at its lowest shared latency.
+front = next(i for i, d in enumerate(sd.query_devices()) if d['max_output_channels'] and 'CABLE Input' in d['name'] and 'WASAPI' in sd.query_hostapis(d['hostapi'])['name']) if any('CABLE Input' in d['name'] for d in sd.query_devices()) else next(i for i, d in enumerate(sd.query_devices()) if d['max_output_channels'] and 'WASAPI' in sd.query_hostapis(d['hostapi'])['name'])
+fire = []; ph = [0]
+def out(buf, n, *_):
+    buf[:] = 0
+    if fire and time.perf_counter() > fire[0]:
+        t = ph[0]+np.arange(n); ph[0] += n; buf[:] = (.3*np.sin(2*np.pi*440*t/fr))[:, None]
+        if ph[0] > fr//4: fire.clear(); ph[0] = 0
+fr = int(sd.query_devices(front)['default_samplerate'])
+with sd.OutputStream(device=front, channels=2, samplerate=fr, latency='low', callback=out) as w:
+    print('WASAPI says its latency is', round(1000*w.latency), 'ms'); lat = []
+    time.sleep(1)
+    for _ in range(8):
+        time.sleep(.5); t = time.perf_counter(); fire.append(t); time.sleep(.6); o = onset(t); lat.append(round(1000*(o-t)) if o else None)
+    print('WASAPI: request to sound in the recording, ms', lat, flush=True)
 p.keep_ready(False); print('notes', notes); before = threading.active_count()
 t = time.time()
 for _ in range(60):
