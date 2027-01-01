@@ -70,10 +70,43 @@ long = ' '.join(t for _, t in smoke.QUESTS*3); L = smoke.quest('x', long, True);
 ms(f'long quest {G.shape[::-1]}', lambda: words(G, True)); print('   ', len(words(G, True).split()), 'words of', len(long.split()))
 ink = np.argwhere(G < 140); y0, x0 = ink.min(0); y1, x1 = ink.max(0)+1; C = G[max(0, y0-16):y1+16, max(0, x0-16):x1+16].copy(); ms(f'long quest cropped {C.shape[::-1]}', lambda: words(C, True))
 half = np.pad(np.asarray(Image.fromarray(C).resize((C.shape[1]*5//8, C.shape[0]*5//8))), 12, constant_values=255); ms(f'long quest cropped scale 1.25', lambda: words(half, True)); print('   ', words(half, True))
-mid = C.shape[0]//3
-async def three():
-    bs = [bitmap(C[i*mid:(i+1)*mid].copy(), True) for i in range(3)]; return await asyncio.gather(*[go(b) for b in bs])
-ms('long quest in three parallel strips', lambda: runner.run(three())); ms('top third only', lambda: words(C[:mid].copy(), True))
+def cut(a, n):
+    """Split between text lines."""
+    blank = np.flatnonzero((a > 200).all(1)); out = [0]
+    for i in range(1, n): out.append(int(blank[np.abs(blank-a.shape[0]*i/n).argmin()]))
+    return [a[i:j].copy() for i, j in zip(out, out[1:]+[a.shape[0]])]
+engines = [OcrEngine.try_create_from_language(Language('en-US')) for _ in range(4)]
+async def many(parts):
+    async def one(e, x): return await e.recognize_async(bitmap(np.pad(x, 8, constant_values=255), True))
+    return await asyncio.gather(*[one(e, x) for e, x in zip(engines, parts)])
+for n in (1, 2, 3, 4):
+    parts = cut(half, n); ms(f'long quest scale 1.25 in {n} parallel strips', lambda: runner.run(many(parts)))
+    print('   ', sum(len(l.words) for r in runner.run(many(parts)) for l in r.lines), 'words')
+print('--- accuracy: word errors by font, pixel size and scaling rule')
+from PIL import ImageFont
+from difflib import SequenceMatcher
+TEXT = "'Well met, Halbarad! I'd not thought to see a friendly face on this road, not after what happened at Oatbarton. The wolves came down from the hills three nights ago, and they were not hunting for food. Will you carry 12 letters to Éogar of Bree-town? If you find him, tell him that I kept my promise...'"
+def draw(font, size, width=520):
+    f = ImageFont.truetype(font, size); im = Image.new('L', (width, 900), 255); d = ImageDraw.Draw(im); y, line = 14, ''
+    for word in TEXT.split()+['']:
+        if not word or d.textlength(line+' '+word, font=f) > width-30: d.text((14, y), line, font=f, fill=25); y += round(size*1.3); line = word
+        else: line = (line+' '+word).strip()
+    return np.asarray(im.crop((0, 0, width, y+14)))
+def height(a):
+    r = (a < 140).any(1); e = np.flatnonzero(np.diff(np.r_[False, r, False])).reshape(-1, 2); return float(np.median(e[:, 1]-e[:, 0]))
+def errors(t):
+    x, y = TEXT.split(), t.split(); return max(len(x), len(y))-sum(b.size for b in SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks())
+total = {}
+for font in ('arial.ttf', 'verdana.ttf', 'georgia.ttf', 'times.ttf', 'trebuc.ttf', 'pala.ttf'):
+    for size in (11, 12, 13, 14, 16, 18, 21, 26):
+        a = draw(font, size); h = height(a); row = []
+        for rule in (1, 1.5, 2, 'h22', 'h26', 'h30'):
+            k = rule if not isinstance(rule, str) else min(3., max(1., int(rule[1:])/h))
+            x = np.asarray(Image.fromarray(a).resize((round(a.shape[1]*k), round(a.shape[0]*k)), Image.Resampling.BICUBIC)) if k != 1 else a
+            t = T(); got = words(x, True); cost = 1000*(T()-t); e = errors(got); row.append(f'{rule}:{e}'); q = total.setdefault(str(rule), [0, 0.]); q[0] += e; q[1] += cost
+            if rule == 'h26' and e: miss = [w for w in got.split() if w not in TEXT.split()][:6]
+        print(f'{font:12s}{size:3d}px row height {h:4.0f}', *row, flush=True)
+print({k: (v[0], round(v[1]/48, 1)) for k, v in total.items()}, 'total errors, mean ms')
 print('--- index')
 db = Path('check/reference.db')
 if db.exists():
