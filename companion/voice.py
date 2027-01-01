@@ -396,7 +396,7 @@ class Engine:
         real line waiting. None when the computer has too little to spare.
         """
         cores = os.cpu_count() or 1
-        if cores < 4 or free_memory() < 5e9 or not self.ready():
+        if cores < 4 or free_memory() < 6e9 or not self.ready():
             return None
         other = Engine(self.root, self.shelf, max(1, cores//4))
         other.wanted = self.blends

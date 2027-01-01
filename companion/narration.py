@@ -265,7 +265,8 @@ class Narrator:
         while True:
             with self.wake:
                 while not (self.later or self.closed):
-                    self.wake.wait()
+                    if not self.wake.wait(900):
+                        engine = None       # A long break. Give the memory back.
                 if self.closed:
                     return
                 guess = self.guessing = self.later.popleft()

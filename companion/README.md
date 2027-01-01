@@ -49,7 +49,7 @@ Three things take time: finding and reading the window, speaking, and the sound 
 
 - **Reading** is done within a few hundredths of a second.
 - **Speaking** is the slow part. The voice model needs roughly a third to half a second for the first phrase on an ordinary computer, more for a long first sentence.
-- So the app works ahead. Once it knows a quest, it prepares the lines that follow, and those of the quest after it, in quiet moments. Such a line starts about a tenth of a second after its window appears. Everything spoken is also kept on disk, so a second character hears it at once.
+- So the app works ahead. Once it knows a quest, it prepares the lines that follow, and those of the quest after it, in quiet moments. Such a line starts one to two tenths of a second after its window appears. Everything spoken is also kept on disk, so a second character hears it at once. On computers with four or more processor threads and 6 GB of free memory, a small second copy of the voice model does this work, so that a line you open is never kept waiting. Together they use about 1.3 GB while you play.
 
 Your character's name appears in many lines. The app picks it up from the quests you read, so that those lines can be prepared as well. It is forgotten when the app closes.
 

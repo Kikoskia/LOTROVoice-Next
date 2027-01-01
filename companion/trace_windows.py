@@ -15,7 +15,8 @@ def event(k, v=None): marks.append((T(), T(), 'EVENT '+k)); return ev(k, v)
 c.watcher.notify = event
 c.start(); p.pump(lambda: c.voices_ready and c.library.ready and c.step is None, 400, 'x'); p.start(smoke.Window()); p.pump(lambda: c.status()[0] == 'listening', 9, 'l'); p.rest(1)
 total = []
-for seed in range(5, 9):
+for seed in range(5, 13):
+    c.watcher.heard.items.clear()
     for i, (text, npc) in enumerate(smoke.chain(c.library, seed=seed)):
         marks.clear(); o = p.game.quest(text); w = p.hear(o, text); m = sorted(x for x in marks if x[1] > o-.02 and x[0] < o+w)
         done = next(a for a, _, l in m if l == 'EVENT dialogue'); first = max([a for a, _, l in m if l == 'grab' and a < done and False] or [o])
