@@ -136,9 +136,13 @@ class Player:
 
     @property
     def ahead(self):
-        """Seconds of speech still waiting to be heard."""
+        """Seconds of speech still waiting to be heard. A sentence that is making way hardly counts."""
         with self.wake:
-            return sum(c.seconds for c in [*self.clips, *filter(None, [self.current])])
+            waiting = sum(c.seconds for c in self.clips)
+            if self.current is not None:
+                left = self.cut or self.ending+FADE if self.cut or self.ending else None
+                waiting += self.current.seconds if left is None else min(self.current.seconds, left*BLOCK/RATE)
+            return waiting
 
     def close(self):
         with self.wake:

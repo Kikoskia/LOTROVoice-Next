@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 22
     defaults:
       run:
         working-directory: companion
@@ -37,6 +37,10 @@ jobs:
           name: screens
           path: companion/shots
           retention-days: 14
+      - name: Hectic play, looking for missed quests and anything that wears out
+        run: |
+          & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -u -X faulthandler smoke.py soak 45
+          if ($LASTEXITCODE -ne 0) { throw 'The hectic run failed' }
       - name: Start from the launcher as a player would
         run: |
           # Without the marker the launcher must finish setup in a window of its own, then open the app.

@@ -313,6 +313,19 @@ class NarratorTests(unittest.TestCase):
         self.assertIsNotNone(self.player.current)      # Still finishing its sentence
         self.assertEqual(self.player.cut, 0)
 
+    @unittest.skipUnless(np, 'Run with the app dependencies')
+    def test_prepared_speech_follows_an_interrupted_sentence_at_once(self):
+        n = self.narrator()
+        self.player.current = Clip(tone(9))
+        self.engine.hold.clear()                       # The engine is still making more of the old text.
+        n.say(Request('An old line that takes long.'), 'queue')
+        self.assertTrue(wait(lambda: n.working))
+        self.engine.ready_lines = {'The gate is open.'}
+        n.say(Request('The gate is open.'))
+        self.assertEqual(len(self.clips()), 1)
+        self.assertLess(self.player.ahead, 1.2)
+        self.engine.hold.set()
+
     def test_queue_and_stop(self):
         n = self.narrator()
         n.say(Request('The first road is long.'))
