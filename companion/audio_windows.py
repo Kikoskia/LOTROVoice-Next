@@ -31,7 +31,7 @@ for busy in (False, True):
     print('   8 s tone: heard for', round(len(x)/rate, 2), 's, holes of 5 ms:', holes, 'at ms', where, 'of', round(1000*len(x)/rate), flush=True)
 stop.append(1)
 # The floor: the same cable driven through WASAPI at its lowest shared latency.
-front = next(i for i, d in enumerate(sd.query_devices()) if d['max_output_channels'] and 'CABLE Input' in d['name'] and 'WASAPI' in sd.query_hostapis(d['hostapi'])['name']) if any('CABLE Input' in d['name'] for d in sd.query_devices()) else next(i for i, d in enumerate(sd.query_devices()) if d['max_output_channels'] and 'WASAPI' in sd.query_hostapis(d['hostapi'])['name'])
+front = next(i for i, d in enumerate(sd.query_devices()) if d['max_output_channels'] and d['name'].startswith('Speakers') and 'WASAPI' in sd.query_hostapis(d['hostapi'])['name'])
 fire = []; ph = [0]
 def out(buf, n, *_):
     buf[:] = 0

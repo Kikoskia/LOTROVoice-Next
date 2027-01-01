@@ -71,6 +71,8 @@ class Game(QWidget):
         self.update()
 
     def front(self):
+        if sys.platform != 'win32':
+            return
         import ctypes
         user = ctypes.windll.user32
         user.keybd_event(0x87, 0, 0, 0)     # Windows lets a program to the front after a key press. This is F24.
