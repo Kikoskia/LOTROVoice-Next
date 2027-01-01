@@ -65,6 +65,8 @@ class Interface(unittest.TestCase):
     def test_dialogue_shows_up_everywhere(self):
         self.core.dialogue('Well met. The road is long.', 'Halbarad', False, time.monotonic())
         home = self.window.home
+        self.qt.processEvents()
+        self.assertEqual(home.words.toPlainText(), 'Well met. The road is long.')     # Before any sound.
         self.pump(3, lambda: home.name.text() == 'Halbarad')
         self.assertEqual(home.name.text(), 'Halbarad')
         self.assertEqual(home.words.toPlainText(), 'Well met. The road is long.')

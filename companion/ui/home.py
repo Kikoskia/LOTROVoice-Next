@@ -150,6 +150,16 @@ class Home(QWidget):
             self.idle()
 
     def line(self, request, span):
+        self.show_request(request, span)
+
+    def arrived(self):
+        """Show new dialogue at once, a moment before it is heard."""
+        if self.core.history and not (self.core.current and self.core.prefs['policy'] == 'queue'):
+            self.show_request(self.core.history[0])
+        else:
+            self.show_history()
+
+    def show_request(self, request, span=None):
         if self.shown is not request:
             self.shown = request
             self.show_history()

@@ -1,5 +1,6 @@
 """Persistent inference helper, isolated from the fast desktop environment."""
 import base64
+from contextlib import suppress
 import hashlib
 from live_audio import Stream
 from voice import cached_pcm
@@ -116,6 +117,9 @@ class Studio:
                 child.wait(3)
             except subprocess.TimeoutExpired:
                 child.kill()
+            for pipe in (child.stdin,child.stdout):
+                with suppress(OSError,ValueError):
+                    pipe.close()
 
     def _sleep(self):
         """Hand the GPU back after a long time without any dialogue."""

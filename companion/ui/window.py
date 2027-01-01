@@ -141,7 +141,7 @@ class Window(QWidget):
             self.home.line(*value)
             self.refresh()
         elif kind == 'history':
-            self.home.show_history()
+            self.home.arrived()
         elif kind == 'cast':
             self.cast.fill()
             self.cast.show_name(self.cast.name)

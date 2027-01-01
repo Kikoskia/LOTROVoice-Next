@@ -93,6 +93,7 @@ class Companion:
         self.tried = {}
         self.listening = False
         self.voices_ready = False
+        self.early = None
         self.step = None                    # (text, fraction) while something is being prepared
         self.problem = ''
         self.gpu = None
@@ -140,6 +141,9 @@ class Companion:
             self.voices_ready = True
             self.step = None
             self.tell('ready')
+            if self.early and time.monotonic()-self.early[3] < 60:
+                self.dialogue(*self.early)
+            self.early = None
         except Exception as exc:
             self.step = None
             self.problem = self.explain(exc)
@@ -234,7 +238,10 @@ class Companion:
         return bool(playing and self.narrator.busy and vision.echoes(text, playing.text))
 
     def dialogue(self, text, name, manual, started):
-        if not self.voices_ready or not manual and self.repeated(text):
+        if not self.voices_ready:
+            self.early = text, name, manual, started    # Open before the voices were.
+            return
+        if not manual and self.repeated(text):
             return
         monitor = self.watcher.monitor
         def heard():

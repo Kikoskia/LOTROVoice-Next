@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -118,6 +119,18 @@ class Startup(Base):
         self.assertTrue(app.voices_ready)
         self.assertEqual(self.count('note'), 1)
 
+    def test_a_quest_open_before_the_app_is_still_read(self):
+        opened = threading.Event()
+        self.voice.warm = lambda wanted=(): opened.wait(5)
+        self.boxes = panel()
+        app = self.app()
+        app.start()
+        self.assertTrue(wait(lambda: app.early))
+        self.assertFalse(app.history)
+        opened.set()
+        self.assertTrue(wait(lambda: self.count('line')))
+        self.assertEqual(len(app.history), 1)
+
     def test_listening_can_start_switched_off(self):
         app = self.app(listen=False)
         app.start(audio=False)
@@ -135,9 +148,10 @@ class Startup(Base):
 class Listening(Base):
     def setUp(self):
         super().setUp()
-        self.boxes = panel()
         self.live = self.app()
         self.live.start()
+        self.assertTrue(wait(lambda: self.live.voices_ready))
+        self.boxes = panel()
         self.assertTrue(wait(lambda: self.live.history))
 
     def spoken(self):
@@ -166,7 +180,8 @@ class Listening(Base):
         self.assertIn('letters', self.spoken()[0])
 
     def test_opening_was_prepared_before_confirmation(self):
-        self.assertEqual(self.voice.made.count('We should take the long road home.'), 2)
+        # Once when it was first seen, once when it was confirmed. The real engine answers the second from its cache.
+        self.assertTrue(wait(lambda: self.voice.made.count('We should take the long road home.') == 2))
 
     def test_layouts_are_learned_without_words(self):
         self.assertTrue(wait(lambda: self.live.watcher.path.exists()))
