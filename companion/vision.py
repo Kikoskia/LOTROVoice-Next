@@ -333,6 +333,13 @@ def near(a,b):
     return changes<=max(1,len(a)//10)
 
 
+def shared(text, other):
+    """How much of the other text is still there, word for word and in order, from 0 to 1."""
+    a, b = quest_index.words(text), quest_index.words(other)
+    blocks = SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    return sum(m.size for m in blocks if m.size > 2)/max(1, len(b))
+
+
 def echoes(text, other):
     """The same passage again, or a piece of it, whatever the speaker was taken to be."""
     if not text or not other:

@@ -48,10 +48,11 @@ class Page:
         return int((self.ink != other.ink).sum()) <= max(12, int(self.ink.sum())//200)
 
     def altered(self, other):
-        """This is the other page with something lying over it, not a new text.
+        """This could be the other page with something lying over it.
 
         The first line stands unchanged and so does a good part of the rest. Text
-        that only grew at the end is new.
+        that only grew at the end is new. Two quests may begin alike, though, so
+        the words have the last say.
         """
         if other is None or self.ink.shape != other.ink.shape:
             return False

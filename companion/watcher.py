@@ -60,7 +60,8 @@ class Watcher:
         """The game window is new or has moved. What was read stays remembered."""
         self.motion = vision.Motion()
         self.page = self.read = None    # The quest page seen last, and the one read last.
-        self.glance = self.last = None
+        self.quest = None               # What that page said.
+        self.glance = self.last = None  # The last look, and the last reading outside of quest windows.
         self.open = False               # A quest window is in view now.
         self.visible = 0.               # When one was last in view.
         self.whole = self.reading = 0.  # When the whole window is due for a look, and for reading.
@@ -232,10 +233,7 @@ class Watcher:
             self.heard.still(now)
             self.monitor.observed('unchanged', time.monotonic()-now, 0)
             return
-        if not kind and page.altered(self.read):
-            self.detail = 'Something lies over the quest text'
-            self.heard.still(now)
-            return
+        partly = not kind and page.altered(self.read)
         self.page = page
         words = self.mine.reader.words(page.pixels, 1+page.lines//6) if page.pixels is not None else []
         if self.gone(window):
@@ -243,12 +241,17 @@ class Watcher:
             return
         boxes = [page.box(panel.body, word) for word in words]
         scene, reason = quest_panel.extract(boxes, (width, height), panel, screen.npc(), self.library.match)
+        if partly and self.quest and (not scene or scene.line and scene.line == self.quest.line
+                                      or not scene.line and vision.shared(scene.text, self.quest.text) > .4):
+            self.detail = 'Something lies over the quest text'
+            self.heard.still(now)
+            return
 
         def settled():
             left, top, right, bottom = panel.body
             return page.same(quest_panel.prepare(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)))
         if self.judge(scene, reason, now, len(words), kind, settled):
-            self.read = page
+            self.read, self.quest = page, scene
         else:
             self.page = None
             self.delay = 0

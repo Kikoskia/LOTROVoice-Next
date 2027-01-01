@@ -212,7 +212,7 @@ class Play:
 
         def notify(kind, value=None):
             if kind == 'line':
-                self.begun.setdefault(value[0].id, len(self.log))
+                self.begun.setdefault(value[0].id, (len(self.log), time.perf_counter()))
             tell(kind, value)
         self.core.narrator.notify = notify
 
@@ -236,8 +236,9 @@ class Play:
     def hear(self, opened, text, seconds=30):
         """Wait for the first sound of this text. Returns how long it took since it was on screen."""
         core = self.core
-        self.pump(lambda: core.current and core.current.text[:30] == text[:30], seconds, 'speech')
-        first = self.begun[core.current.id]
+        self.pump(lambda: (now := core.current) and now.text[:30] == text[:30] and self.begun[now.id][1] > opened,
+                  seconds, 'speech')
+        first = self.begun[core.current.id][0]
         self.pump(lambda: len(self.log) > first, 5, 'sound')
         return self.log[first][0]-opened
 

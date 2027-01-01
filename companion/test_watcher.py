@@ -157,6 +157,13 @@ class Quests(Base):
             self.view.quest(FIRST)
             self.expect(1)
 
+    def test_two_quests_may_begin_with_the_same_words(self):
+        same = 'The captain of the watch has sent word that every able hand is needed at the gate. '
+        self.view.quest(same+'Bring rope and as many lanterns as you are able to carry, for the night will be a long one.')
+        self.expect(1)
+        self.view.quest(same+'The bridge is down! Find the mason who lives by the well, and do not let him tell you that it can wait.')
+        self.expect(2)
+
     def test_closing_and_opening_again_much_later(self):
         self.view.quest(FIRST)
         self.expect(1)
