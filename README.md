@@ -4,7 +4,19 @@ A free Windows companion that reads quest dialogue aloud in *The Lord of the Rin
 
 ![The companion while it reads a quest](companion/screenshot.png)
 
-**[Download the community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Guide](companion/README.md) · [MIT-licensed companion](companion/)**
+**[Get version 0.9.0](#get-it) · [Guide](companion/README.md) · [MIT-licensed companion](companion/)**
+
+## Get it
+
+For 64-bit Windows 10 and 11.
+
+1. [Download the source as a ZIP](https://github.com/Kikoskia/LOTROVoice-Next/archive/refs/heads/main.zip) and extract it to a folder you own.
+2. Open the **companion** folder and double-click **Start LOTRO Voice.cmd**.
+3. Wait for the first start to finish, then open a quest in the game.
+
+The first start downloads about 600 MB and needs no administrator rights. Settings, cast and voices of earlier previews are kept.
+
+There is no installer for 0.9.0 on the [releases page](https://github.com/Kikoskia/LOTROVoice-Next/releases) yet. The newest one there is 0.6.2, which still has the old interface.
 
 ## What it does
 
@@ -12,9 +24,8 @@ A free Windows companion that reads quest dialogue aloud in *The Lord of the Rin
 - **Finds quests on screen** in the English client, in windowed or borderless mode, and reads each one once.
 - **Speaks with expression.** Loudness, depth, tempo and pauses follow the mood of each sentence. Cards from NVIDIA with 8 GB or more can add a voice model that acts out each line.
 - **Keeps a cast.** 53 English voices, matched to each character and easy to change.
-- **Stays out of the way.** It lives in the tray, keeps talking when you look at another window and lets a sentence finish before moving on.
-
-To run this branch from source, extract the ZIP, open **companion** and start **Start LOTRO Voice.cmd**.
+- **Works ahead.** It knows which lines follow in a quest and prepares them. Such a line starts one to two tenths of a second after its window opens. A line it could not see coming takes longer, because the voice has to be made first.
+- **Stays out of the way.** It lives in the tray and keeps talking when you look at another window. When you open the next quest, the old line fades out between two words.
 
 ## Listen first
 
@@ -22,13 +33,13 @@ To run this branch from source, extract the ZIP, open **companion** and start **
 
 ## Status
 
-This is an unsigned preview for 64-bit Windows 10 and 11. Automated checks on Windows cover installation, the interface, text recognition on drawn quest windows, synthesis and timing. Real play, sound devices and graphics cards vary, so reports are welcome.
+This is an unsigned preview. Automated checks on Windows install it, run it next to a stand-in for the game and measure how long a player waits. Version 0.9.0 has not been confirmed in the live game yet, nor its expressive voice on a real graphics card. Reports from real play are the most useful contribution.
 
 ### Contributors
 
 The [companion](companion/) is the current Windows preview. To contribute, run its unit tests, use original text for samples, and describe your test environment in a pull request. Please keep private logs, quest recordings, personal settings, credentials and game assets out of contributions.
 
-The [research prototype](next/) contains the experimental Qwen3-TTS design workflow and the earlier Kokoro implementation. Its 31 character descriptions are separate from the 211 English profiles in the Windows download. The root Python scripts belong to the historical project. Please use the companion launcher for the current preview.
+The [research prototype](next/) contains the experimental Qwen3-TTS design workflow and the earlier Kokoro implementation. Its 31 character descriptions are separate from the voices in the Windows companion. The root Python scripts belong to the historical project. Please use the companion launcher for the current preview.
 
 ### Credits and licensing
 

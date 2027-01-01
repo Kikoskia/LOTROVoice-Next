@@ -4,11 +4,11 @@ Reads English quest dialogue aloud while you play *The Lord of the Rings Online*
 
 ## Start
 
-1. On 64-bit Windows 10 or 11, run **LOTROVoice-Next-Setup.exe**, or extract the ZIP to a folder you own and open **Start LOTRO Voice.cmd**.
+1. On 64-bit Windows 10 or 11, extract the ZIP to a folder you own and open **Start LOTRO Voice.cmd** in the **companion** folder. If you have the installer, **LOTROVoice-Next-Setup.exe**, run that instead.
 2. Wait for the first start to finish. It downloads a private Python, the libraries, the voices (about 350 MB) and an optional quest library (about 75 MB) by itself.
 3. Play with the English client in windowed or borderless mode and open a quest.
 
-That is all. The app starts listening when it opens, waits for the game and reads each quest once. Later starts take a second or two and work offline. Both downloads are unsigned, so check the published SHA-256 hashes.
+That is all. The app starts listening when it opens, waits for the game and reads each quest once. Later starts take a second or two and work offline. The app is unsigned. Releases publish SHA-256 hashes to compare.
 
 Coming from an earlier preview? Close it first. Your cast, settings and voices are kept.
 
@@ -47,15 +47,15 @@ If a name is pronounced wrong, add it under **Settings → Pronunciation**, such
 
 Three things take time: finding and reading the window, speaking, and the sound device.
 
-- **Reading** is done within a few hundredths of a second.
-- **Speaking** is the slow part. The voice model needs roughly a third to half a second for the first phrase on an ordinary computer, more for a long first sentence.
-- So the app works ahead. Once it knows a quest, it prepares the lines that follow, and those of the quest after it, in quiet moments. Such a line starts one to two tenths of a second after its window appears. Everything spoken is also kept on disk, so a second character hears it at once. On computers with four or more processor threads and 6 GB of free memory, a small second copy of the voice model does this work, so that a line you open is never kept waiting. Together they use about 1.3 GB while you play.
+- **Reading** takes about a tenth of a second, from the window appearing to knowing its text.
+- **Speaking** is the slow part, because the voice model has to make the first sentence. On the slow machine that runs the automated checks a short line starts after about two seconds and a long opening sentence after three to five. Faster processors need less.
+- So the app works ahead. Once it knows a quest, it prepares the lines that follow, and those of the quest after it, in quiet moments. Such a line starts one to two tenths of a second after its window appears. Everything spoken is also kept on disk, so a second character hears it at once. On computers with four or more processor threads and 6 GB of free memory, a small second copy of the voice model does this work, so that it does not hold up a line you open. Together they use about 1.3 GB while you play.
 
 Your character's name appears in many lines. The app picks it up from the quests you read, so that those lines can be prepared as well. It is forgotten when the app closes.
 
 ## How quests are found
 
-While LOTRO is in front, the app looks at the visible game window in memory, about 25 times a second. Most looks cover only a sliver of the screen where quest windows open, so they cost next to nothing. When a quest window appears, its text goes to the text reader that is built into Windows, and a second picture makes sure that the text had settled. Windows without the usual frame are found by the words beside their quest buttons. Chat in its default corner is masked there, and windows with private text are skipped. Nothing is captured while another program is in front.
+While LOTRO is in front, the app looks at the visible game window in memory, many times a second. Most looks cover only a sliver of the screen where quest windows open, so they cost next to nothing. When a quest window appears, its text goes to the text reader that is built into Windows, and a second picture makes sure that the text had settled. Windows without the usual frame are found by the words beside their quest buttons. Chat in its default corner is masked there, and windows with private text are skipped. Nothing is captured while another program is in front.
 
 The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names, corrects reading mistakes and knows which lines come next in a quest.
 

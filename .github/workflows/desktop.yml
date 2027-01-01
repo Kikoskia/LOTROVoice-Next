@@ -1,7 +1,7 @@
 name: Windows companion
 on:
   push:
-    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, development/quest-panels, claude/trusting-ptolemy-k6tszr, main]
+    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, development/quest-panels, main]
     paths: ['companion/**', '.github/workflows/desktop.yml']
 permissions:
   contents: read
