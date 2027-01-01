@@ -10,13 +10,11 @@ A free Windows companion that reads quest dialogue aloud in *The Lord of the Rin
 
 For 64-bit Windows 10 and 11.
 
-1. [Download the source as a ZIP](https://github.com/Kikoskia/LOTROVoice-Next/archive/refs/heads/main.zip) and extract it to a folder you own.
-2. Open the **companion** folder and double-click **Start LOTRO Voice.cmd**.
-3. Wait for the first start to finish, then open a quest in the game.
+1. [Download the installer](https://github.com/Kikoskia/LOTROVoice-Next/releases/download/v0.9.0-preview.1/LOTROVoice-Next-Setup.exe) and run it.
+2. Open **LOTRO Voice Next** and wait for the first start to finish.
+3. Open a quest in the game.
 
-The first start downloads about 600 MB and needs no administrator rights. Settings, cast and voices of earlier previews are kept.
-
-There is no installer for 0.9.0 on the [releases page](https://github.com/Kikoskia/LOTROVoice-Next/releases) yet. The newest one there is 0.6.2, which still has the old interface.
+The first start downloads about 600 MB and needs no administrator rights. Settings, cast and voices of earlier previews are kept. The installer is not signed, so Windows may ask whether you trust it. The [release](https://github.com/Kikoskia/LOTROVoice-Next/releases/tag/v0.9.0-preview.1) has checksums to compare, a ZIP for use without installing, and what is new.
 
 ## What it does
 
