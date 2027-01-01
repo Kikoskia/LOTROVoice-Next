@@ -4,7 +4,7 @@ A free Windows companion that reads quest dialogue aloud in *The Lord of the Rin
 
 ![The companion while it reads a quest](companion/screenshot.png)
 
-**[Get version 0.9.0](#get-it) · [Guide](companion/README.md) · [MIT-licensed companion](companion/)**
+**[Get version 0.9.0](#get-it) · [Guide](companion/README.md) · [0BSD-licensed companion](companion/)**
 
 ## Get it
 
@@ -41,6 +41,6 @@ The [research prototype](next/) contains the experimental Qwen3-TTS design workf
 
 ### Credits and licensing
 
-Thanks to [moveit124](https://github.com/moveit124/LOTROtoSpeech-moveit), ils94 and the LOTRO plugin community for the earlier narration tools. See the [upstream README](next/UPSTREAM-README.md). MIT applies only to the independently developed companion directory. Prior work, third-party software and model weights retain their respective terms.
+Thanks to [moveit124](https://github.com/moveit124/LOTROtoSpeech-moveit), ils94 and the LOTRO plugin community for the earlier narration tools. See the [upstream README](next/UPSTREAM-README.md). The independently developed companion directory is under [0BSD](companion/LICENSE): do anything you like with it, no credit needed. Prior work, third-party software and model weights retain their respective terms.
 
 This is an unofficial fan project. It is unaffiliated with Standing Stone Games or the game's rights holders.
