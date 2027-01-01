@@ -152,7 +152,7 @@ class Listening(Base):
         self.live.start()
         self.assertTrue(wait(lambda: self.live.voices_ready))
         self.boxes = panel()
-        self.assertTrue(wait(lambda: self.live.history))
+        self.assertTrue(wait(lambda: self.live.history and self.count('line')))
 
     def spoken(self):
         return [r.text for r in self.live.history]

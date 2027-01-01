@@ -107,7 +107,7 @@ QPushButton#nav:focus {{ border:1px solid {GOLD}; }}
 QToolButton {{ background:transparent; border:1px solid transparent; border-radius:17px; min-width:34px; min-height:34px; }}
 QToolButton:hover {{ background:{RAISED}; }}
 QToolButton:focus {{ border:1px solid {GOLD}; }}
-QToolButton#play {{ background:{GOLD}; border-radius:21px; min-width:42px; min-height:42px; }}
+QToolButton#play {{ background:{GOLD}; border-radius:24px; min-width:44px; min-height:44px; }}
 QToolButton#play:hover {{ background:{GOLD_HIGH}; }}
 QToolButton#play:disabled {{ background:{RAISED}; }}
 QToolButton#play:focus {{ border:2px solid {TEXT}; }}
