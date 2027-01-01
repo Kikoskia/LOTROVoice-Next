@@ -1,8 +1,12 @@
 name: Windows companion
+# Started by hand from the Actions tab. While the code changes daily, a full check on every push is not worth its time.
 on:
-  push:
-    branches: [development/neural-next, development/ensemble, development/acting, development/live, development/learning, development/learning-health, development/response-time, development/quest-panels, main]
-    paths: ['companion/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Publish as this version after the check, such as 1.0.0. Leave empty to only check.
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -216,7 +220,7 @@ jobs:
             LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip LOTROVoice-12-scenes.wav SHA256SUMS.txt
 
   release:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.9.0]')
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && inputs.version != ''
     needs: verify
     runs-on: ubuntu-latest
     permissions:
@@ -233,15 +237,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: v0.9.0-preview.1
+          VERSION: ${{ inputs.version }}
         run: |
           set -eu
-          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
-          grep -q "^VERSION = '0.9.0 preview'" companion/app.py
+          stop() { echo "::error::$1"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "Write the version like 1.0.0"
+          tag="v$VERSION"; kind=--latest
+          if grep -q "^VERSION = '$VERSION preview'" companion/app.py; then tag="$tag-preview.1"; kind=--prerelease
+          else grep -q "^VERSION = '$VERSION'" companion/app.py || stop "companion/app.py has another version"; fi
+          grep -qF "$VERSION" .github/release-notes.md || stop "The release notes are about another version"
+          if gh release view "$tag" >/dev/null 2>&1; then stop "$tag is already published"; fi
           cd dist
           unzip -tq LOTROVoice-Next-Windows.zip
           unzip -p LOTROVoice-Next-Windows.zip app.py | tr -d '\r' | cmp - ../companion/app.py
           sha256sum *.zip *.exe > SHA256SUMS.txt
-          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
-            --title "LOTRO Voice Next 0.9.0 • Starts by itself, speaks sooner" --notes-file ../.github/release-notes.md \
+          gh release create "$tag" --target "$GITHUB_SHA" "$kind" --title "LOTRO Voice Next $VERSION" \
+            --notes-file ../.github/release-notes.md \
             LOTROVoice-Next-Setup.exe LOTROVoice-Next-Windows.zip SHA256SUMS.txt

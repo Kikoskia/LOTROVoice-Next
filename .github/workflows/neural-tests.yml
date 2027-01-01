@@ -1,7 +1,6 @@
 name: Neural preview checks
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 jobs:
   test:
     runs-on: windows-latest
