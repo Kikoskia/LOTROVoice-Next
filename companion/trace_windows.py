@@ -19,7 +19,7 @@ for seed in range(5, 9):
     for i, (text, npc) in enumerate(smoke.chain(c.library, seed=seed)):
         marks.clear(); o = p.game.quest(text); w = p.hear(o, text); m = sorted(x for x in marks if x[1] > o-.02 and x[0] < o+w)
         done = next(a for a, _, l in m if l == 'EVENT dialogue'); first = max([a for a, _, l in m if l == 'grab' and a < done and False] or [o])
-        p.pump(lambda: not c.narrator.later and c.narrator.working is None, 90, 'ahead')
+        p.pump(lambda: not c.narrator.later and not c.narrator.guessing, 90, 'ahead')
         if i: total.append((round(1000*(done-o)), round(1000*w)))
         if i == 1: print(f'--- {len(text)} characters, heard at {1000*w:.0f}'); [print(f'{1000*(a-o):7.1f} {1000*(b-a):6.1f}  {l}') for a, b, l in m if a < done+.03]
         c.stop(); p.rest(.4); p.game.clear(); p.rest(.4)

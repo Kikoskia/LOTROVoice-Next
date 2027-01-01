@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import queue
+import sys
 import tarfile
 import tempfile
 import threading
@@ -197,6 +198,20 @@ def threads():
     return max(2, min(8, (os.cpu_count() or 4)//2+1))
 
 
+def free_memory():
+    """Bytes that programs can still use without slowing the computer down."""
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+            state = (ctypes.c_uint64*8)()
+            ctypes.cast(state, ctypes.POINTER(ctypes.c_uint32))[0] = 64
+            return state[2] if ctypes.windll.kernel32.GlobalMemoryStatusEx(state) else 0
+        with open('/proc/meminfo') as f:
+            return next(int(line.split()[1])*1024 for line in f if line.startswith('MemAvailable'))
+    except (OSError, StopIteration):
+        return 0
+
+
 def read_pcm(path):
     """The samples of a cached line, or None when the file is missing or damaged."""
     try:
@@ -254,9 +269,6 @@ class Shelf:
             self.hold(key, pcm)
             self.later(self.renew, key)
         return pcm
-
-    def has(self, key):
-        return key in self.held or self.path(key).is_file()
 
     def hold(self, key, pcm):
         with self.lock:
@@ -319,14 +331,15 @@ class Shelf:
 
 class Engine:
     """Opens the model once and keeps it open. Synthesis belongs to one thread."""
-    def __init__(self, root):
+    def __init__(self, root, shelf=None, cores=None):
         self.root = root
+        self.cores = cores or threads()
         self.tts = None
         self.blends = []
         self.wanted = []
         self.cost = .45   # Seconds of work per second of speech, updated as we go.
         self.cache = root/'audio'
-        self.shelf = Shelf(self.cache)
+        self.shelf = shelf or Shelf(self.cache)
 
     def load(self, sid=0):
         import sherpa_onnx as so
@@ -343,7 +356,7 @@ class Engine:
             tokens=path('tokens.txt'), data_dir=path('espeak-ng-data'),
             lexicon=path('lexicon-us-en.txt'))
         cfg = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
-            kokoro=model, num_threads=threads(), provider='cpu'), max_num_sentences=1)
+            kokoro=model, num_threads=self.cores, provider='cpu'), max_num_sentences=1)
         if not cfg.validate():
             raise RuntimeError('The model could not be opened.')
         self.tts = so.OfflineTts(cfg)
@@ -376,6 +389,20 @@ class Engine:
             self.load()
         self.shelf.later(self.shelf.trim)
 
+    def understudy(self):
+        """A second copy on a few cores, which prepares lines while this one stays free.
+
+        Synthesis cannot be interrupted, so with a single copy a wrong guess would keep a
+        real line waiting. None when the computer has too little to spare.
+        """
+        cores = os.cpu_count() or 1
+        if cores < 4 or free_memory() < 5e9 or not self.ready():
+            return None
+        other = Engine(self.root, self.shelf, max(1, cores//4))
+        other.wanted = self.blends
+        other.load()
+        return other
+
     def exercise(self):
         """The first line after opening is a little slower. Get that over with in a quiet moment."""
         if self.tts:
@@ -385,9 +412,9 @@ class Engine:
     def key(text, sid, speed=1., level=0., gap=0, pitch=0.):
         return hashlib.sha256(f'{DIGEST}|6|{level}|{gap}|{pitch}|{sid}|{speed}|{text}'.encode()).hexdigest()
 
-    def has(self, *line):
-        """True when speech() would answer at once."""
-        return self.shelf.has(self.key(*line))
+    def shelved(self, *line):
+        """The finished samples of a line, or None. Any thread may ask."""
+        return self.shelf.get(self.key(*line))
 
     def speech(self, text, sid, speed=1., level=0., gap=0, pitch=0.):
         """16-bit samples of one line, from the shelf or freshly made."""

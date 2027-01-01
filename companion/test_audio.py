@@ -266,9 +266,18 @@ class Engine:
     """Instant speech. Each character lasts 20 ms."""
     def __init__(self, folder):
         self.folder, self.made, self.hold = folder, [], threading.Event()
-        self.voices = []
+        self.voices, self.ready_lines = [], set()
         self.shelf = Shelf(folder)
         self.hold.set()
+
+    def understudy(self):
+        return None
+
+    def shelved(self, text, *_):
+        return b'\1\1'*(BLOCK*len(text)) if text in self.ready_lines else None
+
+    def ready(self, sid=0):
+        return True
 
     def speech(self, text, sid=0, *_):
         self.hold.wait(3)
@@ -382,6 +391,38 @@ class NarratorTests(unittest.TestCase):
         self.engine.hold.set()
         self.assertTrue(wait(lambda: 'Now!' in self.engine.made))
         self.assertLessEqual(self.engine.made.index('Now!'), 4)     # After one guess that was under way.
+
+    def test_prepared_speech_does_not_wait_for_a_busy_engine(self):
+        n = self.narrator()
+        self.engine.hold.clear()
+        n.say(Request('An old line that takes long.'))
+        self.assertTrue(wait(lambda: n.working))
+        self.engine.ready_lines = {'The gate is open.'}
+        n.say(Request('The gate is open. Come inside.'))
+        self.assertEqual(len(self.clips()), 1)          # At once, in the very same moment.
+        self.engine.hold.set()
+        self.assertTrue(wait(lambda: len(self.clips()) == 2))
+        self.assertEqual(self.engine.made[-1], 'Come inside.')
+        while self.player.busy:
+            self.player.next_block()
+        text = 'The gate is open. Come inside.'
+        spans = [e[1][1] for e in self.events if e[0] == 'line']
+        self.assertEqual([text[a:b] for a, b in spans], ['The gate is open.', 'Come inside.'])
+
+    def test_a_wrong_guess_never_holds_up_a_real_line(self):
+        helper = Engine(self.engine.folder)
+        helper.hold.clear()         # It is busy with something long.
+        self.engine.understudy = lambda: helper
+        n = self.narrator()
+        n.foresee([Request('The pass is open again after the long winter storms.'), Request('Then we can go.')])
+        self.assertTrue(wait(lambda: n.guessing))
+        started = time.monotonic()
+        n.say(Request('Something else entirely.'))
+        self.assertTrue(wait(lambda: self.clips()))
+        self.assertLess(time.monotonic()-started, .3)
+        self.assertEqual(self.engine.made, ['Something else entirely.'])
+        helper.hold.set()
+        self.assertTrue(wait(lambda: len(helper.made) == 2 and not n.guessing))
 
     def test_an_exception_in_a_listener_is_survived(self):
         n = Narrator(self.engine, self.player, Mock(side_effect=RuntimeError('window is gone')))

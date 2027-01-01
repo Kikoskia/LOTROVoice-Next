@@ -313,7 +313,7 @@ def check():
             assert core.current.name == npc, (core.current.name, npc)
             kind = ('the first line of a quest', 'a predicted line, interrupting another', 'a predicted line')[step]
             waits.setdefault(kind, []).append(wait)
-            pump(lambda: not core.narrator.later and core.narrator.working is None, 60, 'working ahead')
+            pump(lambda: not core.narrator.later and not core.narrator.guessing, 90, 'working ahead')
             if step:
                 core.stop()
             play.rest(.3)
@@ -358,7 +358,6 @@ def soak(seconds):
         text = texts[shown]
         shown += 1
         opened = play.game.quest(text)
-        count = len(core.history)
         newest = core.history[0].id if core.history else 0
         play.pump(lambda: core.history and core.history[0].id != newest, 6, f'quest {shown}')
         slow.append(time.perf_counter()-opened)
@@ -372,7 +371,6 @@ def soak(seconds):
             core.stop()
         if picker.random() < .1:
             core.hold()
-        del count
     after = threads_and_memory()
     took = time.monotonic()-began
     print(f'{shown} quests in {took:.0f} s, none missed. Recognised after a median of {1000*statistics.median(slow):.0f} ms, '
@@ -381,7 +379,7 @@ def soak(seconds):
           f'{100*(after[2]-before[2])/took:.0f}% of one core while speaking all the time')
     play.game.clear()
     core.stop()
-    play.pump(lambda: not core.narrator.later and core.narrator.working is None, 90, 'working ahead')
+    play.pump(lambda: core.narrator.resting, 120, 'working ahead')
     idle = time.process_time(), time.monotonic()
     play.rest(6)
     print(f'{100*(time.process_time()-idle[0])/(time.monotonic()-idle[1]):.0f}% of one core while only watching')

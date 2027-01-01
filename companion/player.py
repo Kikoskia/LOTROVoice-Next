@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 
+from live_audio import prioritise
+
 RATE = 24000
 BLOCK = 480            # 20 ms
 RELEASE = 25           # Seconds of silence before the device is handed back.
@@ -261,6 +263,8 @@ class Player:
             sys.excepthook(*sys.exc_info())
 
     def run(self):
+        with suppress(OSError, AttributeError):
+            prioritise()
         quiet = checked = self.clock()
         was_busy = active = False
         block = None

@@ -4,7 +4,6 @@ start() is the whole setup: it fetches what is missing, opens the voices,
 prepares the GPU voice when there is one and begins listening for quests.
 """
 from collections import deque
-from contextlib import suppress
 import functools
 import json
 import os
@@ -35,8 +34,6 @@ GREETING = 'Well met, traveller. The road is long, but you need not walk it in s
 
 def open_output(name):
     """Resolve the saved device by name, because Windows renumbers devices."""
-    with suppress(OSError, AttributeError):
-        live_audio.prioritise()     # Runs on the playback thread.
     found = live_audio.devices()
     plain = (name or '').split(' · ', 1)[-1]
     device = next((i for label, i in found.items() if name and label.split(' · ', 1)[-1] == plain), -1)
@@ -162,7 +159,7 @@ class Companion:
                 early, self.early = self.early, None
             self.step = None
             self.tell('ready')
-            self.narrator.foresee([self.engine.exercise])
+            self.narrator.sometime(self.engine.exercise)
             if early and time.monotonic()-early[3] < 60:
                 self.dialogue(*early)
         except Exception as exc:

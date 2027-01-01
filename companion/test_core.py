@@ -231,7 +231,7 @@ class Foresight(Base):
 
     def test_an_unknown_line_predicts_nothing(self):
         self.live.dialogue('Go and see Aldith.', 'Tom Reed', False, time.monotonic())
-        self.assertFalse([g for g in self.live.narrator.later if not callable(g)])
+        self.assertFalse(self.live.narrator.later)
 
 
 class Reliability(Base):

@@ -2,8 +2,8 @@
 import collections
 import ctypes as c
 import queue
-import wave
 import time
+import wave
 
 
 class Stream:
@@ -143,7 +143,12 @@ def signature(mm):
 
 
 def prioritise():
-    """Keep speech steady while the game is busy. Applies to the calling thread."""
-    kernel = c.WinDLL('kernel32')
-    kernel.GetCurrentThread.restype = c.c_void_p
-    kernel.SetThreadPriority(c.c_void_p(kernel.GetCurrentThread()),2)
+    """Keep sound steady while the game is busy. Applies to the calling thread."""
+    task = c.c_uint32()
+    enroll = c.WinDLL('avrt').AvSetMmThreadCharacteristicsW
+    enroll.restype = c.c_void_p
+    if not enroll('Audio',c.byref(task)):       # The service that looks after media threads may be off.
+        kernel = c.WinDLL('kernel32')
+        kernel.GetCurrentThread.restype = c.c_void_p
+        kernel.SetThreadPriority(c.c_void_p(kernel.GetCurrentThread()),2)
+
