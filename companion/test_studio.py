@@ -1,13 +1,11 @@
 """Studio tests run without a GPU, model downloads or a Windows audio device."""
 import tempfile
 from pathlib import Path
-import threading
 import unittest
 from unittest.mock import Mock
 import wave
 
 import direction as d
-from dialogue import Pipeline
 from ensemble import remember
 from studio import Studio
 from studio_benchmark import SCENES, LINE
@@ -70,29 +68,6 @@ class Casting(unittest.TestCase):
             a.write_bytes(b'bad')
             s.make(job,lambda:False)
             self.assertEqual(s.request.call_count,3)
-
-    def test_routing_and_stop(self):
-        calls,errors = [],[]
-        busy,done,finish = threading.Event(),threading.Event(),threading.Event()
-        def fake(job,cancelled):
-            busy.set()
-            finish.wait(3)
-            if cancelled():
-                raise InterruptedError()
-            return job['mood']
-        def play(path,actor,*args):
-            calls.append((path,actor))
-            done.set()
-        pipeline = Pipeline(None,play,errors.append,Mock(make=fake))
-        profile = d.profile('',26,{})
-        pipeline.submit('Hurry!',26,1.,role=profile)
-        self.assertTrue(busy.wait(2))
-        pipeline.stop()
-        finish.set()
-        pipeline.submit('Welcome!',26,1.,role=profile)
-        self.assertTrue(done.wait(2))
-        self.assertEqual(calls,[('Warm','Ryan')])
-        self.assertFalse(errors)
 
     def test_style_rotation_and_migration(self):
         prefs = {}

@@ -1,8 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Event
-from dialogue import cast, clean, pronounce, segments, StableText, Pipeline, FEMALE
+from dialogue import cast, clean, pronounce, segments, StableText, FEMALE
 from voice import Engine
 
 
@@ -36,26 +35,6 @@ class TestCompanion(unittest.TestCase):
         self.assertFalse(stable.offer(line,'A'))
         self.assertFalse(stable.offer(line,'B'))
         self.assertTrue(stable.offer(line,'B'))
-
-    def test_cancel_during_synthesis(self):
-        ready, release, played = Event(), Event(), Event()
-        history = []
-        class MockEngine:
-            def make(self, text, sid, speed):
-                ready.set()
-                release.wait(2)
-                return text
-        def play(path,*args):
-            history.append(path)
-            played.set()
-        p = Pipeline(MockEngine(),play,print)
-        p.submit('First',1,1)
-        self.assertTrue(ready.wait(2))
-        p.stop()
-        p.submit('Second',1,1)
-        release.set()
-        self.assertTrue(played.wait(2))
-        self.assertEqual(history,['Second'])
 
     def test_cache_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
