@@ -1,0 +1,3 @@
+# cmd.exe needs CRLF to find its labels, also in source archives.
+*.cmd text eol=crlf
+*.iss text eol=crlf

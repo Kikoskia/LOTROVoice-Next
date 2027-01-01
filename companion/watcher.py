@@ -1,0 +1,393 @@
+"""Watches the game for quest dialogue. No interface code and no speech code here.
+
+One thread looks at the screen many times a second. Nearly every look costs a few
+milliseconds and ends with 'nothing new'. When a quest window appears it is read
+once, and a second picture proves that the text had settled. It reports three
+things: a dialogue that looks likely (sighted), a confirmed one (dialogue), and
+its own state for the status line.
+"""
+from collections import deque
+import threading
+import time
+from zlib import crc32
+
+from dialogue import clean, speaker_name
+from health import Monitor
+import quest_panel
+import screen
+import vision
+
+STALL = 12          # Seconds after which a look at the screen counts as stuck.
+MARGIN = 24         # Pixels around the place where the last quest window was.
+
+
+class Watcher:
+    def __init__(self, root, notify, library):
+        self.notify, self.library = notify, library
+        self.path = root/'learning'/'layouts-v2.json'
+        self.monitor = Monitor(self.path.parent)
+        self.learning = True
+        self.region = self.name_region = None
+        self.active = False
+        self.closed = False
+        self.state = ''
+        self.detail = 'No scan yet'
+        self.problem = ''
+        self.window = None
+        self.spot = None            # Where quest windows open and their title bar, as parts of the game window.
+        self.asked = deque()
+        self.wake = threading.Condition()
+        self.serial = 0
+        self.mine = threading.local()       # What belongs to one thread: its number, camera and reader.
+        self.beat = time.monotonic()
+        self.heard = vision.Heard()
+        self.reset()
+        self.load()
+
+    def load(self):
+        self.memory = None
+        try:
+            previous = self.path.with_name('layouts-v1.json')
+            if not self.path.exists() and previous.is_file():
+                migrated = vision.Memory(previous)
+                migrated.path = self.path
+                migrated.commit(migrated.items)
+            self.memory = vision.Memory(self.path)
+        except (OSError, ValueError):
+            self.problem = 'Saved layouts could not be opened. Clear them in Settings to start fresh.'
+
+    def reset(self):
+        """The game window is new or has moved. What was read stays remembered."""
+        self.motion = vision.Motion()
+        self.page = self.read = None    # The quest page seen last, and the one read last.
+        self.quest = None               # What that page said.
+        self.glance = self.last = None  # The last look, and the last reading outside of quest windows.
+        self.open = False               # A quest window is in view now.
+        self.visible = 0.               # When one was last in view.
+        self.whole = self.reading = 0.  # When the whole window is due for a look, and for reading.
+        self.last_save = 0.
+        self.dark = None
+        self.delay = .05
+
+    # Called from any thread.
+    def start(self):
+        self.serial += 1
+        self.beat = time.monotonic()
+        threading.Thread(target=self.run, args=(self.serial,), name='watcher', daemon=True).start()
+
+    def set_active(self, active):
+        with self.wake:
+            self.active = active
+            if active and not self.monitor.active and self.memory is not None:
+                self.monitor.start(len(self.memory.items))
+            self.wake.notify_all()
+
+    def ask(self, kind):
+        """kind: 'read' for one immediate pass, or a 'quest' / 'ignore' correction."""
+        with self.wake:
+            self.asked.append(kind)
+            self.wake.notify_all()
+
+    def check(self):
+        """Replace a thread that is stuck inside a Windows call, however often that happens."""
+        if self.active and not self.closed and time.monotonic()-self.beat > STALL:
+            self.detail = 'Capture stopped responding and was restarted'
+            self.start()
+
+    def clear(self):
+        with self.wake:
+            self.monitor.finish()
+            for path in (self.path, self.path.with_name('layouts-v1.json'), self.monitor.path):
+                path.unlink(missing_ok=True)
+            self.memory = vision.Memory(self.path)
+            self.problem = ''
+            if self.active:
+                self.monitor.start(0)
+
+    def close(self):
+        with self.wake:
+            self.closed = True
+            self.monitor.finish()
+            self.wake.notify_all()
+
+    # Watcher thread only.
+    def run(self, serial):
+        self.mine.serial, self.mine.camera, self.mine.reader = serial, None, None
+        while not self.closed and serial == self.serial:
+            with self.wake:
+                kind = self.asked.popleft() if self.asked else None
+            self.beat = time.monotonic()
+            self.delay = .05
+            try:
+                if kind or self.active:
+                    self.step(kind)
+                    self.monitor.flush()
+            except Exception as exc:
+                if serial != self.serial:
+                    return
+                self.detail = 'Scan failed. '+str(exc)[:140]
+                self.page = self.glance = self.last = None
+                # Screen modes change and drivers restart. Begin again with fresh handles.
+                self.mine.camera = self.mine.reader = None
+                self.monitor.observed('error', 0, 0)
+                self.delay = .3
+                if self.monitor.errors >= 3:
+                    self.delay = 1.5
+                    self.report('problem')
+            with self.wake:
+                if not self.asked and not self.closed:
+                    self.wake.wait(self.delay if self.active else None)
+
+    def report(self, state):
+        if state != self.state:
+            self.state = state
+            self.notify('watch', state)
+
+    def step(self, kind):
+        window = screen.game()
+        self.monitor.set_state('scanning' if window else 'waiting')
+        if not window:
+            # Away from the game. Speech continues and nothing is forgotten.
+            self.delay = .2
+            self.report('waiting')
+            return
+        if window != self.window:
+            self.window = window
+            self.reset()
+        mine = self.mine
+        if getattr(mine, 'camera', None) is None:
+            mine.camera = screen.Camera()
+        if getattr(mine, 'reader', None) is None:
+            mine.reader = screen.Reader()
+        if self.state != 'problem':     # A lasting problem clears only after a good scan.
+            self.report('watching')
+        if self.region and kind not in ('quest', 'ignore'):
+            good = self.read_region(window, kind == 'read')
+        else:
+            good = self.look(window, kind)
+        if good is not False:
+            self.report('watching')
+
+    def gone(self, window):
+        """The game left the front, or this thread was replaced, while it was busy."""
+        return screen.game() != window or getattr(self.mine, 'serial', self.serial) != self.serial
+
+    def look(self, window, kind):
+        """One look: at the place where quests open, or at the whole game window."""
+        now = time.monotonic()
+        _, x, y, width, height = window
+        if width < 600 or height < 400:
+            raise RuntimeError('The game window is too small to read.')
+        spot = self.spot and [round(v*n) for v, n in zip(self.spot, (width, height)*4)]
+        if spot and not kind and now < self.whole:
+            # A grab ends with the next refresh of the screen, so this looks at every second or third one.
+            self.delay = .012
+            left, top, right, bottom = spot[:4]
+            view = self.mine.camera.grab(x+left, y+top, right-left, bottom-top)
+            # Only a sliver is inspected, where the title bar was the last time.
+            l, t, r, b = spot[4:]
+            if not quest_panel.capped(view[t-top:max(t+1, b)-top, l-left:r-left]):
+                self.open, self.glance = False, None
+                return
+            edge = 2*MARGIN     # Without the world around the window.
+            mark = crc32(view[edge:-edge:5, edge:-edge:5].tobytes())
+            if mark == self.glance and self.open:
+                self.visible = now
+                self.heard.still(now)
+                self.delay = .06
+                return
+            panel = quest_panel.locate(view)
+            self.glance, self.open = mark, bool(panel)
+            if panel:
+                self.panel(window, panel.moved(left, top), view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]],
+                           kind, now)
+            return
+        view = self.mine.camera.grab(x, y, width, height)
+        self.whole = now+(.35 if spot else 0)
+        self.delay = .012 if spot else .08
+        panel = quest_panel.locate(view)
+        self.open = bool(panel)
+        if panel:
+            self.glance = None
+            self.panel(window, panel, view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]], kind, now)
+            return
+        return self.search(window, view, kind, now)
+
+    # The standard quest window.
+    def panel(self, window, panel, body, kind, now):
+        _, x, y, width, height = window
+        if now-self.visible > .6:
+            self.page = self.read = None    # It was closed in the meantime.
+        self.visible = now
+        self.whole = now+1.
+        l, t, r, b = panel.outer
+        self.spot = [max(0, l-MARGIN)/width, max(0, t-MARGIN)/height,
+                     min(width, r+MARGIN)/width, min(height, b+MARGIN)/height,
+                     *(v/n for v, n in zip(panel.cap, (width, height)*2))]
+        if panel.covered:
+            self.detail = 'Another window covers the quest. Close it to continue.'
+            self.heard.still(now)
+            return
+        page = quest_panel.prepare(body)
+        if not kind and page.same(self.page):
+            self.heard.still(now)
+            self.monitor.observed('unchanged', time.monotonic()-now, 0)
+            return
+        partly = not kind and page.altered(self.read)
+        self.page = page
+        words = self.mine.reader.words(page.pixels, 1+page.lines//6) if page.pixels is not None else []
+        if self.gone(window):
+            self.page = None
+            return
+        boxes = [page.box(panel.body, word) for word in words]
+        scene, reason = quest_panel.extract(boxes, (width, height), panel, screen.npc(), self.library.match)
+        if partly and self.quest and (not scene or scene.line and scene.line == self.quest.line
+                                      or not scene.line and vision.shared(scene.text, self.quest.text) > .4):
+            self.detail = 'Something lies over the quest text'
+            self.heard.still(now)
+            return
+
+        def settled():
+            left, top, right, bottom = panel.body
+            return page.same(quest_panel.prepare(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)))
+        if self.judge(scene, reason, now, len(words), kind, settled):
+            self.read, self.quest = page, scene
+        else:
+            self.page = None
+            self.delay = 0
+
+    # Everything else that may hold dialogue.
+    def search(self, window, view, kind, now):
+        if int(view[::16, ::16, :3].max()) < 10:
+            self.dark = self.dark or now
+            if now-self.dark > 8:
+                self.detail = ('The picture of the game is black. Set LOTRO to windowed or full screen (windowed) '
+                               'in its graphics options.')
+                self.report('problem')
+                return False
+            return
+        self.dark = None
+        screen.mask(view)       # No chat in what is read from the whole window.
+        settled = self.motion.settled(view)
+        if not (kind or self.reading < 0 or now > self.reading and self.motion.changed()
+                or settled and now > self.reading-2.6):
+            return
+        self.motion.done()
+        self.reading = now+3        # What moves all the time is read this often, and what comes to rest at once.
+        _, x, y, width, height = window
+        page = screen.grey(view)
+        words = self.mine.reader.words(page)
+        if self.gone(window):
+            return
+        scene = vision.detect(words, (width, height), screen.npc(), self.library.match)
+        reason = 'Text layout' if scene else 'No quest on screen'
+
+        def settled():
+            if self.last and scene.text and vision.echoes(scene.text, self.last.text):
+                return True
+            rows = scene.layout['rows']
+            box = [f(v[i] for v in rows) for i, f in enumerate((min, min, max, max))]
+            left, top, right, bottom = (max(0, min(n, round(v*n/1000))) for v, n in zip(box, (width, height, width, height)))
+            if right-left < 20 or bottom-top < 8:
+                return False
+            again = screen.grey(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)).astype('int16')
+            return float((abs(again-page[top:bottom, left:right]) > 40).mean()) < .01
+        if not self.judge(scene, reason, now, len(words), kind, settled):
+            self.last = scene
+            self.reading = -1       # Read again at the next look.
+        else:
+            self.last = None
+
+    def judge(self, scene, reason, started, words, kind, settled):
+        """Decide what a reading means. False asks for another look at once."""
+        manual = kind is not None
+        label = kind if kind in ('quest', 'ignore') else None
+        now = time.monotonic()
+        self.monitor.observed(scene.source if scene else 'empty', now-started, words)
+        self.detail = f'{reason} · {words} words · {round(1000*(now-started))} ms'
+        if not scene:
+            return True
+        known = self.heard.find(scene.text, now) if scene.text else None
+        allowed = self.memory.decide(scene) if self.memory else scene.category == 'quest'
+        if not manual and allowed and scene.text and not known:
+            self.notify('sighted', (scene.text, scene.npc))     # Speech can begin to prepare.
+            if not settled():
+                return False
+        if label == 'quest' and (scene.layout['veto'] or not scene.text or not any(scene.layout['cues'])
+                                 and scene.source not in ('reference', 'quotation')):
+            self.detail += ' · This does not look like dialogue, so nothing was changed'
+            return True
+        if label:
+            self.learn(scene, label)
+            allowed = self.memory.decide(scene) if self.memory else label == 'quest'
+        self.detail += ' · '+('Another window' if scene.layout['veto'] else 'Not a quest' if not allowed else
+                              'Already read' if known and not manual else 'Dialogue')
+        if allowed and scene.text and label != 'ignore' and (manual or not known):
+            text = self.heard.fresh(scene.text, scene.npc, now)
+            if manual:
+                text = scene.text
+            if text:
+                self.monitor.counts['queued'] += 1
+                self.notify('dialogue', (text, scene.npc, manual, started, scene.line))
+        # Remembering the layout can wait until the dialogue is on its way.
+        if self.learning and not label and self.memory and (not known or now-self.last_save > 30):
+            self.learn(scene, None)
+        return True
+
+    def learn(self, scene, label):
+        if not self.memory:
+            return
+        try:
+            if self.memory.add(scene, label):
+                self.monitor.counts['writes'] += 1
+                self.monitor.saved = len(self.memory.items)
+            else:
+                self.monitor.counts['duplicates'] += 1
+            self.last_save = time.monotonic()
+        except (ValueError, OSError):
+            self.learning = False
+            self.monitor.failed = True
+            self.problem = 'New layouts cannot be saved. Reading continues without learning.'
+
+    # The area marked by hand.
+    def read_region(self, window, manual):
+        now = time.monotonic()
+
+        def page(part):
+            _, x, y, width, height = window
+            l, t, r, b = part
+            return screen.contrast(self.mine.camera.grab(x+round(width*l), y+round(height*t),
+                                                    max(8, round(width*(r-l))), max(8, round(height*(b-t)))))
+        sheet = page(self.region)
+        mark = crc32(sheet.tobytes())
+        self.delay = .06
+        if mark == self.glance and not manual:
+            self.heard.still(now)
+            return
+        rows = vision.rows(self.mine.reader.words(sheet, 2))
+        if self.gone(window):
+            return
+        self.delay = .3
+        raw = '\n'.join(a.text for a in rows)
+        text = clean(raw)
+        if quest_panel.unsafe(raw):
+            self.glance = mark
+            self.detail = 'Private text or another window covers the reading area'
+            return
+        self.detail = f'Reading area · {len(text.split())} words · {round(1000*(time.monotonic()-now))} ms'
+        if crc32(page(self.region).tobytes()) != mark:
+            if self.last is None or not vision.echoes(text, self.last):     # Still moving, unless two readings agree.
+                self.last = text
+                self.delay = .04
+                return
+        self.last, self.glance = None, mark
+        if len(text.split()) < 3 or not manual and self.heard.find(text, now):
+            return
+        speaker = ''
+        if self.name_region:
+            speaker = speaker_name('\n'.join(a.text for a in vision.rows(self.mine.reader.words(page(self.name_region)))))
+        hit = self.library.match(text)
+        speaker = speaker or speaker_name(hit.npc) or speaker_name(screen.npc())
+        rest = self.heard.fresh(hit.text, speaker, now)
+        if rest or manual:
+            self.notify('dialogue', (hit.text if manual else rest, speaker, manual, now, hit.line))

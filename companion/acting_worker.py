@@ -3,7 +3,9 @@ import base64
 import json
 import os
 from pathlib import Path
+import queue
 import sys
+import threading
 import time
 import wave
 
@@ -11,6 +13,10 @@ os.environ.update(HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1',
                   HF_HUB_DISABLE_TELEMETRY='1', TOKENIZERS_PARALLELISM='false')
 
 RATE = 24000
+
+
+class Stopped(Exception):
+    pass
 
 
 class LiveMaster:
@@ -77,7 +83,7 @@ class Actor:
                 str(folder),device_map='cuda:0',**options)
         self.speakers = {s.lower() for s in base.get_supported_speakers()}
 
-    def render(self, job, target, send=None):
+    def render(self, job, target, send=None, stopped=lambda: False):
         import numpy as np
         import torch
         from voice import master
@@ -90,6 +96,7 @@ class Actor:
                        instruct=job['instruction'],max_new_tokens=limit,
                        temperature=.78,top_k=40,top_p=.93,repetition_penalty=1.06)
         first = None
+        incomplete = False
         if self.accelerated and job.get('engine')=='Live':
             mixer = LiveMaster(job['level'])
             chunks = []
@@ -97,6 +104,8 @@ class Actor:
             for raw,rate,_ in self.model.generate_custom_voice_streaming(**options,chunk_size=10):
                 if rate!=RATE:
                     raise ValueError('Unexpected sample rate')
+                if stopped():
+                    raise Stopped()
                 count += len(raw)
                 packet = mixer.push(raw)
                 if not packet:
@@ -106,8 +115,9 @@ class Actor:
                     first = time.perf_counter()-start
                 if send:
                     send(packet)
-            if count<RATE*.2 or count/RATE>limit/12.5-.04:
-                raise ValueError('Incomplete Studio take. Try a shorter line.')
+            if count<RATE*.2:
+                raise ValueError('No usable Studio speech')
+            incomplete = count/RATE>limit/12.5-.04
             tail = mixer.push([],final=True)+bytes(48*job['gap'])
             if send:
                 send(tail)
@@ -116,8 +126,9 @@ class Actor:
             with torch.inference_mode():
                 waves,rate = self.model.generate_custom_voice(**options)
             raw = np.asarray(waves[0],dtype=np.float32).reshape(-1)
-            if rate!=RATE or len(raw)<rate*.2 or len(raw)/rate>limit/12.5-.04:
-                raise ValueError('Incomplete Studio take. Try a shorter line.')
+            if rate!=RATE or len(raw)<rate*.2:
+                raise ValueError('No usable Studio speech')
+            incomplete = len(raw)/rate>limit/12.5-.04
             x = master(raw,rate,job['level'],job['gap'])
             pcm = (x*32767).astype('<i2').tobytes()
         if target:
@@ -125,8 +136,70 @@ class Actor:
                 out.setparams((1,2,RATE,0,'NONE',''))
                 out.writeframes(pcm)
         elapsed = time.perf_counter()-start
-        return dict(seconds=round(len(pcm)/(2*RATE),3),render=round(elapsed,3),
+        return dict(incomplete=incomplete,seconds=round(len(pcm)/(2*RATE),3),render=round(elapsed,3),
                     first=round(first or elapsed,3),peak_mib=round(torch.cuda.max_memory_allocated()/2**20))
+
+
+def incoming(stream=0):
+    """Lines from the parent process, without ever waiting inside a read.
+
+    Windows locks the input while a read is pending, and loading a library that
+    looks at it then waits forever. So look first and read only what has arrived.
+    """
+    if sys.platform != 'win32':
+        yield from sys.stdin
+        return
+    import ctypes
+    import msvcrt
+    peek = ctypes.WinDLL('kernel32').PeekNamedPipe
+    peek.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, *[ctypes.c_void_p]*3]
+    handle, ready, held = msvcrt.get_osfhandle(stream), ctypes.c_uint32(), b''
+    while peek(handle, None, 0, None, ctypes.byref(ready), None):
+        if not ready.value:
+            time.sleep(.008)
+            continue
+        *lines, held = (held+os.read(stream, ready.value)).split(b'\n')
+        for line in lines:
+            if line.strip():
+                yield line.decode('utf-8')
+
+
+def serve(actor, lines, reply):
+    """Answer one job at a time. A cancel or a bad line never ends the process."""
+    jobs = queue.Queue()
+    cancelled = set()
+    def read():
+        for line in lines:
+            message = json.loads(line)
+            if 'cancel' in message:
+                cancelled.add(message['cancel'])
+            else:
+                jobs.put(message)
+        jobs.put(None)
+    threading.Thread(target=read,daemon=True).start()
+    while (job := jobs.get()) is not None:
+        serial = job.get('id')
+        def send(packet):
+            reply({'id':serial,'pcm':base64.b64encode(packet).decode('ascii')})
+        def stopped():
+            return serial in cancelled
+        try:
+            if stopped():
+                raise Stopped()
+            if job.get('prime'):
+                result = actor.render(dict(text='Good morning.',actor='Ryan',instruction='Speak calmly.',
+                                           level=1.,gap=0,seed=123,engine=job['engine']),None)
+            else:
+                result = actor.render(job,Path(job['output']),send,stopped)
+            reply(dict(result,id=serial))
+        except Stopped:
+            reply({'id':serial,'stopped':True})
+        except Exception as exc:
+            fatal = type(exc).__name__ in ('OutOfMemoryError','AcceleratorError')
+            reply({'id':serial,'error':type(exc).__name__+' '+str(exc)[:350],'fatal':fatal})
+            if fatal:
+                raise
+        cancelled.discard(serial)
 
 
 def main():
@@ -134,25 +207,16 @@ def main():
     sys.stdout = sys.stderr
     def reply(data):
         print(json.dumps(data),file=channel,flush=True)
-    def send(packet):
-        reply({'pcm':base64.b64encode(packet).decode('ascii')})
     try:
         actor = Actor(Path(sys.argv[1]),'--fast' in sys.argv)
         reply({'ready':sorted(actor.speakers)})
-        if '--check' in sys.argv:
-            return
-        for line in sys.stdin:
-            job = json.loads(line)
-            if job.get('prime'):
-                reply(actor.render(dict(text='Good morning.',actor='Ryan',instruction='Speak calmly.',
-                                        level=1.,gap=0,seed=123,engine=job['engine']),None))
-            else:
-                reply(actor.render(job,Path(job['output']),send))
     except Exception as exc:
-        reply({'error':type(exc).__name__+' '+str(exc)[:350]})
+        reply({'error':type(exc).__name__+' '+str(exc)[:350],'fatal':True})
         if '--check' in sys.argv:
             raise
         sys.exit(1)
+    if '--check' not in sys.argv:
+        serve(actor,incoming(),reply)
 
 
 if __name__=='__main__':

@@ -1,5 +1,6 @@
 """Persistent inference helper, isolated from the fast desktop environment."""
 import base64
+from contextlib import suppress
 import hashlib
 from live_audio import Stream
 from voice import cached_pcm
@@ -56,124 +57,188 @@ def receive(child, messages):
     except (OSError,ValueError):
         pass
     finally:
-        messages.put({'error':'Studio worker exited. Check GPU memory or run setup again.'})
+        messages.put({'error':'The expressive voice closed unexpectedly. Check free GPU memory.','fatal':True})
 
 
 class Studio:
+    """Keeps one GPU worker loaded for the whole session.
+
+    Stopping speech ends the current take only. Reloading the model takes up to a
+    minute, so it is never thrown away to make the room go quiet.
+    """
     def __init__(self, engine, status):
         self.engine = engine
         self.root = engine.root
         self.status = status
         self.child = None
-        self.lock = threading.Lock()
-        self.idle = None
+        self.messages = None
+        self.lock = threading.Lock()      # Guards the process handle.
+        self.turn = threading.Lock()      # One request at a time.
         self.fast = False
+        self.state = 'off'                # off, loading, ready or failed
+        self.problem = ''
+        self.serial = 0
         self.last_stats = {}
 
-    def unload(self,owner=None):
-        with self.lock:
-            # A cancelled timer may already be waiting for this lock.
-            if owner is not None and owner is not self.idle:
-                return
-            if self.idle:
-                self.idle.cancel()
-                self.idle = None
-            child, self.child = self.child, None
-            if child and child.poll() is None:
-                child.terminate()
-            self.last_stats = {}
+    @property
+    def ready(self):
+        return self.state == 'ready' and self.child is not None and self.child.poll() is None
 
-    def prime(self, engine, cancelled):
-        self.request({'prime':True,'engine':engine},cancelled)
-        self.last_stats = {'ready':True}
-        self.status('GPU ready. Studio will unload after 10 minutes of inactivity.')
+    def start(self, engine='Live', done=lambda ok: None):
+        """Load in the background. Standard voices carry on meanwhile."""
+        if self.state == 'loading' or self.ready:
+            return
+        self.state, self.problem = 'loading', ''
+        def load():
+            try:
+                self.request({'prime':True,'engine':engine},lambda:self.state!='loading')
+                self.state = 'ready'
+                done(True)
+            except Exception as exc:
+                if self.state != 'off':
+                    self.state, self.problem = 'failed', str(exc)
+                done(False)
+        threading.Thread(target=load,name='studio-load',daemon=True).start()
+
+    def unload(self):
+        with self.lock:
+            child, self.child = self.child, None
+            self.state = 'off'
+            self.last_stats = {}
+        if child:
+            if child.poll() is None:
+                child.terminate()
+            try:
+                child.wait(3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+            for pipe in (child.stdin,child.stdout):
+                with suppress(OSError,ValueError):
+                    pipe.close()
+
+    def _spawn(self, fast):
+        env = dict(os.environ,PYTHONIOENCODING='utf-8',PYTHONUTF8='1',
+                   HF_HOME=str(self.root/'hub'),NUMBA_CACHE_DIR=str(self.root/'numba'))
+        command = [str(studio_python(self.root)),'-u',str(HERE/'acting_worker.py'),str(self.root/'studio-model')]
+        child = subprocess.Popen(command+(['--fast'] if fast else []),
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            encoding='utf8',env=env,creationflags=HIDDEN)
+        messages = queue.Queue()
+        threading.Thread(target=receive,args=(child,messages),daemon=True).start()
+        return child,messages
 
     def request(self, job, cancelled, output=None):
         fast = job.get('engine','Classic')!='Classic'
         if fast and not accelerated(self.root):
-            raise RuntimeError('Choose Upgrade Studio on Acting to add Live playback.')
-        if self.fast != fast:
+            raise RuntimeError('The expressive voice needs to be installed again.')
+        with self.turn:
+            return self._request(job,cancelled,output,fast)
+
+    def _request(self, job, cancelled, output, fast):
+        if self.fast != fast and self.child is not None:
+            state = self.state
             self.unload()
-            self.fast = fast
+            self.state = state
         with self.lock:
-            if self.idle:
-                self.idle.cancel()
-                self.idle = None
             fresh = self.child is None or self.child.poll() is not None
             if fresh:
-                self.status('Loading Studio on the GPU…')
-                env = dict(os.environ,PYTHONIOENCODING='utf-8',PYTHONUTF8='1',
-                           HF_HOME=str(self.root/'hub'),NUMBA_CACHE_DIR=str(self.root/'numba'))
-                self.child = subprocess.Popen(
-                    [str(studio_python(self.root)), '-u',str(HERE/'acting_worker.py'),str(self.root/'studio-model')]+(['--fast'] if fast else []),
-                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                    encoding='utf8',env=env,creationflags=HIDDEN)
-                self.messages = queue.Queue()
-                threading.Thread(target=receive,args=(self.child,self.messages),daemon=True).start()
-            child, messages = self.child, self.messages
+                self.child,self.messages = self._spawn(fast)
+                self.fast = fast
+            child,messages = self.child,self.messages
+        self.serial += 1
+        serial = self.serial
+
+        def send(message):
+            try:
+                child.stdin.write(json.dumps(message)+'\n')
+                child.stdin.flush()
+            except OSError:
+                self._lost(child)
+                raise RuntimeError('The expressive voice is not responding.') from None
+
         def read(until):
             while time.monotonic()<until:
                 if cancelled():
-                    raise InterruptedError('Speech stopped')
+                    return None
                 try:
-                    result = messages.get(timeout=.1)
+                    result = messages.get(timeout=.05)
                 except queue.Empty:
+                    continue
+                if result.get('fatal'):
+                    self._lost(child)
+                    raise RuntimeError(result['error'])
+                # Leftovers of a take that was stopped earlier.
+                if result.get('id',serial)!=serial:
                     continue
                 if 'error' in result:
                     raise RuntimeError(result['error'])
                 return result
-            raise TimeoutError('Studio took too long. Close other GPU workloads and try again.')
-        try:
-            if fresh:
-                read(time.monotonic()+300)
-            self.status('Warming up the GPU…' if job.get('prime') else
-                        'Performing · '+job['actor']+' / '+job['mood'])
-            child.stdin.write(json.dumps(job)+'\n')
-            child.stdin.flush()
-            deadline = time.monotonic()+300
-            while True:
-                result = read(deadline)
-                if 'pcm' not in result:
-                    self.last_stats = result
-                    break
-                if output:
-                    output(base64.b64decode(result['pcm'],validate=True))
-            with self.lock:
-                if self.child is not child:
-                    raise InterruptedError('Studio unloaded')
-                self.idle = threading.Timer(600,lambda:self.unload(threading.current_thread()))
-                self.idle.daemon = True
-                self.idle.start()
-        except Exception:
+            self._lost(child)
+            raise TimeoutError('The expressive voice took too long. Another program may be using the GPU.')
+
+        if fresh and read(time.monotonic()+300) is None:
             self.unload()
-            raise
+            raise InterruptedError('Loading stopped')
+        send(dict(job,id=serial))
+        deadline = time.monotonic()+(300 if job.get('prime') else 90)
+        while True:
+            result = read(deadline)
+            if result is None:
+                send({'cancel':serial})
+                raise InterruptedError('Speech stopped')
+            if 'pcm' not in result:
+                self.last_stats = result
+                return result
+            if output:
+                output(base64.b64decode(result['pcm'],validate=True))
+
+    def _lost(self, child):
+        """The process is gone or stuck. Only this costs a reload."""
+        with self.lock:
+            if self.child is child:
+                self.child = None
+                self.state = 'failed'
+                self.problem = self.problem or 'It stopped and will be started again.'
+        if child.poll() is None:
+            child.terminate()
+
+    def path(self, job):
+        key = hashlib.sha256(json.dumps([REVISION,2,job],sort_keys=True).encode()).hexdigest()
+        return self.engine.cache/('studio-'+key+'.wav')
+
+    def cached(self, job):
+        return cached_pcm(self.path(job),1001)
+
+    def shelved(self, job):
+        """The finished samples of this take, if there are any."""
+        return self.engine.shelf.get(self.path(job).stem)
 
     def make(self, job, cancelled, publish=None):
-        key = hashlib.sha256(json.dumps([REVISION,1,job],sort_keys=True).encode()).hexdigest()
-        path = self.engine.cache/('studio-'+key+'.wav')
+        path = self.path(job)
         if cached_pcm(path,1001):
             self.last_stats = {'cached':True}
             return path
         with tempfile.TemporaryDirectory(dir=self.engine.cache) as tmp:
             target = Path(tmp)/'take.wav'
+            announced = False
             if publish is not None and job.get('engine')=='Live':
                 live = Stream()
-                announced = False
                 def push(block):
                     nonlocal announced
                     live.put(block)
                     if not announced:
-                        publish(live)
                         announced = True
+                        publish(live)
                 try:
-                    self.request(dict(job,output=str(target)),cancelled,push)
+                    result = self.request(dict(job,output=str(target)),cancelled,push)
                 finally:
                     live.finish()
             else:
-                announced = False
-                self.request(dict(job,output=str(target)),cancelled)
-            if cancelled():
-                raise InterruptedError('Speech stopped')
+                result = self.request(dict(job,output=str(target)),cancelled)
+            # A take that hit its length limit is played once and never kept.
+            if (result or {}).get('incomplete'):
+                if announced:
+                    return None
+                raise RuntimeError('The expressive voice could not finish this line.')
             os.replace(target,path)
-        self.engine.trim()
         return None if announced else path

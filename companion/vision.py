@@ -1,5 +1,6 @@
-"""English quest panel detection. No image, text or speaker goes into the layout store."""
+"""Finds dialogue among words on screen. No image, text or speaker goes into the layout store."""
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from statistics import median
 import json
 import re
@@ -11,10 +12,11 @@ import quest_index
 PRIVATE = re.compile(r'@|https?://|\b(?:password|account name|username|private message|whispers?|tells you|kinship chat|credit card|login|log in|sign in|billing|email address|enter code)\b', re.I)
 CHAT = re.compile(r'\[.{1,28}\]|^\w{2,24}\s*:|\b(?:says|tells|shouts|chat channel|world chat)\b\s*[:,]', re.I)
 BLOCK = re.compile(r'\b(?:backpacks?|inventory|bags? ?\d|item level|durability|armou?r value|binds? (?:on|to)|bound to|sell value|minimum level|requires level|damage per second|auction house|wallet|mailbox|quest log|crafting panel|vendor|key mapping|options|settings|graphics|audio options|interface settings|logout|log out|quit game|character panel|equipment|vault|lotro store|buyback|trade request|delete item|fellowship invitation|invite to|confirm purchase|auctioneer)\b|[+]\d+|\d+ ?/ ?\d+', re.I)
-META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\b|choose (?:one|a reward)|select a reward|bestow quest|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
+META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\s*:?$|choose (?:one|a reward)|select a reward|bestow quest|completing this quest will|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
 BUTTON = re.compile(r'^(?:accept|decline|finish|continue|complete|bestow)(?: now| quest)?$', re.I)
 SIDE = re.compile(r'^(?:next|quest) objectives?\b', re.I)
-NAME = re.compile(r'^(?:NPC|speaker|talking to)\s*:\s*(.+)$', re.I)
+# Windows often reads the colon after a label as a full stop.
+NAME = re.compile(r'^(?:(?:NPC|speaker|talking to)\s*:|NPC\s*[.;,])\s*(.+)$', re.I)
 LABELS = ('quest', 'uncertain', 'ignore')
 
 
@@ -34,6 +36,7 @@ class Scene:
     category: str
     layout: dict
     source: str = ''
+    line: int = 0       # Its place in the quest library, or 0.
 
 
 def rows(boxes):
@@ -73,16 +76,19 @@ def prose(s):
                 w.islower() and len(w) > 2 for w in s.split()[1:])))
 
 
-def detect(boxes, size, reference=None, target='', lookup=None):
+def detect(boxes, size, target='', lookup=None):
     width, height = size
     lines = rows(boxes)
-    if not lines or any(PRIVATE.search(a.text) for a in lines):
+    if not lines or any(PRIVATE.search(a.text) or re.match(r'^(knowledgebase|contact support|my tickets|report a bug)$',a.text,re.I) for a in lines):
         return None
     h = max(6, median(a.b-a.y for a in lines))
     buttons = [a for a in lines if BUTTON.match(title(a.text))]
     sides = [a for a in lines if SIDE.match(title(a.text))]
     levels = [a for a in lines if re.match(r'q[uwv]est leve[lie]', title(a.text))]
     rewards = [a for a in lines if re.match(r'^(quest )?rewards?$', title(a.text))]
+    # An isolated OK is never sufficient. Require quoted speech, a title,
+    # a centred button below the text and no nearby interface/chat hazard.
+    ok = [a for a in lines if title(a.text) in ('ok','okay')]
     blocked = [a for a in lines if BLOCK.search(a.text)]
     hazards = blocked + [a for a in lines if CHAT.search(a.text) and not NAME.match(a.text) and not META.match(a.text)]
     candidates = []
@@ -101,24 +107,44 @@ def detect(boxes, size, reference=None, target='', lookup=None):
             continue
         if start.r > right:
             continue
-        group = [start]
-        for a in lines:
-            if a.y < group[-1].b-h*.25 or abs(a.x-x) > 1.9*h:
-                continue
-            if a.y-group[-1].b > 3.3*h or a.r > right:
-                break
-            if CONTROL.fullmatch(a.text) or re.match('^this is a repeat',a.text,re.I) or META.search(a.text) or BLOCK.search(a.text) or CHAT.search(a.text) or NAME.match(a.text):
-                break
-            if not re.search(r'[a-zA-Z]',a.text) or re.search(r'[=|%]|^\d|^[•*+]', a.text):
-                break
-            group.append(a)
+        def column(strict):
+            group = [start]
+            for a in lines:
+                if a.y < group[-1].b-h*.25 or abs(a.x-x) > 1.9*h:
+                    continue
+                if a.y-group[-1].b > 3.3*h or a.r > right:
+                    break
+                if CONTROL.fullmatch(a.text) or re.match('^this is a repeat',a.text,re.I) or META.search(a.text) or NAME.match(a.text):
+                    break
+                if not re.search(r'[a-zA-Z]',a.text):
+                    break
+                if strict and (BLOCK.search(a.text) or CHAT.search(a.text) or re.search(r'[=|%]|^\d|^[•*+]', a.text)):
+                    break
+                group.append(a)
+            return group
+        group = column(True)
+        known = False
+        if lookup and (side or buttons):
+            # A quest may well speak of vaults and whispers. The library knows better than a list of words.
+            whole = column(False)
+            if len(whole) > len(group) and lookup(clean('\n'.join(a.text for a in whole))).line:
+                group, known = whole, True
         end = group[-1].b
         nearby = [a for a in buttons if x-4*h < a.x < x+44*h and end-h < a.y < y+54*h]
         level = any(x-3*h < a.x < x+30*h and 0 < y-a.y < 10*h for a in levels)
         if side and any(abs(a.x-side.x)<4*h and 0<a.y-side.y<32*h for a in rewards):
             level = True
-        excluded = any(x-3*h < a.x < right and y-9*h < a.y < end+7*h
-                       for a in hazards)
+        quoted = bool(re.match(r"""^[‘’'“"]""",start.text))
+        confirm = [a for a in ok if x+3*h<a.x<x+50*h and end<a.y<y+70*h]
+        headings = [a for a in lines if x+4*h<a.x<x+48*h and h<y-a.y<9*h
+                    and len(a.text.split())>=2 and not BLOCK.search(a.text)
+                    and not re.search(r"(?i)\b(?:says|whispers|tells|chat|shouts)\b",a.text)
+                    and (not CHAT.search(a.text) or re.match(r"(?i)^crafting\s*:",a.text))]
+        reminder = bool(quoted and confirm and headings)
+        if reminder:
+            nearby = confirm
+        excluded = not known and any(x-3*h < a.x < right and y-9*h < a.y < end+7*h
+                       for a in hazards if not (reminder and a in headings))
         if excluded:
             continue
         text = clean('\n'.join(a.text for a in group))
@@ -132,6 +158,8 @@ def detect(boxes, size, reference=None, target='', lookup=None):
             if not META.match(s) and not re.search(r'[.!?]', s) and len(s.split()) <= 3 and s.istitle():
                 name = speaker_name(s)
         flags = [bool(side),level,bool(nearby),len(nearby)>=2,bool(name)]
+        if reminder:
+            flags[1] = True
         score = (9*bool(side) + 5*level + 3*min(2,len(nearby)) + 3*bool(name)
                  + min(8,len(group)) + min(3,len(text)/140) + bool(re.search('[.!?]',text)))
         candidates.append((score,group,flags,text,name,nearby,side))
@@ -143,16 +171,20 @@ def detect(boxes, size, reference=None, target='', lookup=None):
                     aspect=round(width*100/height))
     if candidates:
         _,group,flags,text,name,nearby,side = max(candidates, key=lambda c:c[0])
-        fixed, speaker = (lookup or quest_index.match)(reference, text) if reference and (any(flags) or target) else (text, '')
-        speaker = speaker_name(speaker)
+        hit = lookup(text) if lookup and (any(flags) or target) else quest_index.Hit(text)
+        speaker = speaker_name(hit.npc)
         side_on, level, button, pair, named = flags
         strong = (side_on and (button or level) or button and level
                   or named and button and len(group)>1)
         if strong or speaker or side_on or level or named or button or (len(group)>=2 and not blocked):
             shape = layout(group,flags,nearby+([side] if side else []),False)
             source = 'reference' if speaker else 'controls' if strong else 'candidate'
-            return Scene(fixed, speaker or name or speaker_name(target),
-                         'quest' if speaker or strong else 'uncertain',shape,source)
+            if (not any(flags) and not blocked and len(group)>=2 and len(text.split())>=6
+                    and re.match(r"""^[‘’'“"]""",text) and re.search(r"""[.!?][‘’'”"]?$""",text)):
+                # A quote alone permits correction, never automatic approval.
+                source = 'quotation'
+            return Scene(hit.text, speaker or name or speaker_name(target),
+                         'quest' if speaker or strong else 'uncertain',shape,source,hit.line)
     if blocked:
         a = blocked[0]
         group = [v for v in lines if abs(v.x-a.x)<12*h and abs(v.y-a.y)<18*h]
@@ -175,7 +207,7 @@ def valid_item(item):
         return False
     data = item['layout']
     if (item['label'] not in LABELS or type(item['manual'])!=bool or
-        item['source'] not in ('reference','candidate','controls','interface') or
+        item['source'] not in ('reference','candidate','controls','interface','quotation') or
         not isinstance(data,dict) or set(data)!={'rows','marks','cues','veto','scale','aspect'}):
         return False
     binary = lambda x: type(x)==int and x in (0,1)
@@ -194,15 +226,23 @@ def valid_item(item):
     return True
 
 
-def continuation(before,scene):
-    """Remove only a clear, long word-for-word overlap on the same NPC's scroll."""
-    if not before or not scene.npc or before.npc!=scene.npc:
-        return scene.text
-    a,b = before.text.split(),scene.text.split()
-    for overlap in range(min(len(a),len(b)),7,-1):
-        if a[-overlap:]==b[:overlap]:
-            return ' '.join(b[overlap:])
-    return scene.text
+def continuation(before, text):
+    """The part of a scrolled or grown page that has not been read yet."""
+    a, b = (t.split() for t in (before, text))
+    x, y = ([''.join(quest_index.words(w)) for w in t] for t in (a, b))
+    for drop in range(3):       # The last words of a page are often cut in half.
+        head = x[:len(x)-drop]
+        for overlap in range(min(len(head), len(y)), 7, -1):
+            odd = []
+            for pair in zip(head[-overlap:], y):
+                if pair[0] != pair[1]:
+                    odd.append(pair)
+                    if len(odd) > max(1, overlap//10):
+                        break
+            else:       # A misread letter here and there does not count.
+                if all(SequenceMatcher(None, *pair, autojunk=False).ratio() >= .6 for pair in odd):
+                    return ' '.join(b[overlap:])
+    return text
 
 
 class Memory:
@@ -219,8 +259,14 @@ class Memory:
         if scene.layout['veto']:
             return False
         cues = scene.layout['cues']
+        if scene.source=='quotation':
+            # Only the most recent close, explicit match can authorize unmarked text.
+            for e in reversed(self.items):
+                if e['manual'] and e['source']=='quotation' and distance(scene.layout,e['layout'])<=10:
+                    return e['label']=='quest'
+            return False
         matches = sorted((distance(scene.layout,e['layout']),-i,e['label'])
-                          for i,e in enumerate(self.items) if e['manual'])
+                          for i,e in enumerate(self.items) if e['manual'] and e['source']!='quotation')
         if matches and matches[0][0] <= 34:
             return matches[0][2]=='quest' and bool(any(cues) or scene.source=='reference')
         if scene.category=='quest':
@@ -234,7 +280,7 @@ class Memory:
         items = self.items.copy()
         if replace is not None:
             items.pop(replace)
-        if label=='quest' and not any(scene.layout['cues']) and scene.source!='reference':
+        if label=='quest' and not any(scene.layout['cues']) and scene.source not in ('reference','quotation'):
             return False
         if scene.layout['veto'] and label=='quest':
             return False
@@ -267,28 +313,115 @@ class Memory:
         self.items = items
 
 
-class Stable:
-    def __init__(self):
-        self.last = self.spoken = None
-        self.misses = 0
-        self.recent = []
-
-    @staticmethod
-    def same(a,b):
-        if not a or not b or a.npc!=b.npc or a.category!=b.category or distance(a.layout,b.layout)>42:
+def near(a,b):
+    """True when two word lists differ only by recognition noise, not by wording."""
+    if a==b:
+        return True
+    if min(len(a),len(b))<5:
+        return False
+    changes = 0
+    for kind,i,j,k,l in SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+        if kind=='equal':
+            continue
+        x,y = ''.join(a[i:j]),''.join(b[k:l])
+        if not x or not y:
+            if len(x or y)>1:
+                return False
+        elif SequenceMatcher(None,x,y,autojunk=False).ratio()<.6:
             return False
-        return a.text==b.text or quest_index.words(a.text)==quest_index.words(b.text)
+        changes += 1
+    return changes<=max(1,len(a)//10)
 
-    def accepted(self,scene,now):
-        self.spoken = scene
-        self.recent = [(t,s) for t,s in self.recent[-5:] if now-t<7]+[(now,scene)]
 
-    def update(self,scene,manual=False,now=0):
-        stable = manual or self.same(scene,self.last)
-        self.last = scene
-        self.misses = 0 if scene and scene.text else self.misses+1
-        if self.misses>=2:
-            self.spoken = None
-        duplicate = (self.same(scene,self.spoken) or any(
-            now-t<7 and s.npc==scene.npc and (s.text==scene.text or self.same(s,scene)) for t,s in self.recent)) if scene else False
-        return bool(scene and stable), bool(scene and (manual or not duplicate))
+def shared(text, other):
+    """How much of the other text is still there, word for word and in order, from 0 to 1."""
+    a, b = quest_index.words(text), quest_index.words(other)
+    blocks = SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    return sum(m.size for m in blocks if m.size > 2)/max(1, len(b))
+
+
+def echoes(text, other):
+    """The same passage again, or a piece of it, whatever the speaker was taken to be."""
+    if not text or not other:
+        return False
+    a, b = quest_index.words(text), quest_index.words(other)
+    bag = set(a)
+    if len(bag & set(b)) < .6*len(bag):
+        return False
+    return near(a, b) or len(a) >= 5 and ' '+' '.join(a)+' ' in ' '+' '.join(b)+' '
+
+
+class Heard:
+    """What was read lately, so that nothing is said twice.
+
+    A passage counts as known until it has been out of sight for a while. Hovering
+    over a reward or glancing at another window must not start it again.
+    """
+    KEEP = 30
+
+    def __init__(self):
+        self.items = []     # [last seen, text, speaker], most recent last.
+
+    def find(self, text, now):
+        self.items = [i for i in self.items if now-i[0] < self.KEEP]
+        found = next((i for i in reversed(self.items) if echoes(text, i[1])), None)
+        if found:
+            found[0] = now
+        return found
+
+    def still(self, now):
+        """The passage read last is still on screen."""
+        if self.items and now-self.items[-1][0] < self.KEEP:
+            self.items[-1][0] = now
+
+    def fresh(self, text, npc, now):
+        """Remember a passage and return the part of it that is new."""
+        last = self.items[-1] if self.items else None
+        if last and last[2] == npc and now-last[0] < self.KEEP:
+            rest = continuation(last[1], text)
+            if rest != text:
+                last[0], last[1] = now, (last[1]+' '+rest).strip()
+                return rest
+        self.items = [*self.items[-5:], [now, text, npc]]
+        return text
+
+
+class Motion:
+    """Notices when something new has appeared in the game and come to rest.
+
+    While the world moves, nothing in it is ever still. A window that opens is.
+    So the slow reading of the whole screen is saved for moments that deserve it.
+    """
+    STEP, TILE = 8, 6
+
+    def __init__(self):
+        self.before = self.read = None
+
+    def sample(self, view):
+        return view[self.STEP//2::self.STEP, self.STEP//2::self.STEP, 1].astype('int16')
+
+    def tiles(self, flags):
+        n = self.TILE
+        h, w = (v//n*n for v in flags.shape)
+        return flags[:h, :w].reshape(h//n, n, w//n, n).mean(axis=(1, 3))
+
+    def settled(self, view):
+        """True when a sizeable area is at rest and differs from what was read last."""
+        now = self.sample(view)
+        before, self.before = self.before, now
+        if before is None or before.shape != now.shape:
+            self.read = None
+            return False
+        still = self.tiles(abs(now-before) > 7) < .05
+        new = still if self.read is None else still & (self.tiles(abs(now-self.read) > 14) > .1)
+        # A block of 4 by 3 tiles in one piece. Scattered ones are flat scenery that happens to match.
+        new = new[:-2] & new[1:-1] & new[2:]
+        return bool((new[:, :-3] & new[:, 1:-2] & new[:, 2:-1] & new[:, 3:]).any())
+
+    def changed(self):
+        """Anything at all differs from what was read last."""
+        return self.read is None or self.before is not None and (
+            self.before.shape != self.read.shape or float((abs(self.before-self.read) > 14).mean()) > .002)
+
+    def done(self):
+        self.read = self.before
