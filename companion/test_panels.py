@@ -64,6 +64,20 @@ class Panels(unittest.TestCase):
                     'User: Have you heard?', '[World] Someone', 'whispers', 'private message'):
             self.assertIsNone(self.extract('Good evening to you.',bad),bad)
 
+    def test_known_quests_are_never_taken_for_chat(self):
+        rows = ("'I have heard whispers of an old vault below",'the mill. Bring the equipment you will need,','and say nothing of our options to anybody.\'')
+        text = ' '.join(rows)
+        boxes = [box(row,120,120+25*i) for i,row in enumerate(rows)]
+        self.assertIsNone(quest_panel.extract(boxes,self.size,self.panel)[0])
+        known = lambda seen: quest_index.Hit(seen,'Finch',3 if seen==text else 0)
+        self.assertEqual(quest_panel.extract(boxes,self.size,self.panel,'',known)[0].text,text)
+        # The same without the usual frame, where the words decide.
+        loose = [box('Quest Level: 8',145,100),*[box(row,120,160+22*i) for i,row in enumerate(rows)],
+                 box('Accept',200,500),box('Decline',360,500)]
+        loose[1] = box("'Have you heard of the old cellar below",120,160)
+        text = ' '.join(b[0] for b in loose[1:4])
+        self.assertEqual(vision.detect(loose,self.size,'',known).text,text)
+
     def test_new_layout_confirm(self):
         q = [box("'We should meet in the",200,100),box("shelter before dawn.'",200,124)]
         scene = vision.detect(q,self.size)

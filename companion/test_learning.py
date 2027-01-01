@@ -111,7 +111,8 @@ class Tests(unittest.TestCase):
     def test_no_ambiguous_match(self):
         line = 'Come with us and make haste to the river before the sun goes down behind the hills.'
         library = self.library([(1,[(line,'Fastfoot'),(line,'Hare')],[],[])])
-        self.assertEqual(library.match(line),(line,'',0))
+        self.assertEqual(library.match(line)[:2],(line,''))
+        self.assertEqual(library.match(line.replace('haste','hastc')).npc,'')
 
     def test_placeholders(self):
         raw = 'Good morning, ${PLAYER}, and welcome back to our little village by the old stone bridge!'

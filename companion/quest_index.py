@@ -227,9 +227,9 @@ class Library:
             return Hit(visible)
         same = self.ask('SELECT id,line,npc FROM lines WHERE print=? LIMIT 9', (fingerprint(query),))
         speakers = {npc for *_, npc in same if npc}
-        if same and len(speakers) < 2:
+        if same:
             number, line, npc = max(same, key=lambda row: bool(row[2]))
-            return Hit(line, npc, number)
+            return Hit(line, npc if len(speakers) < 2 else '', number)      # Several people may say the same.
         # Several ordered word pairs survive misreadings and changes in the player's name.
         pairs = [query[i:i+2] for i in range(len(query)-1)]
         terms = sorted(pairs, key=lambda p: -sum(map(len, p)))[:9]
@@ -253,12 +253,12 @@ class Library:
         score = max(ranked)[0]
         near = [row for row in ranked if score-row[0] < .055]
         speakers = {npc for *_, npc in near if npc}
-        if score < .88 or len(speakers) > 1:
+        if score < .88:
             return Hit(visible)
         _, number, line, _ = max(near, key=lambda row: (bool(row[3]), row[0]))
-        npc = next(iter(speakers), '')
+        npc = next(iter(speakers), '') if len(speakers) < 2 else ''
         if len({text for _, _, text, _ in near}) > 1:
-            return Hit(visible, npc)
+            return Hit(visible, npc, max(near)[1] if score > .97 else 0)
         self.learn(line, visible)
         line = self.fill(line)
         # An unknown variable or a missing tail keeps what was seen.

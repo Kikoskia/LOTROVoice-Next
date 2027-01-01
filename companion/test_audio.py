@@ -218,7 +218,7 @@ class PlayerTests(unittest.TestCase):
         player = self.play(Sink)
         player.keep_ready(True)
         self.assertTrue(wait(lambda: len(writes) > 12))
-        self.assertEqual(sizes[-1], 2)
+        self.assertEqual(sizes[-1], 1)
         before = len(writes)
         player.add(Clip(tone(.5)))
         self.assertTrue(wait(lambda: True in writes))

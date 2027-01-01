@@ -179,14 +179,15 @@ class Watcher:
             raise RuntimeError('The game window is too small to read.')
         spot = self.spot and [round(v*n) for v, n in zip(self.spot, (width, height)*4)]
         if spot and not kind and now < self.whole:
-            self.delay = .03
-            # First only a sliver, where the title bar was the last time.
-            l, t, r, b = spot[4:]
-            if not quest_panel.capped(self.mine.camera.grab(x+l, y+t, max(8, r-l), max(1, b-t))):
-                self.open, self.glance = False, None
-                return
+            # A grab ends with the next refresh of the screen, so this looks at every second or third one.
+            self.delay = .012
             left, top, right, bottom = spot[:4]
             view = self.mine.camera.grab(x+left, y+top, right-left, bottom-top)
+            # Only a sliver is inspected, where the title bar was the last time.
+            l, t, r, b = spot[4:]
+            if not quest_panel.capped(view[t-top:max(t+1, b)-top, l-left:r-left]):
+                self.open, self.glance = False, None
+                return
             edge = 2*MARGIN     # Without the world around the window.
             mark = crc32(view[edge:-edge:5, edge:-edge:5].tobytes())
             if mark == self.glance and self.open:
@@ -202,7 +203,7 @@ class Watcher:
             return
         view = self.mine.camera.grab(x, y, width, height)
         self.whole = now+(.35 if spot else 0)
-        self.delay = .03 if spot else .08
+        self.delay = .012 if spot else .08
         panel = quest_panel.locate(view)
         self.open = bool(panel)
         if panel:

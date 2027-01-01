@@ -233,8 +233,6 @@ def extract(boxes, size, panel, target='', lookup=None):
     lines = vision.rows(boxes)
     if not lines:
         return None, 'No text inside the frame'
-    if unsafe('\n'.join(a.text for a in lines)):
-        return None, 'Blocked private text, chat or overlay'
     body = []
     for a in lines:
         s = a.text.strip()
@@ -244,9 +242,12 @@ def extract(boxes, size, panel, target='', lookup=None):
             body.append(a)
     text = clean('\n'.join(a.text for a in body))
     text = re.sub(r'(?<=\w)- (?=[a-z])', '-', text)
+    hit = lookup(text) if lookup and text else quest_index.Hit(text)
+    # Quests speak of vaults, whispers and equipment as well. What the library knows is a quest.
+    if not hit.line and unsafe('\n'.join(a.text for a in lines)):
+        return None, 'Blocked private text, chat or overlay'
     if not text or len(text) > 3000 or not re.search(r'[a-zA-Z]{2}', text):
         return None, 'No readable dialogue'
-    hit = lookup(text) if lookup else quest_index.Hit(text)
     npc = speaker_name(hit.npc)
     w, h = size
 

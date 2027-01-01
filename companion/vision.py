@@ -107,17 +107,28 @@ def detect(boxes, size, target='', lookup=None):
             continue
         if start.r > right:
             continue
-        group = [start]
-        for a in lines:
-            if a.y < group[-1].b-h*.25 or abs(a.x-x) > 1.9*h:
-                continue
-            if a.y-group[-1].b > 3.3*h or a.r > right:
-                break
-            if CONTROL.fullmatch(a.text) or re.match('^this is a repeat',a.text,re.I) or META.search(a.text) or BLOCK.search(a.text) or CHAT.search(a.text) or NAME.match(a.text):
-                break
-            if not re.search(r'[a-zA-Z]',a.text) or re.search(r'[=|%]|^\d|^[•*+]', a.text):
-                break
-            group.append(a)
+        def column(strict):
+            group = [start]
+            for a in lines:
+                if a.y < group[-1].b-h*.25 or abs(a.x-x) > 1.9*h:
+                    continue
+                if a.y-group[-1].b > 3.3*h or a.r > right:
+                    break
+                if CONTROL.fullmatch(a.text) or re.match('^this is a repeat',a.text,re.I) or META.search(a.text) or NAME.match(a.text):
+                    break
+                if not re.search(r'[a-zA-Z]',a.text):
+                    break
+                if strict and (BLOCK.search(a.text) or CHAT.search(a.text) or re.search(r'[=|%]|^\d|^[•*+]', a.text)):
+                    break
+                group.append(a)
+            return group
+        group = column(True)
+        known = False
+        if lookup and (side or buttons):
+            # A quest may well speak of vaults and whispers. The library knows better than a list of words.
+            whole = column(False)
+            if len(whole) > len(group) and lookup(clean('\n'.join(a.text for a in whole))).line:
+                group, known = whole, True
         end = group[-1].b
         nearby = [a for a in buttons if x-4*h < a.x < x+44*h and end-h < a.y < y+54*h]
         level = any(x-3*h < a.x < x+30*h and 0 < y-a.y < 10*h for a in levels)
@@ -132,7 +143,7 @@ def detect(boxes, size, target='', lookup=None):
         reminder = bool(quoted and confirm and headings)
         if reminder:
             nearby = confirm
-        excluded = any(x-3*h < a.x < right and y-9*h < a.y < end+7*h
+        excluded = not known and any(x-3*h < a.x < right and y-9*h < a.y < end+7*h
                        for a in hazards if not (reminder and a in headings))
         if excluded:
             continue
