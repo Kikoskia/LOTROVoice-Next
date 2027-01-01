@@ -95,7 +95,7 @@ class Monitor:
                     to_playback_median_ms=median(self.latency) if self.latency else None)
 
     def flush(self,force=False):
-        if not self.active or (not force and self.clock()-self.last_write<4):
+        if not self.active or (not force and self.clock()-self.last_write<60):
             return
         self.last_write = self.clock()
         self.disk_error = False

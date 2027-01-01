@@ -10,7 +10,7 @@ import wave
 from dialogue import clean, pronounce
 from runtime_state import backup_settings, read_settings
 from test_learning import panel, box
-from vision import Stable, detect
+from vision import Heard, detect
 from voice import cached_pcm
 
 
@@ -54,18 +54,15 @@ class ResponseTests(TestCase):
     def test_growing_and_changed_dialogue(self):
         first = detect(panel(), (1600, 900))
         first.text = "We need to reach the other side before the morning star fades."
-        t = Stable()
-        t.update(first)
-        second = replace(first, text=first.text + " Go!")
-        self.assertFalse(t.update(second)[0])
-        self.assertTrue(t.update(second)[0])
-        t.accepted(second, 5)
-        changed = replace(second, text=second.text.replace("need", "need not"))
-        self.assertFalse(t.update(changed, now=6)[0])
-        self.assertEqual(t.update(changed, now=7), (True, True))
-        self.assertFalse(
-            t.update(replace(second, text=second.text.rstrip("!")), now=8)[1]
-        )
+        heard = Heard()
+        heard.fresh(first.text, "", 0)
+        # Only what was added is new.
+        longer = first.text + " Go!"
+        self.assertIsNone(heard.find(longer, 1))
+        self.assertEqual(heard.fresh(longer, "", 1), "Go!")
+        self.assertTrue(heard.find(longer.rstrip("!"), 2))
+        changed = longer.replace("need", "need not")
+        self.assertIsNone(heard.find(changed, 3))
 
     def test_settings_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -108,13 +105,18 @@ class ResponseTests(TestCase):
 
 @skipUnless(sys.platform == "win32", "Windows client geometry")
 class WindowTests(TestCase):
-    def test_monitor_bounds(self):
-        from screen import spans_displays
+    def test_camera_reuses_its_sheet(self):
+        import screen
 
-        self.assertFalse(spans_displays((0, 0, 1920, 1080), 1920, 1080))
-        for bounds in [(-1, 0, 640, 480), (1800, 0, 2500, 480), (0, 900, 800, 1400)]:
-            self.assertTrue(spans_displays(bounds, 1920, 1080))
-        self.assertTrue(spans_displays((0, 0, 100, 100), 0, 0))
+        camera = screen.Camera()
+        big = camera.grab(0, 0, 320, 200)
+        self.assertEqual(big.shape, (200, 320, 4))
+        sheet = camera.sheet
+        self.assertEqual(camera.grab(10, 10, 100, 80).shape, (80, 100, 4))
+        self.assertEqual(camera.sheet, sheet)
+        camera.grab(-50, -50, 400, 300)  # Past the edge of the desktop.
+        self.assertNotEqual(camera.sheet, sheet)
+        camera.close()
 
     def test_minimized_and_null(self):
         import screen

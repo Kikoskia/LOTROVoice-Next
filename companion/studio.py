@@ -66,7 +66,7 @@ class Studio:
     Stopping speech ends the current take only. Reloading the model takes up to a
     minute, so it is never thrown away to make the room go quiet.
     """
-    def __init__(self, engine, status, idle=1800):
+    def __init__(self, engine, status):
         self.engine = engine
         self.root = engine.root
         self.status = status
@@ -74,8 +74,6 @@ class Studio:
         self.messages = None
         self.lock = threading.Lock()      # Guards the process handle.
         self.turn = threading.Lock()      # One request at a time.
-        self.timer = None
-        self.idle = idle
         self.fast = False
         self.state = 'off'                # off, loading, ready or failed
         self.problem = ''
@@ -104,9 +102,6 @@ class Studio:
 
     def unload(self):
         with self.lock:
-            if self.timer:
-                self.timer.cancel()
-                self.timer = None
             child, self.child = self.child, None
             self.state = 'off'
             self.last_stats = {}
@@ -120,15 +115,6 @@ class Studio:
             for pipe in (child.stdin,child.stdout):
                 with suppress(OSError,ValueError):
                     pipe.close()
-
-    def _sleep(self):
-        """Hand the GPU back after a long time without any dialogue."""
-        with self.lock:
-            if self.timer:
-                self.timer.cancel()
-            self.timer = threading.Timer(self.idle,self.unload)
-            self.timer.daemon = True
-            self.timer.start()
 
     def _spawn(self, fast):
         env = dict(os.environ,PYTHONIOENCODING='utf-8',PYTHONUTF8='1',
@@ -202,7 +188,6 @@ class Studio:
                 raise InterruptedError('Speech stopped')
             if 'pcm' not in result:
                 self.last_stats = result
-                self._sleep()
                 return result
             if output:
                 output(base64.b64decode(result['pcm'],validate=True))
@@ -213,6 +198,7 @@ class Studio:
             if self.child is child:
                 self.child = None
                 self.state = 'failed'
+                self.problem = self.problem or 'It stopped and will be started again.'
         if child.poll() is None:
             child.terminate()
 
@@ -222,6 +208,10 @@ class Studio:
 
     def cached(self, job):
         return cached_pcm(self.path(job),1001)
+
+    def shelved(self, job):
+        """The finished samples of this take, if there are any."""
+        return self.engine.shelf.get(self.path(job).stem)
 
     def make(self, job, cancelled, publish=None):
         path = self.path(job)

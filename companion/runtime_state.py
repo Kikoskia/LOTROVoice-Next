@@ -61,7 +61,7 @@ def read_settings(path):
         source = original if isinstance(original, dict) else {}
         data[key] = {k: v for k, v in source.items() if check(v)}
         repaired |= original != data[key]
-    for key in ("region", "name_region"):
+    for key in ("region", "name_region", "spot"):
         rect = data.get(key)
         if key in data and not (
             isinstance(rect, list)

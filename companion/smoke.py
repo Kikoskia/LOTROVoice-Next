@@ -1,25 +1,32 @@
-"""Run the real app end to end against a drawn quest window. Nothing is captured.
+"""Run the real app end to end against a stand-in game. Nothing of the real game is involved.
 
-On Windows this uses the actual text reader, voices, shortcuts and interface. It
-downloads the voices when they are missing, then reports how long a player waits.
+On Windows a separate program with a real, moving window plays the game, and the
+app reads it off the screen as usual. Elsewhere the window and the text reader are
+stood in for as well. It downloads the voices and the quest library when they are
+missing and reports how long a player waits for the first word.
+
+    python smoke.py            the whole check
+    python smoke.py soak 120   two minutes of hectic play, looking for anything that wears out
 """
-import asyncio
+from contextlib import suppress
+import ctypes
+import json
 import os
+from pathlib import Path
+import random
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from pathlib import Path
 from unittest.mock import patch
-
-from PIL import Image, ImageDraw, ImageFont
 
 import app
 import quest_index
 import screen
-import vision
+import stage
 import voice
 from hotkeys import Hotkeys
 
@@ -35,88 +42,118 @@ QUESTS = [
 class Device:
     """Plays in real time into nothing, and remembers when sound began."""
     def __init__(self, log):
-        self.log, self.start, self.sent = log, time.perf_counter(), 0.
+        self.log, self.depth = log, 11
+        self.start, self.sent = time.perf_counter(), 0.
 
     def write(self, pcm):
+        now = time.perf_counter()
+        if now > self.start+self.sent:      # It ran empty. Silence was heard until now.
+            self.start, self.sent = now, 0.
         if any(pcm):
-            self.log.append((time.perf_counter(), len(pcm)/48000))
+            self.log.append((self.start+self.sent, len(pcm)/48000))     # When this block is heard.
         self.sent += len(pcm)/48000
-        ahead = self.start+self.sent-.2-time.perf_counter()
+        ahead = self.start+self.sent-self.depth*.02-time.perf_counter()
         if ahead > 0:
             time.sleep(ahead)
-        elif ahead < -.2:
-            self.start = time.perf_counter()-self.sent
 
     def close(self):
         pass
 
 
-def face(size, bold=False):
-    for name in ('arialbd.ttf' if bold else 'arial.ttf', 'DejaVuSans.ttf'):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            pass
-    return ImageFont.load_default(size)
+class Window:
+    """The stand-in game as a program of its own, under the name the app looks for."""
+    def __init__(self):
+        base = Path(sys._base_executable)
+        self.program = base.with_name('lotroclient64.exe')
+        shutil.copyfile(base, self.program)
+        paths = [p for p in sys.path if p and Path(p).is_dir()]
+        self.child = subprocess.Popen([str(self.program), '-u', str(HERE/'fake_game.py')], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True, env=dict(os.environ, PYTHONPATH=os.pathsep.join(paths)))
+        self.npc = ''
+        for _ in range(40):
+            self.send(do='front')
+            if screen.game():
+                break
+            time.sleep(.25)
+        print('Stand-in game in front:', screen.game())
+        assert screen.game(), 'The stand-in game did not come to the front'
+
+    def send(self, **order):
+        self.child.stdin.write(json.dumps(order)+'\n')
+        self.child.stdin.flush()
+        return json.loads(self.child.stdout.readline())['at']
+
+    def quest(self, text, size=17):
+        return self.send(do='quest', text=text, size=size)
+
+    def plain(self, name, text):
+        return self.send(do='plain', name=name, text=text)
+
+    def clear(self):
+        return self.send(do='clear')
+
+    def close(self):
+        with suppress(OSError):
+            self.child.stdin.close()
+        self.child.wait(10)
+        with suppress(OSError):
+            self.program.unlink()
 
 
-def quest(name, text, framed=False):
-    """The landmarks of a quest offer, drawn from scratch. Framed adds the standard window."""
-    image = Image.new('RGBA', (1600, 1000), '#605540' if framed else '#161e27')
-    draw = ImageDraw.Draw(image)
-    font = face(21)
-    lines, line = [], ''
-    for word in text.split():
-        if draw.textlength(line+' '+word, font=font) > 400:
-            lines.append(line)
-            line = word
-        else:
-            line = (line+' '+word).strip()
-    lines.append(line)
-    if framed:
-        for left, top, right, bottom, colour in (
-                (60, 80, 1060, 805, '#aaaaaa'), (63, 83, 1057, 802, '#091525'), (180, 70, 910, 82, '#171795'),
-                (76, 124, 1040, 126, '#343434'), (716, 126, 717, 762, '#343434'), (728, 126, 729, 762, '#343434'),
-                (516, 774, 604, 786, '#1717aa')):
-            draw.rectangle((left, top, right, bottom), fill=colour)
-        for i, row in enumerate(lines):
-            draw.text((120, 170+30*i), row, font=font, fill='#c8c8c8')
-        return image
-    for i, row in enumerate(lines):
-        draw.text((270, 193+30*i), row, font=font, fill='white')
-    for x, y, words in ((270, 120, 'Quest Level: 12'), (270, 155, 'NPC: '+name), (730, 185, 'Next Objective'),
-                        (730, 234, 'Find the old watchtower'), (730, 320, 'Rewards'), (540, 700, 'Accept'),
-                        (730, 700, 'Decline')):
-        draw.text((x, y), words, font=font, fill='white')
-    return image
+class Drawing:
+    """The same without Windows."""
+    def __init__(self):
+        from test_watcher import Camera, Reader, Stage
+        self.view = Stage()
+        self.npc, self.shift = '', 0
+        screen.game = lambda: self.view.window
+        screen.Camera, screen.Reader = lambda: Camera(self.view), lambda: Reader(self.view)
+
+    def quest(self, text, size=21):
+        self.view.quest(text, 'moving', size=size)
+        return time.perf_counter()
+
+    def plain(self, name, text):
+        image = stage.scenery(self.view.size, 'moving')
+        rows = stage.plain(image, name, text)
+        self.view.show(image, [], rows)
+        return time.perf_counter()
+
+    def clear(self):
+        self.shift += 7
+        self.view.clear('moving', self.shift)
+        return time.perf_counter()
+
+    def close(self):
+        pass
 
 
 def reader():
-    """The Windows text reader on a line of plain text and on a framed quest body."""
+    """The Windows text reader on a framed quest body."""
     import quest_panel
-    image = Image.new('RGBA', (1100, 160), 'white')
-    ImageDraw.Draw(image).text((30, 35), 'The road is clear ahead.', fill='black', font=face(56))
-    assert 'road' in asyncio.run(screen.recognize(image)).lower()
-    card = Image.new('RGBA', (900, 450), '#0b1823')
+    from PIL import Image, ImageDraw
+    card = Image.new('RGB', (900, 450), '#0b1823')
     draw = ImageDraw.Draw(card)
-    draw.text((38, 60), 'Take the northern road.', font=face(26), fill='#c0c0c0')
-    draw.text((38, 120), 'Quest notice', font=face(26), fill='yellow')
+    draw.text((38, 60), 'Take the northern road.', font=stage.face(26), fill='#c0c0c0')
+    draw.text((38, 120), 'Quest notice', font=stage.face(26), fill='yellow')
     panel = quest_panel.Panel((26, 35, 700, 380), (420, 405, 480, 434), 1)
-    page = quest_panel.prepare(card, panel)
-    scene, reason = quest_panel.extract(asyncio.run(screen.recognize(page, True)), card.size, panel, page.size)
-    assert scene and scene.category == 'quest' and 'road' in scene.text.lower(), reason
-    assert 'notice' not in scene.text.lower()
+    page = quest_panel.prepare(stage.pixels(card)[35:380, 26:700])
+    words = [page.box(panel.body, word) for word in screen.Reader().words(page.pixels)]
+    scene, reason = quest_panel.extract(words, card.size, panel)
+    assert scene and scene.text == 'Take the northern road.', (scene, reason)
     print('Text reader passed')
 
 
 def launch():
     """Start the program as a person would, twice. The second copy must step aside."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        env = dict(os.environ, LOCALAPPDATA=folder, XDG_DATA_HOME=folder)
+        env = dict(os.environ, LOCALAPPDATA=folder)
         root = Path(folder)/'LOTRO Voice Next'
         root.mkdir()
-        # Reuse the voices, so this does not download them again.
+        # Reuse the downloads, so this does not fetch them again.
         shutil.copytree(ROOT/voice.PACK, root/voice.PACK)
+        shutil.copyfile(ROOT/quest_index.NAME, root/quest_index.NAME)
+        (root/'settings.json').write_text('{"offer_hidden": true}')
         first = subprocess.Popen([sys.executable, str(HERE/'app.py')], env=env)
         try:
             time.sleep(7)
@@ -131,86 +168,220 @@ def launch():
     print('Launch and single instance passed')
 
 
-def main():
-    shutil.rmtree(ROOT/'audio', ignore_errors=True)
-    for leftover in ('settings.json', 'learning'):
-        path = ROOT/leftover
-        shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
-    qt = app.application(['check'])
-    if screen.WINDOWS:
-        reader()
-    log, notes = [], []
-    companion, window = app.build(ROOT, lambda: Device(log))
-    window.show()
+def chain(library, steps=3, seed=5):
+    """Consecutive lines of one quest from the downloaded library, to measure prediction."""
+    join = 'FROM steps JOIN lines ON lines.id=steps.line'
+    rows = library.ask(f"SELECT quest {join} WHERE npc<>'' AND length(lines.line) BETWEEN 60 AND 420 "
+                       'GROUP BY quest HAVING count(*)>=?', (steps,))
+    random.Random(seed).shuffle(rows)
+    for quest, in rows:
+        found = library.ask(f'SELECT lines.line,npc {join} WHERE quest=? ORDER BY pos', (quest,))
+        good = [(text, npc) for text, npc in found if text.isascii() and '$' not in text and 60 <= len(text) <= 420]
+        if len(good) == len(found) and all(library.match(text).line for text, _ in good[:steps]):
+            return good[:steps]
+    raise AssertionError('The quest library has no such quest')
 
-    def pump(until, seconds, what):
+
+def threads_and_memory():
+    if not screen.WINDOWS:
+        import resource
+        return threading.active_count(), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss//1024, time.process_time()
+
+    class Counters(ctypes.Structure):
+        _fields_ = [('cb', ctypes.c_uint32), ('faults', ctypes.c_uint32), *[(f'n{i}', ctypes.c_size_t) for i in range(9)]]
+    c = Counters(ctypes.sizeof(Counters))
+    k = ctypes.WinDLL('kernel32')
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.K32GetProcessMemoryInfo(ctypes.c_void_p(k.GetCurrentProcess()), ctypes.byref(c), c.cb)
+    return threading.active_count(), c.n8 >> 20 or c.n1 >> 20, time.process_time()
+
+
+class Play:
+    """The app and the stand-in game, side by side."""
+    def __init__(self, folder=ROOT, sink=None):
+        self.qt = app.application(['check'])
+        self.log, self.notes = [], []
+        self.core, self.window = app.build(folder, sink or (lambda: Device(self.log)))
+        self.window.show()
+        self.game = None
+        self.begun = {}         # Request, and how much had been written to the device when it began.
+        tell = self.core.narrator.notify
+
+        def notify(kind, value=None):
+            if kind == 'line':
+                self.begun.setdefault(value[0].id, len(self.log))
+            tell(kind, value)
+        self.core.narrator.notify = notify
+
+    def pump(self, until, seconds, what):
         end = time.monotonic()+seconds
         while not until():
-            qt.processEvents()
-            time.sleep(.003)
-            assert time.monotonic() < end, (what, companion.status(), companion.watcher.detail, companion.watcher.problem)
+            self.qt.processEvents()
+            time.sleep(.002)
+            watcher = self.core.watcher
+            assert time.monotonic() < end, (what, self.core.status(), watcher.detail, watcher.problem, screen.game())
 
+    def rest(self, seconds):
+        self.pump(lambda end=time.monotonic()+seconds: time.monotonic() > end, seconds+2, 'a moment')
+
+    def start(self, game):
+        self.game = game
+        patch.object(screen, 'npc', lambda: self.game.npc).start()
+
+    def hear(self, opened, text, seconds=30):
+        """Wait for the first sound of this text. Returns how long it took since it was on screen."""
+        core = self.core
+        self.pump(lambda: core.current and core.current.text[:30] == text[:30], seconds, 'speech')
+        first = self.begun[core.current.id]
+        self.pump(lambda: len(self.log) > first, 5, 'sound')
+        return self.log[first][0]-opened
+
+    def silence(self):
+        self.pump(lambda: not self.core.current and not self.core.narrator.busy, 90, 'the end of the line')
+
+    def close(self):
+        if self.game:
+            self.game.close()
+        self.window.leaving = True
+        self.window.close()
+        self.core.close()
+        patch.stopall()
+
+
+def check():
+    for leftover in ('audio', 'settings.json', 'learning'):
+        path = ROOT/leftover
+        shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
+    play = Play()
+    core, pump = play.core, play.pump
+    if screen.WINDOWS:
+        reader()
     shots = HERE/'shots'
     shots.mkdir(exist_ok=True)
-    def shot(name):
-        pump(lambda end=time.monotonic()+.3: time.monotonic() > end, 2, name)
-        window.grab().save(str(shots/(name+'.png')))
 
-    target = ['']
-    game, view = (1, 0, 0, 1600, 1000), [Image.new('RGBA', (1600, 1000), '#161e27')]
-    with patch.object(screen, 'game', lambda: game), patch.object(screen, 'frame', lambda _: view[0].copy()), \
-            patch.object(screen, 'npc', lambda: target[0]):
-        start = time.perf_counter()
-        companion.start()
-        keys = Hotkeys(companion.prefs['shortcuts'], lambda kind, value: notes.append((kind, value))).start()
-        pump(lambda: companion.step, 5, 'setup')
-        shot('1-setup')
-        pump(lambda: companion.voices_ready, 420, 'voices')
-        print(f'Ready without any input after {time.perf_counter()-start:.1f} s')
-        pump(lambda: quest_index.complete(companion.watcher.db) and companion.step is None, 240, 'quest library')
-        print(f'Quest library added after {time.perf_counter()-start:.1f} s')
-        pump(lambda: companion.status()[0] == 'listening', 10, 'listening')
-        shot('2-listening')
-        waits = []
-        for i, (name, text) in enumerate(QUESTS):
-            log.clear()
-            # The last one is framed. There the add-on supplies the name.
-            view[0], target[0] = quest(name, text, i == 2), name if i == 2 else ''
-            opened = time.perf_counter()
-            pump(lambda: log and companion.current, 30, 'speech')
-            waits.append(log[0][0]-opened)
-            if companion.current.name != name:
-                print('The reader saw:', *vision.rows(asyncio.run(screen.recognize(view[0], True))), sep='\n  ')
-                raise AssertionError(f'Expected {name}, heard {companion.current}')
-            assert companion.current.text.split()[:4] == text.split()[:4], companion.current.text
-            if i == 0:
-                pump(lambda: len(log) > 20, 10, 'speaking')
-                shot('3-speaking')
-            pump(lambda: not companion.current, 60, 'the end of the line')
-            sound = [(a, length) for a, length in log]
-            gaps = [b[0]-a[0]-a[1] for a, b in zip(sound, sound[1:])]
-            print(f'{name}: first word after {waits[-1]:.2f} s, longest silence {max(gaps):.2f} s')
-            assert max(gaps) < 2
-            view[0] = Image.new('RGBA', (1600, 1000), '#161e27')
-            pump(lambda end=time.monotonic()+1.5: time.monotonic() > end, 3, 'the quest closing')
-        print(f'Median wait from quest to voice {statistics.median(waits):.2f} s')
-        assert companion.character('Mirabel')['sid'] == [r for r in companion.history if r.name == 'Mirabel'][-1].sid
-        window.open_character('Old Fennick')
-        shot('4-characters')
-        window.go(2)
-        shot('5-settings')
-        if screen.WINDOWS:
-            assert notes and notes[0][0] == 'keys'
-            print('Shortcuts registered. Already taken on this computer:', notes[0][1] or 'none')
-        keys.close()
-    window.leaving = True
-    window.close()
-    companion.close()
+    def shot(name):
+        play.rest(.3)
+        play.window.grab().save(str(shots/(name+'.png')))
+
+    start = time.perf_counter()
+    core.start()
+    keys = Hotkeys(core.prefs['shortcuts'], lambda kind, value: play.notes.append((kind, value))).start()
+    pump(lambda: core.step, 5, 'setup')
+    shot('1-setup')
+    pump(lambda: core.voices_ready, 420, 'voices')
+    print(f'Ready without any input after {time.perf_counter()-start:.1f} s')
+    pump(lambda: core.library.ready and core.step is None, 240, 'quest library')
+    print(f'Quest library added after {time.perf_counter()-start:.1f} s')
+    play.start(Window() if screen.WINDOWS else Drawing())
+    pump(lambda: core.status()[0] == 'listening', 10, 'listening')
+    shot('2-listening')
+
+    def listen(text, opened):
+        wait = play.hear(opened, text)
+        assert core.current.text == text or core.current.text.split()[:6] == text.split()[:6], core.current.text
+        return wait
+    waits = {}
+    for i, (name, text) in enumerate(QUESTS):
+        play.silence()
+        play.log.clear()
+        play.begun.clear()
+        play.game.npc = name
+        opened = play.game.plain(name, text) if i == 1 else play.game.quest(text, 17+2*i)
+        wait = listen(text, opened)
+        assert core.current.name == name, core.current
+        waits.setdefault('another skin' if i == 1 else 'an unknown line', []).append(wait)
+        if i == 0:
+            pump(lambda: len(play.log) > 20, 10, 'speaking')
+            shot('3-speaking')
+        play.silence()
+        gaps = [b[0]-a[0]-a[1] for a, b in zip(play.log, play.log[1:])]
+        print(f'{name}: first word after {wait:.3f} s, longest silence {max(gaps):.2f} s')
+        assert max(gaps) < 2
+        play.game.clear()
+        play.rest(.8)
+    # Lines of a real quest, one after the other, as in play.
+    play.game.npc = ''
+    for seed in (5, 6):
+        for step, (text, npc) in enumerate(chain(core.library, seed=seed)):
+            opened = play.game.quest(text)
+            wait = listen(text, opened)
+            assert core.current.name == npc, (core.current.name, npc)
+            kind = ('the first line of a quest', 'a predicted line, interrupting another', 'a predicted line')[step]
+            waits.setdefault(kind, []).append(wait)
+            pump(lambda: not core.narrator.later and core.narrator.working is None, 60, 'working ahead')
+            if step:
+                core.stop()
+            play.rest(.3)
+            play.game.clear()
+            play.rest(.4)
+    core.stop()
+    for kind, found in waits.items():
+        print(f'From window to voice, {kind}: {" ".join(f"{1000*w:.0f}" for w in found)} ms, median {1000*statistics.median(found):.0f} ms')
+    assert statistics.median(waits['a predicted line']) < .35
+    print('Last look:', core.watcher.detail)
+    play.window.open_character('Old Fennick')
+    shot('4-characters')
+    play.window.go(2)
+    shot('5-settings')
+    if screen.WINDOWS:
+        assert play.notes and play.notes[0][0] == 'keys'
+        print('Shortcuts registered. Already taken on this computer:', play.notes[0][1] or 'none')
+    keys.close()
+    play.close()
     print('Interface passed')
     launch()
     voice.audition(ROOT, HERE/'auditions')
     print('Voices passed')
 
 
+def soak(seconds):
+    """Quests opening, closing and following each other faster than anyone could listen."""
+    play = Play()
+    core = play.core
+    core.start()
+    play.pump(lambda: core.voices_ready and core.library.ready and core.step is None, 400, 'setup')
+    play.start(Window() if screen.WINDOWS else Drawing())
+    play.pump(lambda: core.status()[0] == 'listening', 10, 'listening')
+    picker = random.Random(3)
+    texts = [t for t, in core.library.ask("SELECT line FROM lines WHERE length(line) BETWEEN 60 AND 380 AND line NOT LIKE '%$%' "
+                                          "ORDER BY id LIMIT 4000") if t.isascii()]
+    picker.shuffle(texts)
+    play.rest(3)
+    before, began, shown, slow = threads_and_memory(), time.monotonic(), 0, []
+    while time.monotonic()-began < seconds:
+        text = texts[shown]
+        shown += 1
+        opened = play.game.quest(text)
+        count = len(core.history)
+        newest = core.history[0].id if core.history else 0
+        play.pump(lambda: core.history and core.history[0].id != newest, 6, f'quest {shown}')
+        slow.append(time.perf_counter()-opened)
+        seen = core.history[0].text
+        assert seen[:20] == text[:20] or quest_index.words(seen)[:3] == quest_index.words(text)[:3], (seen, text)
+        play.rest(picker.choice((.05, .2, .6, 1.5)))
+        if picker.random() < .4:
+            play.game.clear()
+            play.rest(picker.choice((.1, .7)))
+        if picker.random() < .1:
+            core.stop()
+        if picker.random() < .1:
+            core.hold()
+        del count
+    after = threads_and_memory()
+    took = time.monotonic()-began
+    print(f'{shown} quests in {took:.0f} s, none missed. Recognised after a median of {1000*statistics.median(slow):.0f} ms, '
+          f'at worst {1000*max(slow):.0f} ms')
+    print(f'Threads {before[0]} -> {after[0]}, memory {before[1]} -> {after[1]} MB, '
+          f'{100*(after[2]-before[2])/took:.0f}% of one core while speaking all the time')
+    play.game.clear()
+    core.stop()
+    play.pump(lambda: not core.narrator.later and core.narrator.working is None, 90, 'working ahead')
+    idle = time.process_time(), time.monotonic()
+    play.rest(6)
+    print(f'{100*(time.process_time()-idle[0])/(time.monotonic()-idle[1]):.0f}% of one core while only watching')
+    assert after[0] <= before[0]+3
+    play.close()
+
+
 if __name__ == '__main__':
-    main()
+    soak(int(sys.argv[2]) if len(sys.argv) > 2 else 60) if 'soak' in sys.argv else check()

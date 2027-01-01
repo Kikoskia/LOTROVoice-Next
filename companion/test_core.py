@@ -18,7 +18,6 @@ import screen
 from test_audio import Engine, wait
 from test_learning import panel
 import voice
-import watcher
 
 WINDOW = (7, 0, 0, 1600, 900)
 
@@ -32,14 +31,23 @@ class Silent:
         pass
 
 
-class Frame:
-    size = (1600, 900)
+class Camera:
+    """An empty desktop. The words come from the reader below."""
+    def __init__(self, base):
+        self.base = base
 
-    def __init__(self, tag):
-        self.tag = tag
+    def grab(self, x, y, width, height):
+        # Any change of the words changes the picture as well.
+        tone = 60+hash(str(self.base.boxes)) % 120
+        return numpy.full((height, width, 4), tone, numpy.uint8)
 
-    def tobytes(self, *_):
-        return self.tag.encode()
+
+class Reader:
+    def __init__(self, base):
+        self.base = base
+
+    def words(self, page, parts=1):
+        return list(self.base.boxes)
 
 
 class Base(unittest.TestCase):
@@ -59,18 +67,15 @@ class Base(unittest.TestCase):
                 (core.voice, 'Engine', lambda root: self.voice),
                 (core.voice, 'installed', lambda root: self.installed),
                 (core, 'graphics', lambda: None),
-                (quest_index, 'complete', lambda path: True),
+                (quest_index.Library, 'install', lambda *_: None),
+                (quest_index.Library, 'ready', True),
                 (screen, 'game', lambda: self.window),
-                (screen, 'frame', lambda g: Frame(str(self.boxes))),
-                (screen, 'npc', lambda: ''),
-                (watcher.quest_panel, 'locate', lambda image: None),
-                (screen, 'recognize', self.recognize)):
+                (screen, 'Camera', lambda: Camera(self)),
+                (screen, 'Reader', lambda: Reader(self)),
+                (screen, 'npc', lambda: '')):
             p = patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
-
-    async def recognize(self, image, positioned=False, pixels=None):
-        return list(self.boxes)
 
     def app(self, **prefs):
         (self.root/'settings.json').write_text(json.dumps(prefs))
@@ -112,8 +117,8 @@ class Startup(Base):
         self.assertFalse(app.problem)
 
     def test_missing_quest_library_is_not_fatal(self):
-        with patch.object(quest_index, 'complete', lambda _: False), \
-                patch.object(quest_index, 'install', side_effect=OSError('offline')):
+        with patch.object(quest_index.Library, 'ready', False), \
+                patch.object(quest_index.Library, 'install', side_effect=OSError('offline')):
             app = self.app()
             app.prepare()
         self.assertTrue(app.voices_ready)
@@ -180,8 +185,9 @@ class Listening(Base):
         self.assertIn('letters', self.spoken()[0])
 
     def test_opening_was_prepared_before_confirmation(self):
-        # Once when it was first seen, once when it was confirmed. The real engine answers the second from its cache.
-        self.assertTrue(wait(lambda: self.voice.made.count('We should take the long road home.') == 2))
+        self.live.event('sighted', ('The gate stands open tonight.', 'Mirabel'))
+        self.assertTrue(wait(lambda: 'The gate stands open tonight.' in self.voice.made))
+        self.assertEqual(len(self.spoken()), 1)
 
     def test_layouts_are_learned_without_words(self):
         self.assertTrue(wait(lambda: self.live.watcher.path.exists()))
@@ -197,22 +203,131 @@ class Listening(Base):
         self.assertEqual(len(self.spoken()), 1)
 
 
+class Foresight(Base):
+    def setUp(self):
+        super().setUp()
+        self.live = self.app()
+        self.live.start()
+        self.assertTrue(wait(lambda: self.live.voices_ready))
+        self.next = [('The mill is quiet today, and the wheel has not turned.', 'Aldith Greenway'),
+                     ('You again? Then it must be important.', 'Bram Oakley'),
+                     ('Hail, ${PLAYER}! This one cannot be known in advance.', 'Bram Oakley')]
+        self.live.library.ahead = lambda line: self.next if line == 5 else []
+
+    def test_the_next_lines_are_waiting(self):
+        self.live.dialogue('Go and see Aldith.', 'Tom Reed', False, time.monotonic(), 5)
+        self.assertTrue(wait(lambda: 'Then it must be important.' in ' '.join(self.voice.made)))
+        self.assertNotIn('PLAYER', ' '.join(self.voice.made))
+        self.assertEqual([c['name'] for c in self.live.characters()], ['Tom Reed'])     # Nobody was met yet.
+        guessed = self.voice.voices[self.voice.made.index(self.next[0][0])]
+        # Others are cast in between. She still gets the voice that is waiting for her.
+        for i in range(12):
+            self.live.request('Good day.', f'Passer By {i}')
+        self.assertEqual(self.live.request(*self.next[0]).sid, guessed)
+
+    def test_an_unknown_line_predicts_nothing(self):
+        self.live.dialogue('Go and see Aldith.', 'Tom Reed', False, time.monotonic())
+        self.assertFalse(self.live.narrator.later)
+
+
+class Reliability(Base):
+    def test_pausing_silence_does_not_mute_the_next_quest(self):
+        app = self.app()
+        app.start()
+        self.assertTrue(wait(lambda: app.voices_ready))
+        app.hold()
+        self.assertFalse(app.player.paused)
+        app.dialogue('The gate is open.', '', False, time.monotonic())
+        self.assertTrue(wait(lambda: self.count('line') == 1))
+
+    def test_the_device_stays_ready_while_playing(self):
+        app = self.app()
+        self.window = None
+        app.start()
+        self.assertTrue(wait(lambda: app.watcher.state == 'waiting'))
+        self.assertFalse(app.player.ready)
+        self.window = WINDOW
+        self.assertTrue(wait(lambda: app.player.ready))
+        app.listen(False)
+        self.assertFalse(app.player.ready)
+
+    def test_the_expressive_voice_comes_back(self):
+        app = self.app()
+        app.voices_ready, app.listening, app.watcher.state = True, True, 'watching'
+        clock = [1000.]
+        with patch.object(core.studio, 'accelerated', lambda _: True), patch.object(app, 'studio') as gpu, \
+                patch.object(core.time, 'monotonic', lambda: clock[0]), patch.object(app.watcher, 'check'):
+            gpu.ready, gpu.state = False, 'failed'
+            for _ in range(2000):       # It never recovers. Attempts become rare and then stop.
+                clock[0] += 3
+                app.tend()
+            self.assertEqual(gpu.start.call_count, 6)
+            gpu.ready, gpu.state = True, 'ready'
+            app.tend()
+            app.watcher.state = 'waiting'
+            for _ in range(500):
+                clock[0] += 3
+                app.tend()
+            gpu.unload.assert_not_called()      # A break of 25 minutes.
+            for _ in range(200):
+                clock[0] += 3
+                app.tend()
+            gpu.unload.assert_called()
+            gpu.ready, gpu.state, app.watcher.state = False, 'off', 'watching'
+            app.tend()
+            self.assertEqual(gpu.start.call_count, 7)
+
+    def test_settings_are_written_in_the_background(self):
+        app = self.app()
+        app.start(audio=False)
+        slow = threading.Event()
+        with patch.object(Path, 'write_text', side_effect=lambda *_, **__: slow.wait(2)):
+            start = time.monotonic()
+            for volume in range(60):
+                app.set('volume', volume)
+            self.assertLess(time.monotonic()-start, .1)
+            slow.set()
+        app.set('volume', 33)
+        self.assertTrue(wait(lambda: json.loads(app.path.read_text()).get('volume') == 33))
+
+    def test_leftovers_of_an_aborted_start_are_removed(self):
+        (self.root/'unfinished-abc').mkdir()
+        (self.root/'unfinished-abc'/'voices').write_bytes(b'x'*100)
+        (self.root/'my folder').mkdir()
+        app = self.app()
+        app.start(audio=False)
+        self.assertFalse((self.root/'unfinished-abc').exists())
+        self.assertTrue((self.root/'my folder').exists())
+
+    def test_asking_for_setup_twice_runs_it_once(self):
+        opened, calls = threading.Event(), []
+        self.voice.warm = lambda wanted=(): (calls.append(1), opened.wait(2))
+        app = self.app()
+        for _ in range(4):
+            app.retry()
+        self.assertTrue(wait(lambda: calls))
+        time.sleep(.05)
+        opened.set()
+        self.assertTrue(wait(lambda: app.voices_ready))
+        self.assertEqual(len(calls), 1)
+
+
 class Characters(Base):
     def setUp(self):
         super().setUp()
         self.live = self.app(assignments={'ruby hollowbanks': NAMES.index('George')},
                              cast_notes={'ruby hollowbanks': dict(name='Ruby Hollowbanks', manual=False)})
-        quest_index.index(self.live.watcher.db, [('A line long enough to be stored here.', 'Ruby Hollowbanks')])
-        quest_index.add_people(self.live.watcher.db, b'<NPCs><NPC name="Ruby Hollowbanks" gender="FEMALE"/>'
-                               b'<NPC name="Halson Tubwort" gender="MALE"/><NPC name="Sam Guard" gender="MALE"/>'
-                               b'<NPC name="Sam Guard" gender="FEMALE"/></NPCs>')
+        self.live.library.folk = dict(quest_index.people(
+            b'<NPCs><NPC name="Ruby Hollowbanks" gender="FEMALE"/>'
+            b'<NPC name="Halson Tubwort" gender="MALE"/><NPC name="Sam Guard" gender="MALE"/>'
+            b'<NPC name="Sam Guard" gender="FEMALE"/></NPCs>'))
 
     def test_known_gender_guides_casting(self):
         for name, female in (('Ruby Hollowbanks', True), ('Halson Tubwort', False)):
             sid = self.live.request('Good day.', name).sid
             self.assertEqual(sid in FEMALE, female)
             self.assertEqual(self.live.request('Good day again.', name).sid, sid)
-        self.assertIsNone(quest_index.gender(self.live.watcher.db, 'Sam Guard'))
+        self.assertIsNone(self.live.library.gender('Sam Guard'))
 
     def test_a_chosen_voice_is_never_overruled(self):
         george = NAMES.index('George')

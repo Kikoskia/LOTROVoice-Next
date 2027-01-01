@@ -1,4 +1,6 @@
 """Colours, type and the style sheet. One dark look that sits well beside the game."""
+import functools
+
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
@@ -40,6 +42,7 @@ MARK = ('<path d="M12 2.500c4.800 0 8.500 3.400 8.500 7.700 0 4.300-3.700 7.700-
         '<path d="M8 8.800v2.800M10.700 7v6.400M13.400 8.200v4M16.100 6.600v7.200" stroke="#17282b" stroke-width="1.500" stroke-linecap="round"/>')
 
 
+@functools.lru_cache(maxsize=256)
 def draw(body, size, colour=TEXT):
     stroke = f'fill="none" stroke="{colour}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"'
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body.replace(" S/>", " "+stroke+"/>").replace(chr(34)+"C"+chr(34), chr(34)+colour+chr(34))}</svg>'
@@ -54,6 +57,7 @@ def draw(body, size, colour=TEXT):
     return pixmap
 
 
+@functools.lru_cache(maxsize=128)
 def icon(name, colour=TEXT, size=20):
     result = QIcon(draw(ICONS[name], size, colour))
     result.addPixmap(draw(ICONS[name], size, '#51686a'), QIcon.Mode.Disabled)
@@ -63,7 +67,7 @@ def icon(name, colour=TEXT, size=20):
 def app_icon():
     result = QIcon()
     for size in (16, 24, 32, 48, 64, 128, 256):
-        pixmap = draw(MARK, size)
+        pixmap = QPixmap(draw(MARK, size))
         pixmap.setDevicePixelRatio(1)
         result.addPixmap(pixmap.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
                                        Qt.TransformationMode.SmoothTransformation))

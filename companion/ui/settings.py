@@ -145,7 +145,7 @@ class Settings(QWidget):
                     line('Start listening when this app opens', '', Switch('Start listening', prefs['listen'], lambda on: put('listen', on))),
                     line('Keep running in the tray when closed', 'Quests are still read while the window is hidden.',
                          Switch('Keep in tray', prefs['tray'], lambda on: put('tray', on))),
-                    line('When a new quest opens mid-speech', 'The sentence being spoken is always allowed to end.', policy)),
+                    line('When a new quest opens mid-speech', 'Speech stops at the next natural pause, never in the middle of a word.', policy)),
             section('Voice',
                     line('Output device', '', self.devices),
                     line('Pace', '', self.wrap(pace, self.pace_text)),

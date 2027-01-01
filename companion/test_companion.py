@@ -1,7 +1,8 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
-from dialogue import cast, clean, pronounce, segments, StableText, FEMALE
+from dialogue import cast, clean, pronounce, segments, FEMALE
 from voice import Engine
 
 
@@ -27,21 +28,15 @@ class TestCompanion(unittest.TestCase):
         self.assertTrue(all(0<len(p)<=290 for p in parts))
         self.assertLessEqual(len(parts[0]),145)
 
-    def test_stability(self):
-        stable = StableText()
-        line = 'Please follow the path.'
-        self.assertFalse(stable.offer(line,'A'))
-        self.assertTrue(stable.offer(line,'A'))
-        self.assertFalse(stable.offer(line,'A'))
-        self.assertFalse(stable.offer(line,'B'))
-        self.assertTrue(stable.offer(line,'B'))
-
     def test_cache_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine = Engine(Path(tmp))
             for i in range(3):
                 (engine.cache / f'{i}.wav').write_bytes(b'0'*500)
-            engine.trim(700)
+            (engine.cache/'left.part').write_bytes(b'0')
+            os.utime(engine.cache/'left.part',(1,1))
+            engine.shelf.trim(700)
+            self.assertFalse(list(engine.cache.glob('*.part')))
             self.assertEqual(len(list(engine.cache.glob('*.wav'))),1)
 
 

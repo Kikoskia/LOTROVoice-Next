@@ -29,6 +29,7 @@ from watcher import Watcher
 
 DEFAULTS = dict(volume=85, speed=1., intensity=85, quality='Automatic', policy='switch', listen=True,
                 learning=True, tray=True, use_region=False, lore=True, narrator=26)
+REST = 1800     # Seconds without the game after which the GPU voice is unloaded.
 GREETING = 'Well met, traveller. The road is long, but you need not walk it in silence.'
 
 
@@ -85,9 +86,12 @@ class Companion:
         self.player.volume = self.prefs['volume']
         self.narrator = Narrator(self.engine, self.player, self.event, self.studio)
         self.narrator.rules = self.prefs.get('words', {})
-        self.watcher = Watcher(root, self.event)
+        self.library = quest_index.Library(root)
+        self.watcher = Watcher(root, self.event, self.library)
         self.apply_region()
         self.watcher.learning = self.prefs['learning']
+        self.watcher.spot = self.prefs.get('spot')
+        self.planned = {}                   # Voices picked ahead of a first meeting.
         self.history = deque(maxlen=40)     # This session only. Never written to disk.
         self.current = None
         self.tried = {}
@@ -99,12 +103,20 @@ class Companion:
         self.gpu = None
         self.installing = False
         self.studio_text = ''               # Progress of that installation.
+        self.studio_tries, self.studio_next = 0, 0.
+        self.played = time.monotonic()      # When the game was last in front.
         self.closed = False
+        self.preparing = threading.Lock()
+        self.writing = threading.Lock()
+        self.unsaved = threading.Event()
 
     # ---- starting up -------------------------------------------------------
     def start(self, audio=True):
+        for left in self.root.glob('unfinished-*'):     # From a start that was cut short.
+            shutil.rmtree(left, ignore_errors=True)
         if audio:
             self.player.start()
+        threading.Thread(target=self.keep_saving, name='settings', daemon=True).start()
         self.watcher.start()
         if self.prefs['listen']:
             self.listen(True)
@@ -119,6 +131,13 @@ class Companion:
 
     def prepare(self):
         """Everything a first run needs, in the order that gets to speech soonest."""
+        if self.preparing.acquire(blocking=False):      # Only once at a time, however often it is asked for.
+            try:
+                self.prepare_all()
+            finally:
+                self.preparing.release()
+
+    def prepare_all(self):
         self.problem = ''
         self.progress('Starting')
         try:
@@ -138,26 +157,28 @@ class Companion:
             opened.wait()
             if failed:
                 raise failed[0]
-            self.voices_ready = True
+            with self.lock:
+                self.voices_ready = True
+                early, self.early = self.early, None
             self.step = None
             self.tell('ready')
-            if self.early and time.monotonic()-self.early[3] < 60:
-                self.dialogue(*self.early)
-            self.early = None
+            if early and time.monotonic()-early[3] < 60:
+                self.dialogue(*early)
         except Exception as exc:
             self.step = None
             self.problem = self.explain(exc)
             self.tell('state')
             return
-        self.gpu = graphics()
         self.start_studio()
         try:
-            if not quest_index.complete(self.watcher.db):
-                quest_index.install(self.watcher.db, self.progress)
+            if not self.library.ready:
+                self.library.install(self.progress)
         except Exception:
             # Speech works without it. It is tried again on the next start.
             self.tell('note', 'The quest library could not be downloaded. Names may be less reliable for now.')
         self.step = None
+        if not studio.accelerated(self.root):
+            self.gpu = graphics()
         self.tell('state')
 
     @staticmethod
@@ -213,7 +234,7 @@ class Companion:
             self.dialogue(*value)
         elif kind == 'sighted':
             text, name = value
-            if self.voices_ready and not self.repeated(text):
+            if self.voices_ready and not self.expressive and not self.repeated(text):
                 self.narrator.prepare(self.request(text, name, save=False))
         elif kind == 'line':
             self.current = value[0]
@@ -229,7 +250,12 @@ class Companion:
         elif kind == 'audio_error':
             self.tell('note', 'Waiting for your audio device. '+str(value))
         elif kind == 'watch':
+            self.get_ready()
             self.tell('state')
+
+    def get_ready(self):
+        """While the game is in front, speech may be needed at any moment."""
+        self.player.keep_ready(self.listening and self.watcher.state == 'watching')
 
     # ---- dialogue ----------------------------------------------------------
     def repeated(self, text):
@@ -237,10 +263,11 @@ class Companion:
         playing = self.current or self.narrator.working
         return bool(playing and self.narrator.busy and vision.echoes(text, playing.text))
 
-    def dialogue(self, text, name, manual, started):
-        if not self.voices_ready:
-            self.early = text, name, manual, started    # Open before the voices were.
-            return
+    def dialogue(self, text, name, manual, started, line=0):
+        with self.lock:
+            if not self.voices_ready:
+                self.early = text, name, manual, started, line      # Open before the voices were.
+                return
         if not manual and self.repeated(text):
             return
         monitor = self.watcher.monitor
@@ -251,10 +278,30 @@ class Companion:
         request = self.request(text, name)
         request.on_play = heard
         self.speak(request, 'now' if manual else self.prefs['policy'])
+        self.foresee(line)
+
+    @locked
+    def foresee(self, line):
+        """Have the next lines of this quest ready before the player gets there."""
+        guesses = []
+        for text, name in self.library.ahead(line) if line else ():
+            if '${' in text[:90]:       # Its opening holds something only the game knows.
+                continue
+            request = self.request(text, name, save=False)
+            key = key_for(name, self.prefs)
+            if key and not valid(self.prefs.get('assignments', {}).get(key)):
+                # Whoever speaks it keeps the voice it was made with.
+                if len(self.planned) > 200:
+                    self.planned.clear()
+                self.planned.setdefault(key, (request.sid, request.role))
+            guesses.append(request)
+        if guesses:
+            # The graphics card is shared with the game, so it gets fewer lines to guess at.
+            self.narrator.foresee(guesses[:3] if guesses[0].role else guesses)
 
     def hints(self, name):
         group, style, register = suggest(name, self.prefs)
-        return group, quest_index.gender(self.watcher.db, name) or style, register
+        return group, self.library.gender(name) or style, register
 
     @locked
     def request(self, text, name='', save=True):
@@ -270,7 +317,13 @@ class Companion:
                     and (held in ensemble.FEMALE) != (hints[1] == 'Female'):
                 prefs['assignments'].pop(key)
                 prefs.get('studio_cast', {}).pop(key, None)
-            sid, register, mode = remember(name, prefs, hints=hints, pool=CASTING)
+            planned, role = self.planned.get(key, (None, None))
+            if planned is not None and not valid(prefs.get('assignments', {}).get(key)):
+                if role and key not in prefs.get('studio_cast', {}):
+                    prefs.setdefault('studio_cast', {})[key] = {k: v for k, v in role.items() if k != 'engine'}
+            else:
+                planned = None
+            sid, register, mode = remember(name, prefs, planned, hints=hints, pool=CASTING)
             pitch = notes.get(key, {}).get('pitch', 0.)
         else:
             sid, register, mode = remember('', prefs)
@@ -292,7 +345,7 @@ class Companion:
         self.narrator.say(request, policy)      # Before the slow parts.
         if remember:
             self.tell('history')
-            self.save()
+            self.save_soon()
         self.tell('state')
 
     def replay(self, request=None):
@@ -311,8 +364,8 @@ class Companion:
         self.speak(request, remember=False)
 
     def hold(self):
-        """Pause or resume speech in place."""
-        self.player.pause(not self.player.paused)
+        """Pause or resume speech in place. Without speech there is nothing to hold."""
+        self.player.pause(not self.player.paused and self.narrator.busy)
         self.tell('state')
 
     def stop(self):
@@ -323,6 +376,7 @@ class Companion:
     def listen(self, on):
         self.listening = on
         self.watcher.set_active(on)
+        self.get_ready()
         self.tell('state')
 
     # ---- characters --------------------------------------------------------
@@ -372,7 +426,7 @@ class Companion:
         if actor:
             record = direction.profile(name, self.character(name)['sid'], self.prefs)
             self.prefs.setdefault('studio_cast', {})[key] = dict(record, actor=actor, manual=True)
-        self.save()
+        self.save_soon()
         self.tell('cast')
 
     @locked
@@ -402,14 +456,14 @@ class Companion:
             ensemble.forget(name, self.prefs)
             remember(name, self.prefs, hints=self.hints(name), pool=CASTING)
         self.prefs.get('studio_cast', {}).pop(key, None)
-        self.save()
+        self.save_soon()
         self.tell('cast')
 
     @locked
     def forget(self, name):
         ensemble.forget(name, self.prefs)
         self.prefs.get('studio_cast', {}).pop(key_for(name, self.prefs), None)
-        self.save()
+        self.save_soon()
         self.tell('cast')
 
     # ---- settings ----------------------------------------------------------
@@ -430,21 +484,38 @@ class Companion:
             if value == 'Standard':
                 self.studio.unload()
             else:
+                self.studio_tries = 0
                 self.start_studio()
-        self.save()
-        self.tell('state')
+        self.save_soon()
+        if key not in ('volume', 'speed', 'intensity'):     # Sliders send dozens of these.
+            self.tell('state')
 
     def apply_region(self):
         on = self.prefs.get('use_region') and self.prefs.get('region')
         self.watcher.region = self.prefs['region'] if on else None
         self.watcher.name_region = self.prefs.get('name_region') if on else None
 
+    def save_soon(self):
+        """Write the settings in a moment, from a thread that nobody waits for."""
+        self.unsaved.set()
+
+    def keep_saving(self):
+        while not self.closed:
+            self.unsaved.wait()
+            time.sleep(.4)      # Gather a drag of a slider into one write.
+            if not self.closed:
+                self.save()
+
     def save(self):
-        with self.lock:
-            try:
+        with self.writing:
+            self.unsaved.clear()
+            with self.lock:
+                if self.watcher.spot:
+                    self.prefs['spot'] = [round(v, 4) for v in self.watcher.spot]
                 payload = json.dumps(self.prefs, ensure_ascii=False, indent=2)
-                if payload == self.saved:
-                    return
+            if payload == self.saved:
+                return
+            try:
                 if self.recovered:
                     runtime_state.backup_settings(self.path)
                     self.recovered = False
@@ -485,8 +556,23 @@ class Companion:
         threading.Thread(target=work, name='studio-setup', daemon=True).start()
 
     def tend(self):
-        """Light housekeeping from the interface timer."""
+        """Light housekeeping from the interface timer. Everything that can stop is looked after here."""
         self.watcher.check()
+        now = time.monotonic()
+        playing = self.listening and self.watcher.state == 'watching'
+        if playing:
+            self.played = now
+        if self.installing or not self.voices_ready or not self.expressive:
+            return
+        if self.studio.ready:
+            self.studio_tries = 0
+            if now-self.played > REST:      # Hand the graphics memory back when nobody is playing.
+                self.studio.unload()
+        elif playing and self.studio.state != 'loading' and now > self.studio_next and self.studio_tries < 6:
+            # It was resting, or it crashed. Come back by itself, less eagerly each time.
+            self.studio_next = now+30*2**self.studio_tries
+            self.studio_tries += 1
+            self.start_studio()
 
     def close(self):
         self.closed = True
@@ -495,6 +581,9 @@ class Companion:
         self.narrator.close()
         self.player.close()
         self.studio.unload()
+        self.unsaved.set()
+        self.engine.shelf.flush()
+        self.library.close()
 
 
 def data_folder():

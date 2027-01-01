@@ -5,17 +5,19 @@ something the listener did not ask for. And if the expressive GPU voice is slow,
 busy or fails, the Standard voice takes over instead of leaving a silence.
 """
 from collections import deque
+from contextlib import suppress
 from dataclasses import dataclass, field
-from itertools import count
+from itertools import count, islice
+import sys
 import threading
 import time
-import wave
 
 import direction
 from dialogue import pronounce
 from ensemble import NAMES
 from performance import direct, speakable
 from player import Clip
+from voice import read_pcm
 
 AHEAD = 24      # Seconds of finished speech to keep in hand. More would waste CPU.
 ids = count(1)
@@ -40,19 +42,14 @@ class Request:
         return self.role['actor'].replace('_', ' ') if self.role else NAMES[self.sid]
 
 
-def pcm(path):
-    with wave.open(str(path), 'rb') as w:
-        return w.readframes(w.getnframes())
-
-
 class Narrator:
     def __init__(self, engine, player, notify, studio=None):
         self.engine, self.player, self.notify, self.studio = engine, player, notify, studio
         self.jobs = deque()
         self.hints = deque(maxlen=1)
+        self.later = deque(maxlen=12)   # Lines that will probably be needed soon.
         self.tasks = deque()
         self.epoch = 0              # Changes when the current text is replaced.
-        self.halts = 0              # Changes when the listener wants silence now.
         self.rules = {}             # Pronunciations. Applied to speech, never to the page.
         self.working = None
         self.playing = None
@@ -65,14 +62,13 @@ class Narrator:
         return bool(self.jobs) or self.working is not None or self.player.busy
 
     def say(self, request, policy='switch'):
-        """policy: 'now' interrupts with a fade, 'switch' lets the sentence end first,
+        """policy: 'now' interrupts with a fade, 'switch' waits for the next natural pause,
         'queue' waits for everything already promised."""
         with self.wake:
             if policy != 'queue':
                 self.epoch += 1
                 self.jobs.clear()
                 if policy == 'now':
-                    self.halts += 1
                     self.player.stop()
                 else:
                     self.player.finish_line()
@@ -87,6 +83,13 @@ class Narrator:
             self.hints.append(request)
             self.wake.notify_all()
 
+    def foresee(self, requests):
+        """Render the openings of lines that are likely to come up, whenever there is time."""
+        with self.wake:
+            self.later.clear()
+            self.later.extend(requests)
+            self.wake.notify_all()
+
     def call(self, task):
         """Run something on the synthesis thread, such as opening the model."""
         with self.wake:
@@ -96,7 +99,6 @@ class Narrator:
     def stop(self):
         with self.wake:
             self.epoch += 1
-            self.halts += 1
             self.jobs.clear()
             self.hints.clear()
             self.player.stop()
@@ -109,23 +111,42 @@ class Narrator:
             self.closed = True
             self.wake.notify_all()
 
+    def tell(self, kind, value=None):
+        """Nothing a listener does may end the synthesis thread."""
+        try:
+            self.notify(kind, value)
+        except Exception:
+            sys.excepthook(*sys.exc_info())
+
+    def words(self, line, request):
+        """What the engine is asked for, which is also how it remembers the result."""
+        return (speakable(pronounce(line.text, self.rules)), request.sid, line.tempo, line.level, 0,
+                round(line.pitch+request.pitch, 2))
+
     def render(self, line, request):
-        return self.engine.make(speakable(pronounce(line.text, self.rules)), request.sid, line.tempo, line.level, 0,
-                                round(line.pitch+request.pitch, 2))
+        return self.engine.speech(*self.words(line, request))
 
     def plan(self, request, text=None):
         return direct(text or request.text, request.speed, request.mode, request.register, request.strength)
+
+    @property
+    def leisure(self):
+        """Time to work ahead: nothing is being said, or plenty of it is finished already."""
+        return not self.player.busy or self.player.ahead > 4
 
     def run(self):
         while True:
             with self.wake:
                 while not (self.closed or self.tasks or self.jobs or self.hints):
-                    self.wake.wait()
+                    if self.later and self.leisure:
+                        break
+                    self.wake.wait(.25 if self.later else None)
                 if self.closed:
                     return
                 task = self.tasks.popleft() if self.tasks else None
                 job = self.jobs.popleft() if not task and self.jobs else None
                 hint = self.hints.popleft() if not task and not job and self.hints else None
+                guess = self.later.popleft() if not (task or job or hint) and self.later else None
                 self.working = job[1] if job else None
             try:
                 if task:
@@ -133,16 +154,37 @@ class Narrator:
                 elif job:
                     self.perform(*job)
                 elif hint and not hint.role:
-                    first = next(self.plan(hint), None)
-                    if first:
-                        self.render(first, hint)
+                    for line in islice(self.plan(hint), 1):
+                        self.render(line, hint)
+                elif guess:
+                    self.work_ahead(guess)
             except Exception as exc:
                 if job and job[0] == self.epoch or task:
-                    self.notify('error', str(exc))
+                    self.tell('error', str(exc))
             finally:
                 self.working = None
                 if job:
-                    self.notify('rendered', job[1])
+                    self.tell('rendered', job[1])
+
+    def work_ahead(self, request):
+        """Make the first seconds of one line. The rest follows while they are being spoken."""
+        def needed():
+            return self.closed or self.jobs or self.hints or self.tasks
+        if request.role and self.studio:
+            if self.studio.ready:
+                job, _ = next(self.beats(request), (None, None))
+                if job and not self.studio.cached(job):
+                    with suppress(InterruptedError, RuntimeError, TimeoutError):
+                        self.studio.make(job, needed)
+            return
+        seconds = 0
+        for line in self.plan(request):
+            if needed():
+                self.later.appendleft(request)
+                return
+            seconds += len(self.render(line, request))/48000
+            if seconds > 2.2:
+                return
 
     def perform(self, epoch, request):
         def cancelled():
@@ -164,9 +206,10 @@ class Narrator:
                 self.playing = request
                 if first and request.on_play:
                     request.on_play()
-                self.notify('line', (request, span))
-            if not cancelled():
-                self.player.add(Clip(source, pause, epoch, started))
+                self.tell('line', (request, span))
+            with self.wake:     # A stop that arrives now must not be followed by sound.
+                if not cancelled():
+                    self.player.add(Clip(source, pause, epoch, started))
         publish.first = True
 
         remaining = request.text
@@ -179,39 +222,37 @@ class Narrator:
                 time.sleep(.05)
             if cancelled():
                 return
-            path = self.render(line, request)
-            if cancelled():
-                return
-            publish(pcm(path), line.text, line.pause)
+            publish(self.render(line, request), line.text, line.pause)
+
+    def beats(self, request):
+        """The jobs for the GPU voice, each with its words as written."""
+        for job in direction.plan(request.text, request.role, request.speed, request.register, request.strength):
+            pause, written = job.pop('pause'), job['text']
+            yield dict(job, text=pronounce(written, self.rules), engine=request.role.get('engine', 'Live')), (written, pause)
 
     def act(self, request, publish, cancelled):
         """Speak with the GPU voice. Return whatever text it could not deliver."""
-        halts = self.halts
-        jobs = list(direction.plan(request.text, request.role, request.speed,
-                                   request.register, request.strength))
-        texts = [job['text'] for job in jobs]
-        for i, job in enumerate(jobs):
+        jobs = list(self.beats(request))
+        texts = [written for _, (written, _) in jobs]
+        for i, (job, (written, pause)) in enumerate(jobs):
             left = ' '.join(texts[i:])
-            pause, written = job.pop('pause'), job['text']
-            job['text'] = pronounce(written, self.rules)
-            job['engine'] = request.role.get('engine', 'Live')
-            if not self.studio.cached(job) and not self.studio.ready:
+            pcm = self.studio.shelved(job)
+            if pcm is None and not self.studio.ready:
                 return left
             heard = []
             try:
-                def live(stream, text=written, pause=pause):
-                    heard.append(True)
-                    publish(stream, text, pause)
-                def halted(heard=heard):
-                    # New dialogue may not chop a beat that is already audible.
-                    return halts != self.halts or self.closed or cancelled() and not heard
-                path = self.studio.make(job, halted, live)
-                if path is not None and not cancelled():
-                    publish(pcm(path), written, pause)
+                if pcm is None:
+                    def live(stream, text=written, pause=pause, heard=heard):
+                        heard.append(True)
+                        publish(stream, text, pause)
+                    path = self.studio.make(job, cancelled, live)
+                    pcm = read_pcm(path) if path else None
+                if pcm and not cancelled():
+                    publish(pcm, written, pause)
             except InterruptedError:
                 return ''
             except Exception as exc:
-                self.notify('studio_error', str(exc))
+                self.tell('studio_error', str(exc))
                 # Part of this beat may already have been heard. Carry on after it.
                 return ' '.join(texts[i+bool(heard):])
             while not cancelled() and self.player.ahead > AHEAD:

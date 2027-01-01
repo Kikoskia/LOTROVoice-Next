@@ -56,27 +56,6 @@ def segments(text, first=145, later=290):
         first = later
 
 
-class StableText:
-    def __init__(self):
-        self.previous = self.spoken = ''
-        self.empty = 0
-
-    def offer(self, text, speaker):
-        if not text or len(text.split()) < 3:
-            self.empty += 1
-            self.previous = ''
-            if self.empty >= 2:
-                self.spoken = ''
-            return False
-        self.empty = 0
-        key = (identity(text), identity(speaker))
-        ready = key == self.previous and key != self.spoken
-        self.previous = key
-        if ready:
-            self.spoken = key
-        return ready
-
-
 def speaker_name(text):
     """Reject obvious multi-line crops, game controls and OCR noise."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]

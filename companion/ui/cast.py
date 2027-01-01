@@ -120,6 +120,11 @@ class Cast(QWidget):
         self.core.assign(name)
         self.open(name)
 
+    def update_name(self):
+        """Show what changed, unless the slider is being moved right now."""
+        if not (self.depth.isSliderDown() or self.settle.isActive()):
+            self.show_name(self.name)
+
     def show_name(self, name):
         self.name = name
         c = self.core.character(name)

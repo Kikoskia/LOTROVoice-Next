@@ -14,7 +14,7 @@ import core
 import screen
 from hotkeys import Hotkeys
 
-VERSION = '0.8.0 preview'
+VERSION = '0.9.0 preview'
 IDENTITY = 'Kikoskia.LOTROVoiceNext'
 
 

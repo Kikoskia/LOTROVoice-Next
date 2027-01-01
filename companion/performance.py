@@ -41,7 +41,7 @@ CUES = [
     ('Warm', r'\b(?:well met|greetings|welcome|thank|friend|glad|kindness|rest here|join us|good to see|safe travels)\b'),
 ]
 # An opening this short is on its way to the speakers within a second.
-OPENING, CLAUSE, SENTENCE = 72, 130, 175
+OPENING, CLAUSE, SENTENCE = 46, 130, 175
 
 
 def infer(line):
@@ -70,8 +70,9 @@ def phrases(text):
 
 
 def vary(text, index, salt):
-    """A repeatable value from -1 to 1, so replays and cached audio match."""
-    raw = hashlib.sha256(f'{salt}|{index}|{text}'.encode()).digest()
+    """A repeatable value from -1 to 1. Only the words count, so that a misread
+    comma does not change the delivery and speech made ahead of time still fits."""
+    raw = hashlib.sha256(f"{salt}|{index}|{' '.join(re.findall(r'[^\W_]+', text.casefold()))}".encode()).digest()
     return int.from_bytes(raw[:4], 'big')/2**31-1
 
 
@@ -108,11 +109,21 @@ def joined(text):
         yield held
 
 
+PLAIN = str.maketrans({'’': "'", '‘': "'", '‛': "'", '`': "'", '´': "'", '“': '"', '”': '"', '„': '"',
+                       '…': '...', '–': '—', '\u00a0': ' '})
+
+
 def speakable(text):
-    """The model garbles a lone short word. Lean it on the next phrase instead.
+    """What the model is given. It sees the same words whichever way the page spelled them.
+
+    Quotation marks are dropped. The model garbles a lone short word, so that leans on
+    the next phrase instead.
 
     Recognition tends to lose the last full stop, and without one a line sounds cut off.
     """
+    text = text.translate(PLAIN)
+    text = re.sub(r"(?<!\w)'(?!(?:tis|twas|twere|twill|em|til|cause)\b)|'(?!\w)|\"", '', text, flags=re.I)
+    text = ' '.join(re.sub(r'\.{4,}|\.\s\.\s\.', '...', text).split())
     text = re.sub(r'^([^\W\d_]{1,8})[.!] (?=\w)', r'\1, ', text)
     return text+'.' if text[-1:].isalnum() else text
 
@@ -125,11 +136,12 @@ def clauses(sentence, opening):
         return [sentence]
     parts = []
     while len(sentence) > limit+18:
-        ends = [m.end() for m in re.finditer(r'[,;:—] +', sentence[:limit+1]) if m.end() > 14]
+        ends = [m.end() for m in re.finditer(r'[,;:—] +', sentence[:SENTENCE]) if m.end() > 14]
         if not ends:
             break
-        parts.append(sentence[:ends[-1]].strip())
-        sentence = sentence[ends[-1]:].strip()
+        cut = max((e for e in ends if e <= limit+1), default=ends[0])
+        parts.append(sentence[:cut].strip())
+        sentence = sentence[cut:].strip()
         limit = CLAUSE
     return parts+[s for s in segments(sentence, 230, 230) if s]
 

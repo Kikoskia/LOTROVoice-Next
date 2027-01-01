@@ -2,7 +2,7 @@ name: Temporary measurements
 on:
   push:
     branches: [claude/trusting-ptolemy-k6tszr]
-    paths: ['companion/bench_windows.py', '.github/workflows/bench.yml']
+    paths: ['companion/**', '.github/workflows/bench.yml']
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
           python -m pip install --quiet --only-binary :all: -r requirements.txt
-          python -c "from pathlib import Path; import voice, quest_index; voice.install(Path('check')); quest_index.install(Path('check/reference.db'))"
-          python -X faulthandler -u -c "import PySide6.QtCore, runpy; runpy.run_path('bench_windows.py', run_name='__main__')"
+          python -u -X faulthandler smoke.py soak 100

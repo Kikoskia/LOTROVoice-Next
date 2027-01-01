@@ -1,4 +1,6 @@
 """The main window, the playback bar and the tray icon."""
+import time
+
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QLabel, QMenu, QStackedWidget, QSystemTrayIcon, QWidget)
@@ -8,6 +10,9 @@ from ui.cast import Cast
 from ui.home import COLOURS, Home
 from ui.settings import Settings
 from ui.widgets import Dot, Elided, Portrait, Slide, button, column, label, row, tool
+
+
+FAST, SLOW = 50, 1000    # Milliseconds between updates while something moves, and otherwise.
 
 
 class Bridge(QObject):
@@ -128,10 +133,15 @@ class Window(QWidget):
 
         self.build_tray()
         bridge.news.connect(self.hear)
+        # Several pieces of news in a row are shown together, and nothing is drawn while hidden.
+        self.soon = QTimer(self)
+        self.soon.setSingleShot(True)
+        self.soon.setInterval(15)
+        self.soon.timeout.connect(self.refresh)
         self.beat = QTimer(self)
         self.beat.timeout.connect(self.tick)
-        self.beat.start(50)
-        self.ticks = 0
+        self.beat.start(SLOW)
+        self.ticked = self.tended = 0.
         self.refresh()
         self.setFocus()
 
@@ -139,12 +149,14 @@ class Window(QWidget):
     def hear(self, kind, value):
         if kind == 'line':
             self.home.line(*value)
-            self.refresh()
+            self.soon.start()
         elif kind == 'history':
             self.home.arrived()
+            if self.pages.currentIndex() == 1:
+                self.cast.fill()        # Somebody new may have spoken.
         elif kind == 'cast':
             self.cast.fill()
-            self.cast.show_name(self.cast.name)
+            self.cast.update_name()
         elif kind == 'note':
             self.toast(value)
         elif kind == 'studio':
@@ -157,15 +169,18 @@ class Window(QWidget):
         elif kind == 'show':
             self.reveal()
         else:
-            self.refresh()
+            self.soon.start()
             if kind == 'ready':
                 self.cast.show_name(self.cast.name)
 
     def refresh(self):
         state, title, _ = self.core.status()
-        self.home.refresh()
-        self.settings.refresh()
-        self.bar.refresh()
+        if self.isVisible() or not self.ticked:
+            self.home.refresh()
+            if self.pages.currentIndex() == 2 or not self.ticked:
+                self.settings.refresh()
+            self.bar.refresh()
+        self.beat.setInterval(FAST if state in ('speaking', 'listening') and self.isVisible() else SLOW)
         self.dot.show_state(COLOURS[state], state in ('listening', 'speaking'))
         self.state.setText(title)
         self.tray.setToolTip('LOTRO Voice Next\n'+title)
@@ -174,14 +189,26 @@ class Window(QWidget):
         self.tray_hold.setEnabled(bool(self.core.current or self.core.player.paused))
 
     def tick(self):
-        self.ticks += 1
+        now = time.monotonic()
         if self.isVisible() and not self.isMinimized():
-            self.home.meter.tick(self.core.player.level if self.core.current else 0.)
+            if self.pages.currentIndex() == 0:
+                self.home.meter.tick(self.core.player.level if self.core.current else 0.)
             self.dot.tick()
-            if self.ticks % 20 == 0 and self.pages.currentIndex() == 2:
+            if self.pages.currentIndex() == 2 and now-self.ticked > .9:
+                self.ticked = now
                 self.settings.tick()
-        if self.ticks % 60 == 0:
+        self.ticked = self.ticked or now
+        if now-self.tended > 2.9:
+            self.tended = now
             self.core.tend()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.soon.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.soon.start()
 
     # Moving around
     def go(self, index):
@@ -190,6 +217,8 @@ class Window(QWidget):
         if index == 1:
             self.cast.fill()
             self.cast.show_name(self.cast.name)
+        elif index == 2:
+            self.settings.refresh()
 
     def open_character(self, name):
         self.go(1)

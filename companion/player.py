@@ -7,12 +7,17 @@ fades, so nothing clicks, drops out or stops in the middle of a sound.
 from collections import deque
 from contextlib import suppress
 import queue
+import sys
 import threading
 import time
 
 RATE = 24000
 BLOCK = 480            # 20 ms
 RELEASE = 25           # Seconds of silence before the device is handed back.
+IDLE, BUSY = 2, 11     # Blocks the device may hold. Few while silent, so that speech starts at once.
+BREATH = 4             # Quiet blocks that count as a natural pause.
+PATIENCE = 45          # Blocks to wait for such a pause before fading out.
+FORGET = 20            # Seconds without a device after which waiting speech is dropped.
 PREBUFFER = .35        # Seconds to hold of a live stream before it may start.
 
 
@@ -59,6 +64,10 @@ class Player:
         self.gate = 0.              # Smoothed output gain.
         self.sink = None
         self.gain = 1.
+        self.ready = False          # Keep the device open and running, because speech may come any moment.
+        self.ending = 0             # Blocks left to find a good place to stop the current sentence.
+        self.quiet = 0
+        self.unheard = deque()      # Blocks that a vanished device never played.
         self.changed = False
         self.closed = False
         self.wake = threading.Condition(threading.RLock())
@@ -77,16 +86,27 @@ class Player:
         """Fade out whatever is audible and drop the rest."""
         with self.wake:
             self.clips.clear()
+            self.unheard.clear()
             self.paused = False
+            self.ending = 0
             if self.current is not None and not self.cut:
                 self.cut = self.fade = max(1, round(fade*RATE/BLOCK))
             self.rest = 0
             self.wake.notify_all()
 
     def finish_line(self):
-        """Let the sentence being spoken end naturally, then go quiet."""
+        """Stop at the next natural pause, then go quiet. Anything held is let go."""
         with self.wake:
             self.clips.clear()
+            if self.paused:
+                self.stop()
+            elif self.current is not None and not self.ending:
+                self.ending, self.quiet = PATIENCE, 0
+
+    def keep_ready(self, on):
+        with self.wake:
+            self.ready = on
+            self.wake.notify_all()
 
     def pause(self, held=True):
         with self.wake:
@@ -152,7 +172,16 @@ class Player:
                 self.gate = goal
                 block = x
                 self.level = float(np.sqrt(np.mean(x*x)))/32768
-                if self.cut:
+                if self.ending and not self.cut and not (starved and not clip.data):
+                    self.ending -= 1
+                    self.quiet = self.quiet+1 if self.level < .006 else 0
+                    if self.quiet >= BREATH:
+                        ended = self._discard()
+                    elif not self.ending and len(clip.data) > 2*RATE*.3:
+                        self.cut, self.fade = 9, 8
+                if ended:
+                    pass
+                elif self.cut:
                     self.cut -= 1
                     if self.cut <= 0 or self.gate <= 0:
                         ended = self._discard()
@@ -164,17 +193,18 @@ class Player:
                 elif clip.complete and not clip.data:
                     ended = clip
                     self.current = None
+                    self.ending = 0
                     self.rest = round(clip.pause*RATE/1000/BLOCK)
             active = self.current is not None or bool(self.clips) or self.rest > 0
         if started and started.on_start:
-            started.on_start()
+            self.call(started.on_start)
         if ended and ended.on_end:
-            ended.on_end()
+            self.call(ended.on_end)
         return block, active
 
     def _discard(self):
         clip, self.current = self.current, None
-        self.cut = 0
+        self.cut = self.ending = 0
         self.gate = 0.
         self.rest = 6
         return clip
@@ -186,8 +216,16 @@ class Player:
         for _ in range(5):
             self.sink.write(bytes(2*BLOCK))
 
-    def _write(self, block):
+    def _write(self, block, active):
         import numpy as np
+        if hasattr(self.sink, 'depth'):
+            self.sink.depth = BUSY if active and not self.paused else IDLE
+        while True:
+            with self.wake:
+                if not self.unheard:
+                    break
+                left = self.unheard.popleft()
+            self.sink.write(left)
         goal = self.volume/100
         ramp = np.linspace(self.gain, goal, BLOCK, dtype=np.float32)
         self.gain = goal
@@ -196,53 +234,82 @@ class Player:
     def _release(self):
         sink, self.sink = self.sink, None
         if sink:
-            with suppress(OSError):
-                sink.close()
+            with suppress(Exception):
+                left = [b for b in sink.close() or () if any(b)]
+                self.unheard.extendleft(reversed(left))
 
     def reopen(self):
         """Use a newly chosen device from the next block on."""
         with self.wake:
             self.changed = True
 
+    def call(self, action, *values):
+        """Nothing a listener does may end the playback thread."""
+        try:
+            action(*values)
+        except Exception:
+            sys.excepthook(*sys.exc_info())
+
     def run(self):
-        quiet = self.clock()
-        was_busy = False
+        quiet = checked = self.clock()
+        was_busy = active = False
         block = None
+        since = None            # When speech began to wait for a device.
         while not self.closed:
             with self.wake:
                 if self.changed:
                     self.changed = False
                     self._release()
-                while self.sink is None and block is None and not self.closed and (
+                while self.sink is None and block is None and not self.closed and not self.ready and (
                         self.paused or not self.busy):
                     self.wake.wait(.5)
                     quiet = self.clock()
             if self.closed:
                 break
             try:
+                now = self.clock()
                 if self.sink is None:
                     self._open()
+                    checked, since = now, None
+                elif now-checked > .5 and hasattr(self.sink, 'moved'):
+                    checked = now
+                    if self.sink.moved():       # Headphones, for example. What was not heard yet moves along.
+                        self._release()
+                        self._open()
                 if block is None:
                     block, active = self.next_block()
-                self._write(block)
+                self._write(block, active)
                 block = None
-            except OSError as exc:
-                # Unplugged or busy. Keep the unheard block and try again shortly.
+            except Exception as exc:
+                # Unplugged or busy. Keep the unheard sound and try again shortly.
                 self._release()
-                self.notify('audio_error', str(exc))
+                now = self.clock()
+                waiting = self.busy
+                if not waiting:
+                    since = None
+                elif since is None:
+                    since = now
+                    self.call(self.notify, 'audio_error', str(exc))
                 with self.wake:
                     if self.cut:
                         self._discard()
+                    if waiting and now-since > FORGET:      # Nobody wants to hear this minutes later.
+                        self.clips.clear()
+                        self.unheard.clear()
+                        self.current, block = None, None
+                        since, was_busy = None, False
+                        self.call(self.notify, 'silent')
                     if not self.busy:
                         block = None
-                    self.wake.wait(1.)
+                        self.unheard.clear()
+                    self.wake.wait(1. if waiting or self.ready else .2)
                 continue
             now = self.clock()
             if active and not self.paused:
                 quiet, was_busy = now, True
             elif was_busy and not self.busy and now-quiet > .2:
                 was_busy = False
-                self.notify('silent')
-            if now-quiet > RELEASE:
+                self.call(self.notify, 'silent')
+            if now-quiet > RELEASE and not self.ready:
                 self._release()
         self._release()

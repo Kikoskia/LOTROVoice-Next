@@ -27,6 +27,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
       - name: Set up like a first start and read drawn quests end to end
         run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
           & ".\Start LOTRO Voice.cmd" --check
           if ($LASTEXITCODE -ne 0) { throw "Windows test failed with code $LASTEXITCODE" }
           if ((Get-ChildItem auditions -Filter *.wav).Count -ne 4) { throw 'Missing audio' }
@@ -64,7 +65,7 @@ jobs:
             'app.py','core.py','watcher.py','narration.py','player.py','hotkeys.py','controls.py','screen.py','vision.py','quest_panel.py','quest_index.py',
             'dialogue.py','performance.py','direction.py','ensemble.py','voice.py','live_audio.py','health.py','runtime_state.py',
             'studio.py','studio_setup.py','studio_benchmark.py','live_benchmark.py','acting_assets.py','acting_worker.py',
-            'scenes.py','gallery.py','listening.html','smoke.py') + (Get-ChildItem test_*.py -Name)
+            'scenes.py','gallery.py','listening.html','smoke.py','stage.py','fake_game.py') + (Get-ChildItem test_*.py -Name)
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'

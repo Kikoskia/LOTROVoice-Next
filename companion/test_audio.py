@@ -18,6 +18,8 @@ from live_audio import Stream
 from narration import Narrator, Request
 from performance import direct, speakable
 from player import BLOCK, RATE, Clip, Player
+import voice
+from voice import Shelf, write_pcm
 
 
 def tone(seconds, level=8000):
@@ -83,13 +85,43 @@ class PlayerTests(unittest.TestCase):
         self.player.pause(False)
         self.assertTrue(np.any(self.run_blocks(5)))
 
-    def test_new_dialogue_lets_the_sentence_finish(self):
+    def test_new_dialogue_waits_for_a_breath(self):
+        # A short rest of a sentence is always heard.
         self.player.add(Clip(tone(.5)))
         self.player.add(Clip(tone(.5)))
         self.run_blocks(5)
         self.player.finish_line()
         x = self.run_blocks(40)
         self.assertEqual(round(np.count_nonzero(np.abs(x) > 50)/RATE, 1), .4)
+        # A long one ends at the next pause, and never in the middle of a sound.
+        self.player.add(Clip(tone(1)+bytes(2*RATE//4)+tone(5)))
+        self.run_blocks(15+6)
+        self.player.finish_line()
+        self.player.add(Clip(tone(.3)))
+        x = self.run_blocks(90)
+        sound = np.abs(x) > 50
+        self.assertAlmostEqual(np.flatnonzero(np.diff(np.flatnonzero(sound)) > 1000)[0]/RATE, .58, delta=.03)
+        self.assertAlmostEqual(np.count_nonzero(sound)/RATE, .88, delta=.05)
+        self.assertFalse(self.player.busy)
+
+    def test_a_sentence_without_any_breath_fades(self):
+        steady = self.jump(np.frombuffer(tone(.2), '<i2').astype(float))
+        self.player.add(Clip(tone(9)))
+        self.run_blocks(5)
+        self.player.finish_line()
+        x = self.run_blocks(160)
+        self.assertLess(np.flatnonzero(np.abs(x) > 50)[-1]/RATE, 1.2)
+        self.assertLess(self.jump(x), steady*1.15)
+
+    def test_new_dialogue_ends_a_pause(self):
+        self.player.add(Clip(tone(2)))
+        self.run_blocks(5)
+        self.player.pause(True)
+        self.run_blocks(8)
+        self.player.finish_line()
+        self.player.add(Clip(tone(.2)))
+        self.assertTrue(np.any(self.run_blocks(20)))
+        self.assertFalse(self.player.busy)
 
     def test_slow_stream_waits_for_a_reserve(self):
         stream = Stream()
@@ -131,22 +163,116 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(len(opened), 2)
         self.assertEqual(np.count_nonzero(x), np.count_nonzero(np.frombuffer(clip, '<i2')))
 
+    def play(self, sink, **options):
+        player = Player(sink, **options)
+        player.volume = 100
+        self.addCleanup(player.close)
+        player.start()
+        return player
+
+    def test_headphones_plugged_in_mid_sentence(self):
+        """Blocks that the old device still held are played by the new one."""
+        heard, opened = io.BytesIO(), []
+        class Sink:
+            depth = 11
+            def __init__(self):
+                opened.append(self)
+                self.held, self.stale = [], False
+            def write(self, data):
+                self.held.append(data)
+                while len(self.held) > self.depth:
+                    heard.write(self.held.pop(0))
+                time.sleep(.002)
+            def moved(self):
+                return self.stale
+            def close(self):
+                left, self.held = self.held, []
+                return left
+        clock = [0.]
+        def now():
+            clock[0] += .01
+            return clock[0]
+        player = self.play(Sink, clock=now)
+        clip = tone(1.5)
+        player.add(Clip(clip))
+        self.assertTrue(wait(lambda: len(heard.getvalue()) > 20000))
+        opened[0].stale = True
+        self.assertTrue(wait(lambda: len(opened) == 2 and not player.busy))
+        for block in opened[1].held:
+            heard.write(block)
+        x = np.frombuffer(heard.getvalue(), '<i2')
+        self.assertEqual(np.count_nonzero(x), np.count_nonzero(np.frombuffer(clip, '<i2')))
+
+    def test_ready_means_running_with_almost_nothing_queued(self):
+        sizes, writes = [], []
+        class Sink:
+            depth = 11
+            def write(self, data):
+                sizes.append(self.depth)
+                writes.append(any(data))
+                time.sleep(.002)
+            def close(self):
+                pass
+        player = self.play(Sink)
+        player.keep_ready(True)
+        self.assertTrue(wait(lambda: len(writes) > 12))
+        self.assertEqual(sizes[-1], 2)
+        before = len(writes)
+        player.add(Clip(tone(.5)))
+        self.assertTrue(wait(lambda: True in writes))
+        self.assertLessEqual(writes.index(True)-before, 2)
+        self.assertEqual(sizes[writes.index(True)], 11)
+
+    def test_speech_without_a_device_is_dropped_in_time(self):
+        told = []
+        def broken():
+            raise OSError('no device')
+        clock = [0.]
+        def now():
+            clock[0] += .5
+            return clock[0]
+        player = Player(broken, lambda *e: told.append(e[0]), now)
+        self.addCleanup(player.close)
+        player.add(Clip(tone(1)))
+        with patch.object(player.wake, 'wait', lambda *_: time.sleep(.001)):
+            player.start()
+            self.assertTrue(wait(lambda: 'silent' in told))
+        self.assertEqual(told.count('audio_error'), 1)
+        self.assertFalse(player.busy)
+
+    def test_a_failing_listener_does_not_end_playback(self):
+        heard = []
+        class Sink:
+            def write(self, data):
+                heard.append(any(data))
+            def close(self):
+                pass
+        def bad(*_):
+            raise RuntimeError('window is gone')
+        player = Player(Sink, bad)
+        self.addCleanup(player.close)
+        with patch.object(sys, 'excepthook'):
+            player.start()
+            player.add(Clip(tone(.1), on_start=bad))
+            self.assertTrue(wait(lambda: not player.busy and heard))
+            heard.clear()
+            player.add(Clip(tone(.1)))
+            self.assertTrue(wait(lambda: any(heard)))
+
 
 class Engine:
     """Instant speech. Each character lasts 20 ms."""
     def __init__(self, folder):
         self.folder, self.made, self.hold = folder, [], threading.Event()
+        self.voices = []
+        self.shelf = Shelf(folder)
         self.hold.set()
 
-    def make(self, text, *_):
+    def speech(self, text, sid=0, *_):
         self.hold.wait(3)
-        path = self.folder/f'{len(self.made)}.wav'
         self.made.append(text)
-        import wave
-        with wave.open(str(path), 'wb') as f:
-            f.setparams((1, 2, RATE, 0, 'NONE', ''))
-            f.writeframes(b'\1\1'*(BLOCK*len(text)))
-        return path
+        self.voices.append(sid)
+        return b'\1\1'*(BLOCK*len(text))
 
 
 class NarratorTests(unittest.TestCase):
@@ -213,7 +339,7 @@ class NarratorTests(unittest.TestCase):
 
     def test_standard_voice_covers_for_the_gpu(self):
         role = dict(actor='Ryan', role='Any', mode='Follow dialogue', note='', colour='Original')
-        loading = Mock(ready=False, cached=lambda _: False)
+        loading = Mock(ready=False, shelved=lambda _: None)
         self.narrator(loading).say(Request('The road is clear.', role=role))
         self.assertTrue(wait(lambda: self.engine.made == ['The road is clear.']))
         loading.make.assert_not_called()
@@ -221,7 +347,7 @@ class NarratorTests(unittest.TestCase):
         def broken(job, cancelled, live):
             raise RuntimeError('GPU memory')
         self.player.stop()
-        failing = Mock(ready=True, cached=lambda _: False, make=broken)
+        failing = Mock(ready=True, shelved=lambda _: None, make=broken)
         self.narrator(failing).say(Request('Run! Get to the bridge.', role=role))
         self.assertTrue(wait(lambda: len(self.engine.made) > 1))
         self.assertIn(('studio_error', 'GPU memory'), self.events)
@@ -232,6 +358,97 @@ class NarratorTests(unittest.TestCase):
         n.prepare(Request('The gate is open. Come inside.'))
         self.assertTrue(wait(lambda: self.engine.made == ['The gate is open.']))
         self.assertFalse(self.player.busy)
+
+    def test_predicted_lines_are_made_in_quiet_moments_only(self):
+        n = self.narrator()
+        ahead = 'The pass is open again after the long winter storms. You may cross it now.'
+        n.say(Request('One moment.'))
+        self.assertTrue(wait(lambda: self.clips()))
+        n.foresee([Request(ahead)])
+        time.sleep(.4)
+        self.assertEqual(self.engine.made, ['One moment.'])     # Something is waiting to be heard.
+        self.player.stop()
+        self.assertTrue(wait(lambda: len(self.engine.made) > 1))
+        time.sleep(.1)
+        self.assertEqual(' '.join(self.engine.made[1:]), ahead)
+        self.assertFalse(self.player.busy)
+        # A line that is really needed goes first.
+        self.engine.hold.clear()
+        n.foresee([Request(f'Guess number {i} is a fairly long sentence.') for i in range(5)])
+        self.assertTrue(wait(lambda: len(n.later) == 4))
+        n.say(Request('Now!'))
+        self.engine.hold.set()
+        self.assertTrue(wait(lambda: 'Now!' in self.engine.made))
+        self.assertLessEqual(self.engine.made.index('Now!'), 4)     # After one guess that was under way.
+
+    def test_an_exception_in_a_listener_is_survived(self):
+        n = Narrator(self.engine, self.player, Mock(side_effect=RuntimeError('window is gone')))
+        self.addCleanup(n.close)
+        with patch.object(sys, 'excepthook'):
+            n.say(Request('The first.'))
+            self.assertTrue(wait(lambda: not n.working and self.clips()))
+            n.say(Request('The second.'))
+            self.assertTrue(wait(lambda: 'The second.' in self.engine.made))
+
+
+class ShelfTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def test_answers_at_once_and_writes_later(self):
+        shelf = Shelf(self.folder)
+        started, slow = threading.Event(), threading.Event()
+        with patch('voice.write_pcm', lambda path, pcm: (started.set(), slow.wait(2), write_pcm(path, pcm))):
+            shelf.put('a', b'\1\0'*50)
+            self.assertTrue(started.wait(1))
+            self.assertEqual(shelf.get('a'), b'\1\0'*50)        # The disk is still busy.
+            slow.set()
+            shelf.flush()
+        self.assertEqual(Shelf(self.folder).get('a'), b'\1\0'*50)
+        shelf.path('a').write_bytes(b'RIFF')
+        self.assertIsNone(Shelf(self.folder).get('a'))
+
+    def test_stays_within_its_room(self):
+        shelf = Shelf(self.folder)
+        shelf.ROOM = 1000
+        for i in range(9):
+            shelf.put(str(i), bytes([i+1])*300)
+        self.assertLessEqual(shelf.size, 1000)
+        shelf.flush()
+        self.assertEqual(shelf.get('0'), b'\1'*300)     # Back from disk.
+        shelf.trim(1400)
+        self.assertLessEqual(sum(p.stat().st_size for p in self.folder.glob('*.wav')), 1400)
+
+
+class DownloadTests(unittest.TestCase):
+    def test_an_interrupted_download_continues(self):
+        data, asked = bytes(range(256))*9000, []
+        class Reply:
+            def __init__(self, start):
+                self.status, self.at, self.stop = 206 if start else 200, start, start+900_000
+                self.headers = {'Content-Length': str(len(data)-start)}
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                pass
+            def read(self, n):
+                if self.at >= self.stop:
+                    raise ConnectionResetError('lost')
+                block = data[self.at:min(self.at+300_000, self.stop)]
+                self.at += len(block)
+                return block
+        def open_url(request, timeout):
+            start = int(request.headers.get('Range', 'bytes=0-')[6:-1])
+            asked.append(start)
+            return Reply(start)
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)/'voices.part'
+            with patch('voice.urllib.request.urlopen', open_url), patch('voice.sleep'):
+                voice.download('https://example.invalid', target, 10**7, lambda _: None)
+            self.assertEqual(target.read_bytes(), data)
+        self.assertEqual(asked, [0, 900_000, 1_800_000])
 
 
 class Delivery(unittest.TestCase):
@@ -264,6 +481,14 @@ class Delivery(unittest.TestCase):
         self.assertEqual(speakable(line.text), 'Hush, They are listening.')
         self.assertEqual(speakable('The road is clear'), 'The road is clear.')
         self.assertEqual(speakable('The road,'), 'The road,')
+
+    def test_spelling_of_marks_changes_nothing(self):
+        curly, plain = '‘Don’t go…’', "'Don't go...'"
+        self.assertEqual(speakable(curly), speakable(plain))
+        self.assertEqual(speakable(plain), "Don't go...")
+        self.assertEqual(speakable("'Tis late."), "'Tis late.")
+        a, b = (next(direct(t+' And then we left.')) for t in (curly, plain))
+        self.assertEqual(a[1:], b[1:])
 
 
 WORKER = '''
@@ -308,7 +533,7 @@ class WorkerTests(unittest.TestCase):
         def spawn(command, **options):
             self.spawned.append(command)
             return popen([sys.executable, '-u', str(script), 'model', '--fast'], **options)
-        engine = type('Engine', (), dict(root=root, cache=root/'audio'))()
+        engine = type('Engine', (), dict(root=root, cache=root/'audio', shelf=Shelf(root/'audio')))()
         for target, value in (('accelerated', lambda _: True), ('studio_python', lambda _: sys.executable)):
             p = patch.object(studio, target, value)
             p.start()

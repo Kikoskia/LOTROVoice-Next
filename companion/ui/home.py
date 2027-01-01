@@ -14,6 +14,7 @@ class Words(QTextEdit):
     """The dialogue, with the sentence being spoken picked out."""
     def __init__(self):
         super().__init__()
+        self.showing = None
         self.setReadOnly(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setFont(theme.serif(19))
@@ -29,8 +30,11 @@ class Words(QTextEdit):
         self.setFixedHeight(round(max(54, min(size.height()+4, 300))))
 
     def show_text(self, text, span=None):
-        if self.toPlainText() != text:
+        if (text, span) == self.showing:
+            return      # Leaves a selection and the scroll position alone.
+        if not self.showing or self.showing[0] != text:
             self.setPlainText(text)
+        self.showing = text, span
         cursor = QTextCursor(self.document())
         cursor.select(QTextCursor.SelectionType.Document)
         form = QTextCharFormat()
@@ -138,7 +142,7 @@ class Home(QWidget):
         self.offer.setVisible(self.core.studio_state() == 'available' and self.core.voices_ready
                               and not self.core.prefs.get('offer_hidden'))
         self.sample.setEnabled(self.core.voices_ready)
-        if not self.core.current:
+        if not self.core.current and not self.core.narrator.busy:
             self.idle()
 
     def line(self, request, span):

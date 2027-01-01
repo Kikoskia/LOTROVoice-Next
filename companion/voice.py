@@ -1,18 +1,24 @@
 """Local speech and bounded, content-addressed audio cache."""
-import os
+from collections import OrderedDict
+from contextlib import suppress
 import hashlib
-import tempfile
-import tarfile
-import wave
-import urllib.request
+import os
 from pathlib import Path
-from time import perf_counter
+import queue
+import tarfile
+import tempfile
+import threading
+from time import perf_counter, sleep, time
+import urllib.error
+import urllib.request
+import wave
+
+from ensemble import NAMES, PAIRS, HOUSE
 
 PACK = 'kokoro-multi-lang-v1_0'
 URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/' + PACK + '.tar.bz2'
 # sherpa-onnx tts-models release asset 946910198, published 2026-12-26.
 DIGEST = '554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c'
-from ensemble import NAMES, PAIRS, HOUSE
 
 # The model expects its original number of rows. The 28 English voices always
 # occupy the first rows. The spare rows hold blends, chosen once at start so
@@ -111,25 +117,51 @@ def installed(root):
     return all((root / PACK / p).is_file() for p in REQUIRED)
 
 
+def download(url, target, limit, report, attempts=5):
+    """Fetch a large file. Interruptions continue where they stopped, even in a later session."""
+    for attempt in range(attempts):
+        have = target.stat().st_size if target.exists() else 0
+        request = urllib.request.Request(url, headers={'Range': f'bytes={have}-'} if have else {})
+        try:
+            with urllib.request.urlopen(request, timeout=45) as inp:
+                if have and inp.status != 206:
+                    have = 0
+                total = have+int(inp.headers.get('Content-Length') or 350_000_000)
+                with target.open('ab' if have else 'wb') as out:
+                    while block := inp.read(1 << 20):
+                        out.write(block)
+                        have += len(block)
+                        if have > limit:
+                            raise ValueError('Unexpected model size')
+                        report(have/total)
+            if have >= total:
+                return
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416:     # Nothing is left to fetch.
+                return
+            if attempt == attempts-1:
+                raise
+        except OSError as exc:
+            if attempt == attempts-1 or getattr(exc, 'errno', None) == 28:
+                raise
+        sleep(min(8, 1.5*2**attempt))
+    raise OSError('urlopen: the connection ended early')
+
+
 def install(root, report=lambda text, fraction=None: None):
     if installed(root):
         return
     root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root) as d:
+    archive = root/'voices.part'
+    download(URL, archive, 400_000_000, lambda fraction: report('Downloading voices', fraction))
+    report('Checking and unpacking voices', None)
+    with archive.open('rb') as f:
+        digest = hashlib.file_digest(f, 'sha256').hexdigest()
+    if digest != DIGEST:
+        archive.unlink()
+        raise ValueError('Model checksum mismatch. Check for a newer release.')
+    with tempfile.TemporaryDirectory(dir=root, prefix='unfinished-', ignore_cleanup_errors=True) as d:
         tmp = Path(d)
-        archive = tmp / 'model.tar.bz2'
-        h = hashlib.sha256()
-        with urllib.request.urlopen(URL, timeout=60) as inp, archive.open('wb') as out:
-            total = int(inp.headers.get('Content-Length') or 350_000_000)
-            while block := inp.read(1024 * 1024):
-                h.update(block)
-                out.write(block)
-                if out.tell() > 400_000_000:
-                    raise ValueError('Unexpected model size')
-                report('Downloading voices', out.tell()/total)
-        if h.hexdigest() != DIGEST:
-            raise ValueError('Model checksum mismatch. Check for a newer release.')
-        report('Unpacking voices', None)
         with tarfile.open(archive) as tar:
             for m in tar:
                 if m.isfile() and m.name.startswith(PACK + '/'):
@@ -139,6 +171,7 @@ def install(root, report=lambda text, fraction=None: None):
         if (root / PACK).exists():
             (root / PACK).rename(Path(tempfile.mkdtemp(dir=root, prefix='damaged-model-')) / PACK)
         (tmp / PACK).rename(root / PACK)
+    archive.unlink(missing_ok=True)
 
 
 def cached_pcm(path, minimum=1):
@@ -161,20 +194,139 @@ def cached_pcm(path, minimum=1):
 
 def threads():
     """Use enough cores to stay ahead of playback and leave the rest to the game."""
-    return max(2, min(6, (os.cpu_count() or 4)//2+1))
+    return max(2, min(8, (os.cpu_count() or 4)//2+1))
+
+
+def read_pcm(path):
+    """The samples of a cached line, or None when the file is missing or damaged."""
+    try:
+        with wave.open(str(path), 'rb') as w:
+            count = w.getnframes()
+            if w.getparams()[:3] != (1, 2, 24000) or not count:
+                return None
+            pcm = w.readframes(count)
+            return pcm if len(pcm) == 2*count else None
+    except (OSError, EOFError, wave.Error, ValueError, OverflowError):
+        return None
+
+
+def write_pcm(path, pcm):
+    fd, temp = tempfile.mkstemp(dir=path.parent, suffix='.part')
+    os.close(fd)
+    try:
+        with wave.open(temp, 'wb') as w:
+            w.setparams((1, 2, 24000, 0, 'NONE', ''))
+            w.writeframes(pcm)
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+class Shelf:
+    """Finished speech: the latest in memory, everything on disk.
+
+    Files are written, renewed and cleared away by a thread of its own, so that
+    neither a slow disk nor a virus scanner ever holds up a sentence.
+    """
+    ROOM = 64*1024**2
+    DISK = 512*1024**2
+
+    def __init__(self, folder):
+        self.folder = folder
+        folder.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.Lock()
+        self.held = OrderedDict()
+        self.size = 0
+        self.writes = 0
+        self.work = queue.SimpleQueue()
+        self.thread = None
+
+    def path(self, key):
+        return self.folder/(key+'.wav')
+
+    def get(self, key):
+        with self.lock:
+            if key in self.held:
+                self.held.move_to_end(key)
+                return self.held[key]
+        pcm = read_pcm(self.path(key))
+        if pcm:
+            self.hold(key, pcm)
+            self.later(self.renew, key)
+        return pcm
+
+    def has(self, key):
+        return key in self.held or self.path(key).is_file()
+
+    def hold(self, key, pcm):
+        with self.lock:
+            self.size += len(pcm)-len(self.held.pop(key, b''))
+            self.held[key] = pcm
+            while self.size > self.ROOM and len(self.held) > 1:
+                self.size -= len(self.held.popitem(last=False)[1])
+
+    def put(self, key, pcm):
+        self.hold(key, pcm)
+        self.later(self.store, key, pcm)
+
+    def later(self, task, *values):
+        self.work.put((task, values))
+        with self.lock:
+            if self.thread is None:
+                self.thread = threading.Thread(target=self.run, name='shelf', daemon=True)
+                self.thread.start()
+
+    def run(self):
+        while True:
+            task, values = self.work.get()
+            with suppress(OSError):
+                task(*values)
+
+    def flush(self, timeout=5):
+        """Wait until everything handed over so far is on disk."""
+        done = threading.Event()
+        self.later(done.set)
+        done.wait(timeout)
+
+    def renew(self, key):
+        os.utime(self.path(key))
+
+    def store(self, key, pcm):
+        write_pcm(self.path(key), pcm)
+        self.writes += 1
+        if self.writes % 64 == 0:
+            self.trim()
+
+    def trim(self, limit=None):
+        """Oldest first, until the folder fits. Unfinished files of a crash go as well."""
+        limit = self.DISK if limit is None else limit
+        files = []
+        for p in self.folder.glob('*'):
+            with suppress(OSError):
+                st = p.stat()
+                if p.suffix == '.part' and time()-st.st_mtime > 3600:
+                    p.unlink()
+                elif p.suffix == '.wav':
+                    files.append((st.st_mtime_ns, p, st.st_size))
+        size = sum(n for *_, n in files)
+        for _, p, n in sorted(files):
+            if size <= limit:
+                break
+            with suppress(OSError):
+                p.unlink()
+                size -= n
 
 
 class Engine:
-    """Owned by one synthesis thread. Opens the model once and keeps it open."""
+    """Opens the model once and keeps it open. Synthesis belongs to one thread."""
     def __init__(self, root):
         self.root = root
         self.tts = None
         self.blends = []
         self.wanted = []
-        self.writes = 0
         self.cost = .45   # Seconds of work per second of speech, updated as we go.
-        self.cache = root / 'audio'
-        self.cache.mkdir(parents=True, exist_ok=True)
+        self.cache = root/'audio'
+        self.shelf = Shelf(self.cache)
 
     def load(self, sid=0):
         import sherpa_onnx as so
@@ -186,7 +338,7 @@ class Engine:
         wanted = [sid]+self.wanted if sid >= BASE else self.wanted
         blends = choose_blends(wanted, table_rows(folder)-BASE)
         self.tts = None
-        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+        with tempfile.TemporaryDirectory(dir=self.root, prefix='unfinished-', ignore_cleanup_errors=True) as tmp:
             data = Path(tmp) / 'voices.bin'
             render_table(folder, blends, data)
             model = so.OfflineTtsKokoroModelConfig(
@@ -212,53 +364,41 @@ class Engine:
         if not self.ready():
             self.load()
             self.tts.generate('Ready.', sid=26, speed=1.)
-        self.trim()
+        self.shelf.later(self.shelf.trim)
 
-    def make(self, text, sid, speed=1.0, level=0., gap=0, pitch=0.):
-        """Return the cached WAV for one line, rendering it first if needed."""
+    @staticmethod
+    def key(text, sid, speed=1., level=0., gap=0, pitch=0.):
+        return hashlib.sha256(f'{DIGEST}|6|{level}|{gap}|{pitch}|{sid}|{speed}|{text}'.encode()).hexdigest()
+
+    def has(self, *line):
+        """True when speech() would answer at once."""
+        return self.shelf.has(self.key(*line))
+
+    def speech(self, text, sid, speed=1., level=0., gap=0, pitch=0.):
+        """16-bit samples of one line, from the shelf or freshly made."""
         if not text.strip() or not 0 <= sid < len(NAMES) or not .6 <= speed <= 1.6 or abs(pitch) > 6:
             raise ValueError('Check the voice, speed and text.')
-        key = hashlib.sha256(f'{DIGEST}|5|{level}|{gap}|{pitch}|{sid}|{speed}|{text}'.encode()).hexdigest()
-        path = self.cache / (key + '.wav')
-        if cached_pcm(path):
-            return path
+        key = self.key(text, sid, speed, level, gap, pitch)
+        pcm = self.shelf.get(key)
+        if pcm:
+            return pcm
         if not self.ready(sid):
             self.load(sid)
         start = perf_counter()
         a = self.tts.generate(text, sid=self.row(sid), speed=speed/2**(pitch/12))
         samples = master(shift(a.samples, pitch), a.sample_rate, 10**(level/20), gap)
         self.cost = .7*self.cost + .3*(perf_counter()-start)/max(.3, len(samples)/a.sample_rate)
-        fd, temp = tempfile.mkstemp(dir=self.cache, suffix='.part')
-        os.close(fd)
-        try:
-            with wave.open(temp, 'wb') as w:
-                w.setparams((1, 2, a.sample_rate, 0, 'NONE', ''))
-                w.writeframes((samples * 32767).astype('<i2').tobytes())
-            os.replace(temp, path)
-        finally:
-            Path(temp).unlink(missing_ok=True)
-        self.writes += 1
-        if self.writes % 64 == 0:
-            self.trim()
-        return path
+        pcm = (samples*32767).astype('<i2').tobytes()
+        self.shelf.put(key, pcm)
+        return pcm
 
-    def trim(self, limit=512 * 1024**2):
-        files = []
-        for p in self.cache.glob('*.wav'):
-            try:
-                st = p.stat()
-                files.append((st.st_mtime_ns, p, st.st_size))
-            except OSError:
-                pass
-        size = sum(f[2] for f in files)
-        for _, p, n in sorted(files):
-            if size <= limit:
-                break
-            try:
-                p.unlink()
-                size -= n
-            except OSError:
-                pass
+    def make(self, text, sid, speed=1., level=0., gap=0, pitch=0.):
+        """The same as a WAV file, for tools that want one."""
+        path = self.shelf.path(self.key(text, sid, speed, level, gap, pitch))
+        pcm = self.speech(text, sid, speed, level, gap, pitch)
+        if not cached_pcm(path):
+            write_pcm(path, pcm)
+        return path
 
 
 def audition(root, dest):

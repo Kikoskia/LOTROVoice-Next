@@ -32,7 +32,7 @@ class Interface(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.core, self.window = self.app.build(pathlib.Path(self.folder.name), Sink)
         self.core.voices_ready = True
-        self.core.engine.make = self.make
+        self.core.engine.speech = self.speech
         self.made = []
         self.core.player.start()
         self.window.show()
@@ -47,14 +47,9 @@ class Interface(unittest.TestCase):
         self.pump(.02)
         self.folder.cleanup()
 
-    def make(self, text, sid, *_):
-        import wave
+    def speech(self, text, sid, *_):
         self.made.append((text, sid))
-        path = pathlib.Path(self.folder.name)/f'{len(self.made)}.wav'
-        with wave.open(str(path), 'wb') as w:
-            w.setparams((1, 2, 24000, 0, 'NONE', ''))
-            w.writeframes(b'\x10\x00'*12000)
-        return path
+        return b'\x10\x00'*12000
 
     def pump(self, seconds=.1, until=lambda: False):
         end = time.monotonic()+seconds
@@ -67,7 +62,8 @@ class Interface(unittest.TestCase):
         home = self.window.home
         self.qt.processEvents()
         self.assertEqual(home.words.toPlainText(), 'Well met. The road is long.')     # Before any sound.
-        self.pump(3, lambda: home.name.text() == 'Halbarad')
+        self.pump(3, lambda: self.core.current)
+        self.pump(.05)
         self.assertEqual(home.name.text(), 'Halbarad')
         self.assertEqual(home.words.toPlainText(), 'Well met. The road is long.')
         self.assertEqual(self.window.bar.name.full, 'Halbarad')

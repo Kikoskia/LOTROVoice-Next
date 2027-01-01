@@ -5,12 +5,14 @@ import unittest
 from unittest.mock import Mock
 
 import controls
+import quest_index
 import quest_panel
 import vision
 from test_learning import box
 try:
     import numpy
     from PIL import Image, ImageDraw
+    from stage import pixels
 except ImportError:
     Image = None
 
@@ -25,7 +27,7 @@ class Panels(unittest.TestCase):
 
     def extract(self,*rows):
         boxes = [box(row,20,20+25*i) for i,row in enumerate(rows)]
-        return quest_panel.extract(boxes,self.size,self.panel,(1040,850))[0]
+        return quest_panel.extract(boxes,self.size,self.panel)[0]
 
     def test_small_reminder(self):
         for line in ['Come!', 'Hurry home.', 'Look to the hills!']:
@@ -73,10 +75,9 @@ class Panels(unittest.TestCase):
         self.assertIsNone(vision.detect(q+[box('Email address',5,5)],self.size))
 
     def test_index_without_objectives(self):
-        lookup = Mock(return_value=('The road is safe.','Finch'))
-        s,_ = quest_panel.extract([box('The road is safe.',25,25)],self.size,
-                                   self.panel,(1040,850),True,'',lookup)
-        self.assertEqual(s.npc,'Finch')
+        lookup = Mock(return_value=quest_index.Hit('The road is safe.','Finch',7))
+        s,_ = quest_panel.extract([box('The road is safe.',125,125)],self.size,self.panel,'',lookup)
+        self.assertEqual((s.npc,s.line),('Finch',7))
         lookup.assert_called_once()
 
     @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
@@ -92,14 +93,14 @@ class Panels(unittest.TestCase):
             rect(76,124,1040,126,'#343434')
             for x in (716,728):
                 rect(x,126,x+1,762,'#343434')
-            self.assertIsNone(quest_panel.locate(pic))
+            self.assertIsNone(quest_panel.locate(pixels(pic)))
             rect(516,774,604,786,'#1717aa')
-            panel = quest_panel.locate(pic)
+            panel = quest_panel.locate(pixels(pic))
             self.assertIsNotNone(panel)
             self.assertLess(panel.body[2],dx+716)
             self.assertFalse(panel.covered)
             rect(300,402,810,420,'#1717aa')
-            self.assertTrue(quest_panel.locate(pic).covered)
+            self.assertTrue(quest_panel.locate(pixels(pic)).covered)
 
     @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
     def test_color_rows(self):
@@ -107,10 +108,52 @@ class Panels(unittest.TestCase):
         draw = ImageDraw.Draw(img)
         for y,color in enumerate(('white','yellow','cyan','lime')):
             draw.rectangle((125,120+30*y,420,134+30*y),fill=color)
-        page = quest_panel.prepare(img,self.panel)
-        self.assertLess(page.getpixel((100,48))[0],40)
-        for y in (108,168,228):
-            self.assertEqual(page.getpixel((100,y))[0],255)
+        l,t,r,b = self.panel.body
+        page = quest_panel.prepare(pixels(img)[t:b,l:r])
+        written = page.ink.any(axis=1)
+        self.assertTrue(written[22:33].all())       # White is dialogue.
+        self.assertFalse(written[45:].any())        # Coloured rows are instructions.
+        # Places on the page lead back to the window.
+        where = page.box(self.panel.body,('x',12,12,12+round(296*page.scale),12+round(15*page.scale)))
+        for a,e in zip(where[1:],(122,117,418,132)):
+            self.assertAlmostEqual(a,e,delta=1.5)
+
+    @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
+    def test_blue_scenery_and_sizes(self):
+        import stage
+        for kind in ('plain','sky','moving'):
+            for zoom,at in ((1.,(60,70)),(.8,(500,130)),(1.25,(300,20))):
+                pic = stage.scenery((1920,1080),kind)
+                self.assertIsNone(quest_panel.locate(pixels(pic)),kind)
+                stage.quest(pic,'We should take the long road home.',at,zoom)
+                whole = pixels(pic)
+                panel = quest_panel.locate(whole)
+                self.assertIsNotNone(panel,(kind,zoom))
+                self.assertAlmostEqual(panel.outer[0],at[0],delta=5)
+                # The same window in a picture of just its surroundings.
+                l,t,r,b = panel.outer
+                l,t,r,b = max(0,l-24),max(0,t-24),min(1920,r+24),min(1080,b+24)
+                near = quest_panel.locate(whole[t:b,l:r]).moved(l,t)
+                self.assertTrue(all(abs(m-n)<4 for m,n in zip(near.body,panel.body)),(near.body,panel.body))
+
+    @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
+    def test_pages_tell_cover_from_change(self):
+        import stage
+        def page(text,cover=None,**options):
+            pic = stage.scenery((1600,1000))
+            stage.quest(pic,text,**options)
+            if cover:
+                stage.tooltip(pic,*cover)
+            l,t,r,b = quest_panel.locate(pixels(pic)).body
+            return quest_panel.prepare(pixels(pic)[t:b,l:r])
+        text = 'We should take the long road home. '*9
+        first = page(text)
+        self.assertTrue(first.same(page(text)))
+        covered = page(text,(300,230,640,420))
+        self.assertFalse(covered.same(first))
+        self.assertTrue(covered.altered(first))
+        for other in (page('Another day has come and we must be on our way. '*6),page(text,skip=2),page(text+'And so we did. '*9)):
+            self.assertFalse(other.altered(first))
 
 
 class Input(unittest.TestCase):

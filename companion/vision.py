@@ -1,4 +1,4 @@
-"""English quest panel detection. No image, text or speaker goes into the layout store."""
+"""Finds dialogue among words on screen. No image, text or speaker goes into the layout store."""
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from statistics import median
@@ -36,6 +36,7 @@ class Scene:
     category: str
     layout: dict
     source: str = ''
+    line: int = 0       # Its place in the quest library, or 0.
 
 
 def rows(boxes):
@@ -75,7 +76,7 @@ def prose(s):
                 w.islower() and len(w) > 2 for w in s.split()[1:])))
 
 
-def detect(boxes, size, reference=None, target='', lookup=None):
+def detect(boxes, size, target='', lookup=None):
     width, height = size
     lines = rows(boxes)
     if not lines or any(PRIVATE.search(a.text) or re.match(r'^(knowledgebase|contact support|my tickets|report a bug)$',a.text,re.I) for a in lines):
@@ -159,8 +160,8 @@ def detect(boxes, size, reference=None, target='', lookup=None):
                     aspect=round(width*100/height))
     if candidates:
         _,group,flags,text,name,nearby,side = max(candidates, key=lambda c:c[0])
-        fixed, speaker = (lookup or quest_index.match)(reference, text) if reference and (any(flags) or target) else (text, '')
-        speaker = speaker_name(speaker)
+        hit = lookup(text) if lookup and (any(flags) or target) else quest_index.Hit(text)
+        speaker = speaker_name(hit.npc)
         side_on, level, button, pair, named = flags
         strong = (side_on and (button or level) or button and level
                   or named and button and len(group)>1)
@@ -171,8 +172,8 @@ def detect(boxes, size, reference=None, target='', lookup=None):
                     and re.match(r"""^[‘’'“"]""",text) and re.search(r"""[.!?][‘’'”"]?$""",text)):
                 # A quote alone permits correction, never automatic approval.
                 source = 'quotation'
-            return Scene(fixed, speaker or name or speaker_name(target),
-                         'quest' if speaker or strong else 'uncertain',shape,source)
+            return Scene(hit.text, speaker or name or speaker_name(target),
+                         'quest' if speaker or strong else 'uncertain',shape,source,hit.line)
     if blocked:
         a = blocked[0]
         group = [v for v in lines if abs(v.x-a.x)<12*h and abs(v.y-a.y)<18*h]
@@ -214,15 +215,23 @@ def valid_item(item):
     return True
 
 
-def continuation(before,scene):
-    """Remove only a clear, long word-for-word overlap on the same NPC's scroll."""
-    if not before or not scene.npc or before.npc!=scene.npc:
-        return scene.text
-    a,b = before.text.split(),scene.text.split()
-    for overlap in range(min(len(a),len(b)),7,-1):
-        if a[-overlap:]==b[:overlap]:
-            return ' '.join(b[overlap:])
-    return scene.text
+def continuation(before, text):
+    """The part of a scrolled or grown page that has not been read yet."""
+    a, b = (t.split() for t in (before, text))
+    x, y = ([''.join(quest_index.words(w)) for w in t] for t in (a, b))
+    for drop in range(3):       # The last words of a page are often cut in half.
+        head = x[:len(x)-drop]
+        for overlap in range(min(len(head), len(y)), 7, -1):
+            odd = []
+            for pair in zip(head[-overlap:], y):
+                if pair[0] != pair[1]:
+                    odd.append(pair)
+                    if len(odd) > max(1, overlap//10):
+                        break
+            else:       # A misread letter here and there does not count.
+                if all(SequenceMatcher(None, *pair, autojunk=False).ratio() >= .6 for pair in odd):
+                    return ' '.join(b[overlap:])
+    return text
 
 
 class Memory:
@@ -313,33 +322,86 @@ def near(a,b):
     return changes<=max(1,len(a)//10)
 
 
-def echoes(text,other):
-    """The same passage again, whatever the speaker was taken to be."""
-    return bool(text and other) and near(quest_index.words(text),quest_index.words(other))
+def echoes(text, other):
+    """The same passage again, or a piece of it, whatever the speaker was taken to be."""
+    if not text or not other:
+        return False
+    a, b = quest_index.words(text), quest_index.words(other)
+    bag = set(a)
+    if len(bag & set(b)) < .6*len(bag):
+        return False
+    return near(a, b) or len(a) >= 5 and ' '+' '.join(a)+' ' in ' '+' '.join(b)+' '
 
 
-class Stable:
+class Heard:
+    """What was read lately, so that nothing is said twice.
+
+    A passage counts as known until it has been out of sight for a while. Hovering
+    over a reward or glancing at another window must not start it again.
+    """
+    KEEP = 30
+
     def __init__(self):
-        self.last = self.spoken = None
-        self.misses = 0
-        self.recent = []
+        self.items = []     # [last seen, text, speaker], most recent last.
 
-    @staticmethod
-    def same(a,b):
-        if not a or not b or a.npc!=b.npc or a.category!=b.category or distance(a.layout,b.layout)>42:
+    def find(self, text, now):
+        self.items = [i for i in self.items if now-i[0] < self.KEEP]
+        found = next((i for i in reversed(self.items) if echoes(text, i[1])), None)
+        if found:
+            found[0] = now
+        return found
+
+    def still(self, now):
+        """The passage read last is still on screen."""
+        if self.items and now-self.items[-1][0] < self.KEEP:
+            self.items[-1][0] = now
+
+    def fresh(self, text, npc, now):
+        """Remember a passage and return the part of it that is new."""
+        last = self.items[-1] if self.items else None
+        if last and last[2] == npc and now-last[0] < self.KEEP:
+            rest = continuation(last[1], text)
+            if rest != text:
+                last[0], last[1] = now, (last[1]+' '+rest).strip()
+                return rest
+        self.items = [*self.items[-5:], [now, text, npc]]
+        return text
+
+
+class Motion:
+    """Notices when something new has appeared in the game and come to rest.
+
+    While the world moves, nothing in it is ever still. A window that opens is.
+    So the slow reading of the whole screen is saved for moments that deserve it.
+    """
+    STEP, TILE = 8, 6
+
+    def __init__(self):
+        self.before = self.read = None
+
+    def sample(self, view):
+        return view[self.STEP//2::self.STEP, self.STEP//2::self.STEP, 1].astype('int16')
+
+    def tiles(self, flags):
+        n = self.TILE
+        h, w = (v//n*n for v in flags.shape)
+        return flags[:h, :w].reshape(h//n, n, w//n, n).mean(axis=(1, 3))
+
+    def settled(self, view):
+        """True when a sizeable area is at rest and differs from what was read last."""
+        now = self.sample(view)
+        before, self.before = self.before, now
+        if before is None or before.shape != now.shape:
+            self.read = None
             return False
-        return a.text==b.text or near(quest_index.words(a.text),quest_index.words(b.text))
+        still = self.tiles(abs(now-before) > 7) < .05
+        new = still if self.read is None else still & (self.tiles(abs(now-self.read) > 14) > .1)
+        return int(new.sum()) >= 8
 
-    def accepted(self,scene,now):
-        self.spoken = scene
-        self.recent = [(t,s) for t,s in self.recent[-5:] if now-t<7]+[(now,scene)]
+    def changed(self):
+        """Anything at all differs from what was read last."""
+        return self.read is None or self.before is not None and (
+            self.before.shape != self.read.shape or float((abs(self.before-self.read) > 14).mean()) > .002)
 
-    def update(self,scene,manual=False,now=0):
-        stable = manual or self.same(scene,self.last)
-        self.last = scene
-        self.misses = 0 if scene and scene.text else self.misses+1
-        if self.misses>=2:
-            self.spoken = None
-        duplicate = (self.same(scene,self.spoken) or self.spoken and echoes(scene.text,self.spoken.text) or any(
-            now-t<7 and echoes(scene.text,s.text) for t,s in self.recent)) if scene else False
-        return bool(scene and stable), bool(scene and (manual or not duplicate))
+    def done(self):
+        self.read = self.before
