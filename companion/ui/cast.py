@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QWidget
 from ensemble import CASTING, FEMALE, NAMES, describe, identity
 from direction import ACTORS
 from ui import theme
-from ui.widgets import Choice, Portrait, Slide, button, card, column, label, row, rule
+from ui.widgets import Choice, Elided, Portrait, Slide, button, card, column, label, row, rule
 
 NARRATOR = 'Narrator'
 GROUPS = {'Any': '', 'Human': 'Human', 'Narrator': 'Reads anything without a speaker'}
@@ -33,10 +33,10 @@ class Cast(QWidget):
         self.list.currentItemChanged.connect(self.picked)
         self.new = button('', self.add)
         left = QWidget()
-        left.setFixedWidth(270)
+        left.setFixedWidth(256)
         left.setLayout(column(self.search, self.new, self.list, gap=10))
 
-        self.face, self.title, self.about = Portrait(60), label(kind='title', wrap=True), label(kind='muted')
+        self.face, self.title, self.about = Portrait(60), Elided('title'), Elided('muted')
         self.voice = Choice('Voice', [], None, self.choose)
         self.voice.setMaxVisibleItems(16)
         self.listen = button('Listen', self.audition, 'primary')

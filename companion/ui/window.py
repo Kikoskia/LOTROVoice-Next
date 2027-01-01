@@ -7,7 +7,7 @@ from ui import theme
 from ui.cast import Cast
 from ui.home import COLOURS, Home
 from ui.settings import Settings
-from ui.widgets import Dot, Portrait, Slide, button, column, label, row, tool
+from ui.widgets import Dot, Elided, Portrait, Slide, button, column, label, row, tool
 
 
 class Bridge(QObject):
@@ -26,8 +26,9 @@ class Bar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setFixedHeight(74)
         self.core = core = host.core
-        self.face, self.name, self.sub = Portrait(38), label(), label(kind='small')
+        self.face, self.name, self.sub = Portrait(38), Elided(), Elided('small')
         self.name.setStyleSheet('font-weight:600;')
+        self.name.setFixedWidth(210)
         self.sub.setFixedWidth(210)
         self.replay = tool('replay', 'Replay the last line', lambda: core.replay(), size=21)
         self.play = tool('pause', 'Pause', self.toggle, theme.ON_GOLD, 'play', 22)
@@ -59,8 +60,7 @@ class Bar(QWidget):
         if last:
             self.face.show_name(last.name)
         self.name.setText((last.name or 'Narrator') if last else '')
-        said = ' '.join(last.text.split()) if last else ''
-        self.sub.setText(self.sub.fontMetrics().elidedText(said, Qt.TextElideMode.ElideRight, 205))
+        self.sub.setText(last.text if last else '')
         speaking = bool(now) and not held
         self.play.setIcon(theme.icon('pause' if speaking else 'play', theme.ON_GOLD, 22))
         tip = 'Pause' if speaking else 'Resume' if held else 'Play the last line'
@@ -81,7 +81,7 @@ class Window(QWidget):
         self.setObjectName('root')
         self.setWindowTitle('LOTRO Voice Next')
         self.setWindowIcon(theme.app_icon())
-        self.setMinimumSize(880, 620)
+        self.setMinimumSize(900, 650)
         self.resize(1040, 740)
 
         mark = QLabel()

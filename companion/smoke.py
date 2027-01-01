@@ -17,7 +17,9 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw, ImageFont
 
 import app
+import quest_index
 import screen
+import vision
 import voice
 from hotkeys import Hotkeys
 
@@ -165,7 +167,8 @@ def main():
         shot('1-setup')
         pump(lambda: companion.voices_ready, 420, 'voices')
         print(f'Ready without any input after {time.perf_counter()-start:.1f} s')
-        pump(lambda: companion.step is None, 240, 'quest library')
+        pump(lambda: quest_index.complete(companion.watcher.db) and companion.step is None, 240, 'quest library')
+        print(f'Quest library added after {time.perf_counter()-start:.1f} s')
         pump(lambda: companion.status()[0] == 'listening', 10, 'listening')
         shot('2-listening')
         waits = []
@@ -176,7 +179,9 @@ def main():
             opened = time.perf_counter()
             pump(lambda: log and companion.current, 30, 'speech')
             waits.append(log[0][0]-opened)
-            assert companion.current.name == name, companion.current
+            if companion.current.name != name:
+                print('The reader saw:', *vision.rows(asyncio.run(screen.recognize(view[0], True))), sep='\n  ')
+                raise AssertionError(f'Expected {name}, heard {companion.current}')
             assert companion.current.text.split()[:4] == text.split()[:4], companion.current.text
             if i == 0:
                 pump(lambda: len(log) > 20, 10, 'speaking')

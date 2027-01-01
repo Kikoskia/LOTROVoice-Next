@@ -70,12 +70,12 @@ class Interface(unittest.TestCase):
         self.pump(3, lambda: home.name.text() == 'Halbarad')
         self.assertEqual(home.name.text(), 'Halbarad')
         self.assertEqual(home.words.toPlainText(), 'Well met. The road is long.')
-        self.assertEqual(self.window.bar.name.text(), 'Halbarad')
+        self.assertEqual(self.window.bar.name.full, 'Halbarad')
         self.pump(4, lambda: not self.core.current)
         self.assertIn('Halbarad', [c['name'] for c in self.core.characters()])
         home.change_voice()
         self.assertEqual(self.window.pages.currentIndex(), 1)
-        self.assertEqual(self.window.cast.title.text(), 'Halbarad')
+        self.assertEqual(self.window.cast.title.full, 'Halbarad')
 
     def test_a_voice_change_is_kept_and_heard(self):
         self.core.assign('Broin')
@@ -108,11 +108,11 @@ class Interface(unittest.TestCase):
         self.assertTrue(cast.new.isVisibleTo(cast))
         cast.add()
         self.pump()
-        self.assertEqual(cast.title.text(), 'Gloin of Erebor')
+        self.assertEqual(cast.title.full, 'Gloin of Erebor')
         cast.forget()
         self.pump()
         self.assertEqual(cast.list.count(), 3)
-        self.assertEqual(cast.title.text(), 'Narrator')
+        self.assertEqual(cast.title.full, 'Narrator')
 
     def test_setup_progress_and_trouble(self):
         home = self.window.home

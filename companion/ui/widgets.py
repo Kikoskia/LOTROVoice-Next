@@ -17,6 +17,28 @@ def label(text='', kind='', wrap=False):
     return item
 
 
+class Elided(QLabel):
+    """One line that shortens itself when there is no room."""
+    def __init__(self, kind=''):
+        super().__init__()
+        self.setObjectName(kind)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.full = ''
+
+    def setText(self, text):
+        self.full = ' '.join(text.split())
+        self.fit()
+
+    def fit(self):
+        short = self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideRight, max(40, self.width()))
+        super().setText(short)
+        self.setToolTip(self.full if short != self.full else '')
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+
 def button(text, action=None, kind='', tip=''):
     item = QPushButton(text)
     item.setObjectName(kind)

@@ -1,10 +1,10 @@
 """What is happening right now: the status, the line being spoken and the last few lines."""
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QTextCharFormat, QTextCursor
-from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QSizePolicy, QTextEdit, QWidget
+from PySide6.QtWidgets import QFrame, QProgressBar, QSizePolicy, QTextEdit, QWidget
 
 from ui import theme
-from ui.widgets import Meter, Portrait, Switch, button, card, column, empty, label, row, rule, scroll, tool
+from ui.widgets import Elided, Meter, Portrait, Switch, button, card, column, empty, label, row, rule, scroll, tool
 
 COLOURS = {'problem': theme.RED, 'setup': theme.AMBER, 'held': theme.AMBER, 'speaking': theme.GOLD,
            'off': theme.FAINT, 'listening': theme.GREEN, 'waiting': theme.MUTED}
@@ -55,21 +55,13 @@ class Entry(QWidget):
         face.show_name(request.name)
         name = label(request.name or 'Narrator')
         name.setStyleSheet('font-weight:600;')
-        said = QLabel()
-        said.setObjectName('muted')
-        said.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        said.setToolTip(request.text)
-        self.said, self.text = said, ' '.join(request.text.split())
+        said = Elided('muted')
+        said.setText(request.text)
         box = row(face, gap=12, margins=(0, 7, 0, 7))
         box.addLayout(column(name, said, gap=2), 1)
         box.addWidget(button('Voice', lambda: change(request.name), 'plain', 'Change this voice'))
         box.addWidget(tool('replay', 'Replay this line', lambda: replay(request), theme.MUTED))
         self.setLayout(box)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.said.setText(self.said.fontMetrics().elidedText(
-            self.text, Qt.TextElideMode.ElideRight, max(60, self.width()-210)))
 
 
 class Home(QWidget):
