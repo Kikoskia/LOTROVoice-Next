@@ -134,6 +134,7 @@ class Window(QWidget):
         self.beat.timeout.connect(self.tick)
         self.beat.start(SLOW)
         self.ticked = self.tended = 0.
+        self.fresh = True       # Nothing has been drawn yet.
         self.refresh()
         self.setFocus()
 
@@ -167,11 +168,12 @@ class Window(QWidget):
 
     def refresh(self):
         state, title, _ = self.core.status()
-        if self.isVisible() or not self.ticked:
+        if self.isVisible() or self.fresh:
             self.home.refresh()
-            if self.pages.currentIndex() == 2 or not self.ticked:
+            if self.pages.currentIndex() == 2 or self.fresh:
                 self.settings.refresh()
             self.bar.refresh()
+            self.fresh = False
         # Nothing needs to move while the game is being played and nobody speaks.
         moving = state == 'speaking' or state == 'listening' and self.isActiveWindow()
         self.beat.setInterval(FAST if moving and self.isVisible() else SLOW)
@@ -191,7 +193,6 @@ class Window(QWidget):
             if self.pages.currentIndex() == 2 and now-self.ticked > .9:
                 self.ticked = now
                 self.settings.tick()
-        self.ticked = self.ticked or now
         if now-self.tended > 2.9:
             self.tended = now
             self.core.tend()

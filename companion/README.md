@@ -1,4 +1,4 @@
-# LOTRO Voice Next 0.8.0 preview
+# LOTRO Voice Next 0.9.0 preview
 
 Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice of their own and keeps it. Everything runs on your computer. There is no account, subscription or cloud speech service.
 
@@ -8,7 +8,7 @@ Reads English quest dialogue aloud while you play *The Lord of the Rings Online*
 2. Wait for the first start to finish. It downloads a private Python, the libraries, the voices (about 350 MB) and an optional quest library (about 75 MB) by itself.
 3. Play with the English client in windowed or borderless mode and open a quest.
 
-That is all. The app starts listening when it opens, waits for the game and reads each quest once. Later starts take a few seconds and work offline. Both downloads are unsigned, so check the published SHA-256 hashes.
+That is all. The app starts listening when it opens, waits for the game and reads each quest once. Later starts take a second or two and work offline. Both downloads are unsigned, so check the published SHA-256 hashes.
 
 Coming from an earlier preview? Close it first. Your cast, settings and voices are kept.
 
@@ -43,11 +43,21 @@ The delivery follows the text. Wording and punctuation decide the mood of each s
 
 If a name is pronounced wrong, add it under **Settings → Pronunciation**, such as `Aelwyn` as `Ayl win`.
 
+## How fast it is
+
+Three things take time: finding and reading the window, speaking, and the sound device.
+
+- **Reading** is done within a few hundredths of a second.
+- **Speaking** is the slow part. The voice model needs roughly a third to half a second for the first phrase on an ordinary computer, more for a long first sentence.
+- So the app works ahead. Once it knows a quest, it prepares the lines that follow, and those of the quest after it, in quiet moments. Such a line starts about a tenth of a second after its window appears. Everything spoken is also kept on disk, so a second character hears it at once.
+
+Your character's name appears in many lines. The app picks it up from the quests you read, so that those lines can be prepared as well. It is forgotten when the app closes.
+
 ## How quests are found
 
-While LOTRO is in front, the app looks at the visible game window in memory. It looks for the quest frame, or for text beside quest buttons, and uses the text reader that is built into Windows. A quest is read after two looks agree. Chat in its default corner is masked and windows with private text are skipped. Nothing is captured while another program is in front.
+While LOTRO is in front, the app looks at the visible game window in memory, about 25 times a second. Most looks cover only a sliver of the screen where quest windows open, so they cost next to nothing. When a quest window appears, its text goes to the text reader that is built into Windows, and a second picture makes sure that the text had settled. Windows without the usual frame are found by the words beside their quest buttons. Chat in its default corner is masked there, and windows with private text are skipped. Nothing is captured while another program is in front.
 
-The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names and corrects reading mistakes.
+The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names, corrects reading mistakes and knows which lines come next in a quest.
 
 It can still miss custom skins, partly covered windows and very short pages. Books, cinematics and speech bubbles are not supported. If your interface confuses it:
 
@@ -59,9 +69,10 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 
 - **Cannot read the game.** Windows needs English (United States) with its text recognition feature, under language settings. Run the game and this app with the same user and the same privileges.
 - **Wrong speaker.** Change or forget the character in Characters. Two people with identical names share a voice.
-- **No sound.** Check the output device in Settings. The app keeps trying while a device is missing and carries on when it returns.
+- **No sound.** Check the output device in Settings. The app follows when you plug in headphones or change the Windows default, and keeps trying while a device is missing.
+- **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
 - **Expressive does not install.** Close the game and other programs that use the graphics card, update the driver and try again. Details are in `Studio-setup.log` in the data folder.
-- **Anything else.** The data folder (Settings → Open data folder) has `companion.log` with errors of the program itself. It contains no dialogue.
+- **Anything else.** The data folder (Settings → Open data folder) has `companion.log` and `crash.log` with errors of the program itself. They contain no dialogue.
 
 ## Privacy and removal
 
@@ -79,8 +90,9 @@ To remove the app use Windows Installed apps or delete the extracted folder, the
 | `narration.py`, `performance.py`, `direction.py` | Turns text into directed sentences |
 | `voice.py`, `studio.py`, `acting_worker.py` | The two voices |
 | `player.py`, `live_audio.py` | One continuous audio output |
+| `stage.py`, `fake_game.py`, `smoke.py` | The stand-in game and the full check |
 
-Run `python -m unittest discover -v` in this folder. With the dependencies installed this also drives the interface without a screen. `Start LOTRO Voice.cmd --check` sets up a clean runtime, starts the real app, shows it drawn quest windows, reads them with Windows and reports the time from the quest appearing to the first spoken word. It saves pictures of the interface in `shots`. `gallery.py`, `sampler.py` and `intelligibility.py` build and check the public voice samples. `studio_benchmark.py` and `live_benchmark.py` need an NVIDIA card.
+Run `python -m unittest discover -v` in this folder. With the dependencies installed this also drives the interface without a screen. `Start LOTRO Voice.cmd --check` sets up a clean runtime, starts the real app next to a stand-in for the game with a moving world and drawn quest windows, and reports the time from a window appearing to the first spoken word. It saves pictures of the interface in `shots`. `python smoke.py soak 120` plays hectically for two minutes and watches for missed quests and anything that wears out. `gallery.py`, `sampler.py` and `intelligibility.py` build and check the public voice samples. `studio_benchmark.py` and `live_benchmark.py` need an NVIDIA card.
 
 Automated checks cannot judge a performance or your game. Reports about real play are the most useful contribution. Please use invented dialogue in them, and leave out private chat, logs and quest recordings.
 

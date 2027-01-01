@@ -180,7 +180,7 @@ def locate(view):
 def capped(strip):
     """Could this thin slice of the screen be the title bar of a quest window?"""
     b, g, r = (strip[:, ::2, i] for i in range(3))
-    return bool(((b > 78) & (g < b-np.minimum(b, 35)) & (r < b-np.minimum(b, 40))).mean() > .5)
+    return bool(((b > 78) & (g < b-np.minimum(b, 35)) & (r < b-np.minimum(b, 40))).mean() > .35)     # The title covers some of it.
 
 
 INK = np.clip(255-(np.arange(256)-42)*2, 0, 255).astype(np.uint8)    # Bright neutral lettering becomes black.
