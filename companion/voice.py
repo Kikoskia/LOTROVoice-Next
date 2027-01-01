@@ -338,19 +338,30 @@ class Engine:
         wanted = [sid]+self.wanted if sid >= BASE else self.wanted
         blends = choose_blends(wanted, table_rows(folder)-BASE)
         self.tts = None
-        with tempfile.TemporaryDirectory(dir=self.root, prefix='unfinished-', ignore_cleanup_errors=True) as tmp:
-            data = Path(tmp) / 'voices.bin'
-            render_table(folder, blends, data)
-            model = so.OfflineTtsKokoroModelConfig(
-                model=path('model.onnx'), voices=str(data),
-                tokens=path('tokens.txt'), data_dir=path('espeak-ng-data'),
-                lexicon=path('lexicon-us-en.txt'))
-            cfg = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
-                kokoro=model, num_threads=threads(), provider='cpu'), max_num_sentences=1)
-            if not cfg.validate():
-                raise RuntimeError('The model could not be opened.')
-            self.tts = so.OfflineTts(cfg)
+        model = so.OfflineTtsKokoroModelConfig(
+            model=path('model.onnx'), voices=str(self.table(folder, blends)),
+            tokens=path('tokens.txt'), data_dir=path('espeak-ng-data'),
+            lexicon=path('lexicon-us-en.txt'))
+        cfg = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
+            kokoro=model, num_threads=threads(), provider='cpu'), max_num_sentences=1)
+        if not cfg.validate():
+            raise RuntimeError('The model could not be opened.')
+        self.tts = so.OfflineTts(cfg)
         self.blends = blends
+
+    def table(self, folder, blends):
+        """The voice table with these blends. It is kept, because it rarely changes between starts."""
+        name = hashlib.sha256(f'{DIGEST}|{blends}'.encode()).hexdigest()[:16]
+        kept = folder/f'voices-{name}.bin'
+        if not kept.is_file() or kept.stat().st_size != (folder/'voices.bin').stat().st_size:
+            fresh = kept.with_suffix('.part')
+            render_table(folder, blends, fresh)
+            os.replace(fresh, kept)
+            for other in folder.glob('voices-*.bin'):
+                if other != kept:
+                    with suppress(OSError):
+                        other.unlink()
+        return kept
 
     def row(self, sid):
         return sid if sid < BASE else BASE+self.blends.index(sid)
@@ -359,12 +370,16 @@ class Engine:
         return self.tts is not None and (sid < BASE or sid in self.blends)
 
     def warm(self, wanted=()):
-        """Open the model and run one short line so the first quest is not slow."""
+        """Open the model with the voices that are in use."""
         self.wanted = [sid for sid in dict.fromkeys(wanted) if sid >= BASE]
         if not self.ready():
             self.load()
-            self.tts.generate('Ready.', sid=26, speed=1.)
         self.shelf.later(self.shelf.trim)
+
+    def exercise(self):
+        """The first line after opening is a little slower. Get that over with in a quiet moment."""
+        if self.tts:
+            self.tts.generate('Ready.', sid=26, speed=1.)
 
     @staticmethod
     def key(text, sid, speed=1., level=0., gap=0, pitch=0.):

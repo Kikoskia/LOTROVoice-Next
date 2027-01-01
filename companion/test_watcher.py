@@ -215,12 +215,14 @@ def quest_settles(case):
 @unittest.skipUnless(np, 'Run with the app dependencies')
 class Endurance(Base):
     def test_running_around_costs_little(self):
-        start = time.monotonic()
-        shift = 0
+        self.view.clear('moving')
+        world = self.view.pixels
+        time.sleep(.3)
+        self.view.whole, frames, start = 0, 0, time.monotonic()
         while time.monotonic()-start < 2.2:
-            shift += 7
-            self.view.clear('moving', shift)
-            time.sleep(.01)
+            frames += 1
+            self.view.pixels = np.roll(world, 7*frames, axis=1)
+            time.sleep(.008)
         self.assertLessEqual(self.view.whole, 2)        # Not several times a second.
         self.view.quest(FIRST, 'moving')
         self.expect(1)

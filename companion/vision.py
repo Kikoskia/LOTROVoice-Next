@@ -396,7 +396,9 @@ class Motion:
             return False
         still = self.tiles(abs(now-before) > 7) < .05
         new = still if self.read is None else still & (self.tiles(abs(now-self.read) > 14) > .1)
-        return int(new.sum()) >= 8
+        # A block of 4 by 3 tiles in one piece. Scattered ones are flat scenery that happens to match.
+        new = new[:-2] & new[1:-1] & new[2:]
+        return bool((new[:, :-3] & new[:, 1:-2] & new[:, 2:-1] & new[:, 3:]).any())
 
     def changed(self):
         """Anything at all differs from what was read last."""

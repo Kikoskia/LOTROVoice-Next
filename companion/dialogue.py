@@ -2,7 +2,7 @@
 import re
 import unicodedata
 
-from ensemble import identity, cast, POOLS, FEMALE
+from ensemble import identity
 
 
 CONTROL = re.compile(

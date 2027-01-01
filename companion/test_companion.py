@@ -2,7 +2,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from dialogue import cast, clean, pronounce, segments, FEMALE
+from dialogue import clean, pronounce, segments
+from ensemble import FEMALE, cast
 from voice import Engine
 
 

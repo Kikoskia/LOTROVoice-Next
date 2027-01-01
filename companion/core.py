@@ -162,6 +162,7 @@ class Companion:
                 early, self.early = self.early, None
             self.step = None
             self.tell('ready')
+            self.narrator.foresee([self.engine.exercise])
             if early and time.monotonic()-early[3] < 60:
                 self.dialogue(*early)
         except Exception as exc:

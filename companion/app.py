@@ -52,11 +52,20 @@ def already_running():
     return True
 
 
-def build(root, sink=None):
+def build(root, sink=None, begin=lambda companion: None):
     """Everything except the event loop. The checks use this too."""
-    from ui.window import Bridge, Window
+    from PySide6.QtCore import QObject, Signal
+
+    class Bridge(QObject):
+        """Carries news from worker threads over to the interface."""
+        news = Signal(str, object)
+
+        def tell(self, kind, value=None):
+            self.news.emit(kind, value)
     bridge = Bridge()
     companion = core.Companion(root, bridge.tell, sink)
+    begin(companion)        # The voices open while the window is still being drawn.
+    from ui.window import Window
     window = Window(companion, bridge, VERSION)
     window.bridge = bridge
     return companion, window
@@ -88,18 +97,22 @@ def main():
     QLocalServer.removeServer(IDENTITY)
     server = QLocalServer()
     server.listen(IDENTITY)
-    companion, window = build(core.data_folder())
-    record(companion.root)
+    def begin(companion):
+        record(companion.root)
+        companion.start()
+    companion, window = build(core.data_folder(), begin=begin)
     server.newConnection.connect(lambda: (server.nextPendingConnection().deleteLater(), window.reveal()))
     keys = Hotkeys(companion.prefs['shortcuts'], window.bridge.tell).start()
     window.rebind = lambda: keys.rebind(companion.prefs['shortcuts'])
     window.show()
-    companion.start()
     try:
         return app.exec()
     finally:
         keys.close()
         companion.close()
+        from ui import theme
+        theme.draw.cache_clear()        # Pictures must go before the application does.
+        theme.icon.cache_clear()
 
 
 if __name__ == '__main__':

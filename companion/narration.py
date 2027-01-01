@@ -84,7 +84,10 @@ class Narrator:
             self.wake.notify_all()
 
     def foresee(self, requests):
-        """Render the openings of lines that are likely to come up, whenever there is time."""
+        """Render the openings of lines that are likely to come up, whenever there is time.
+
+        Anything else that can wait for a quiet moment may be handed over as a function.
+        """
         with self.wake:
             self.later.clear()
             self.later.extend(requests)
@@ -157,7 +160,7 @@ class Narrator:
                     for line in islice(self.plan(hint), 1):
                         self.render(line, hint)
                 elif guess:
-                    self.work_ahead(guess)
+                    guess() if callable(guess) else self.work_ahead(guess)
             except Exception as exc:
                 if job and job[0] == self.epoch or task:
                     self.tell('error', str(exc))

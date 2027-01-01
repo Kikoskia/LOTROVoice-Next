@@ -59,6 +59,7 @@ class Base(unittest.TestCase):
         self.sounds.mkdir()
         self.voice = Engine(self.sounds)
         self.voice.warm = lambda wanted=(): None
+        self.voice.exercise = lambda: None
         self.voice.root, self.voice.cache = self.root, self.sounds
         self.events = []
         self.installed = True
@@ -227,7 +228,7 @@ class Foresight(Base):
 
     def test_an_unknown_line_predicts_nothing(self):
         self.live.dialogue('Go and see Aldith.', 'Tom Reed', False, time.monotonic())
-        self.assertFalse(self.live.narrator.later)
+        self.assertFalse([g for g in self.live.narrator.later if not callable(g)])
 
 
 class Reliability(Base):

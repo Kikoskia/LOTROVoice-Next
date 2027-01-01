@@ -22,7 +22,7 @@ class Game(QWidget):
         self.setWindowTitle('Stand-in game')
         area = QApplication.primaryScreen().geometry()
         self.size_ = area.width(), area.height()
-        self.world = [self.convert(stage.scenery(self.size_, 'moving', 60*i//12)) for i in range(12)]
+        self.world = self.convert(stage.scenery(self.size_, 'moving'))
         self.sheet = None
         self.answer = None
         self.step = 0
@@ -79,7 +79,9 @@ class Game(QWidget):
 
     def paintEvent(self, _):
         painter = QPainter(self)
-        painter.drawImage(0, 0, self.world[self.step % len(self.world)])
+        shift = self.step*7 % self.size_[0]     # The world never stands still.
+        painter.drawImage(-shift, 0, self.world)
+        painter.drawImage(self.size_[0]-shift, 0, self.world)
         if self.sheet:
             painter.drawImage(0, 0, self.sheet)
         painter.end()

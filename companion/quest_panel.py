@@ -18,11 +18,12 @@ class Panel:
     count: int
     covered: bool = False
     outer: tuple = (0, 0, 0, 0)
+    cap: tuple = (0, 0, 0, 0)
 
     def moved(self, x, y):
         def shift(r):
             return r[0]+x, r[1]+y, r[2]+x, r[3]+y
-        return replace(self, body=shift(self.body), footer=shift(self.footer), outer=shift(self.outer))
+        return replace(self, body=shift(self.body), footer=shift(self.footer), outer=shift(self.outer), cap=shift(self.cap))
 
 
 @dataclass
@@ -172,8 +173,14 @@ def locate(view):
             spread = last_button-first_button
             covered = spread > .30*width or bool((inside.sum(axis=1) > .115*width/step).any())
             return Panel(body, (first_button, upper, last_button, lower), 1 if spread < .14*width else 2, covered,
-                         (left, top, right, lower))
+                         (left, top, right, lower), (start, top, end, last*step+step))
     return None
+
+
+def capped(strip):
+    """Could this thin slice of the screen be the title bar of a quest window?"""
+    b, g, r = (strip[:, ::2, i] for i in range(3))
+    return bool(((b > 78) & (g < b-np.minimum(b, 35)) & (r < b-np.minimum(b, 40))).mean() > .5)
 
 
 INK = np.clip(255-(np.arange(256)-42)*2, 0, 255).astype(np.uint8)    # Bright neutral lettering becomes black.

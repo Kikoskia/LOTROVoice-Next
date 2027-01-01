@@ -65,7 +65,7 @@ def read_settings(path):
         rect = data.get(key)
         if key in data and not (
             isinstance(rect, list)
-            and len(rect) == 4
+            and len(rect) == (8 if key == "spot" else 4)
             and all(number(n) and 0 <= n <= 1 for n in rect)
             and rect[0] < rect[2]
             and rect[1] < rect[3]

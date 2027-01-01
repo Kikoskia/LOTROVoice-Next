@@ -34,7 +34,7 @@ class Watcher:
         self.detail = 'No scan yet'
         self.problem = ''
         self.window = None
-        self.spot = None            # Where quest windows open, as parts of the game window.
+        self.spot = None            # Where quest windows open and their title bar, as parts of the game window.
         self.asked = deque()
         self.wake = threading.Condition()
         self.serial = 0
@@ -177,22 +177,25 @@ class Watcher:
         _, x, y, width, height = window
         if width < 600 or height < 400:
             raise RuntimeError('The game window is too small to read.')
-        spot = self.spot and [round(v*n) for v, n in zip(self.spot, (width, height, width, height))]
+        spot = self.spot and [round(v*n) for v, n in zip(self.spot, (width, height)*4)]
         if spot and not kind and now < self.whole:
-            left, top, right, bottom = spot
-            view = self.mine.camera.grab(x+left, y+top, right-left, bottom-top)
             self.delay = .03
-            mark = crc32(view[::5, ::5].tobytes())
-            if mark == self.glance:
-                # Exactly as before.
-                if self.open:
-                    self.visible = now
-                    self.heard.still(now)
-                    self.delay = .06
+            # First only a sliver, where the title bar was the last time.
+            l, t, r, b = spot[4:]
+            if not quest_panel.capped(self.mine.camera.grab(x+l, y+t, max(8, r-l), max(1, b-t))):
+                self.open, self.glance = False, None
                 return
-            self.glance = mark
+            left, top, right, bottom = spot[:4]
+            view = self.mine.camera.grab(x+left, y+top, right-left, bottom-top)
+            edge = 2*MARGIN     # Without the world around the window.
+            mark = crc32(view[edge:-edge:5, edge:-edge:5].tobytes())
+            if mark == self.glance and self.open:
+                self.visible = now
+                self.heard.still(now)
+                self.delay = .06
+                return
             panel = quest_panel.locate(view)
-            self.open = bool(panel)
+            self.glance, self.open = mark, bool(panel)
             if panel:
                 self.panel(window, panel.moved(left, top), view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]],
                            kind, now)
@@ -217,7 +220,8 @@ class Watcher:
         self.whole = now+1.
         l, t, r, b = panel.outer
         self.spot = [max(0, l-MARGIN)/width, max(0, t-MARGIN)/height,
-                     min(width, r+MARGIN)/width, min(height, b+MARGIN)/height]
+                     min(width, r+MARGIN)/width, min(height, b+MARGIN)/height,
+                     *(v/n for v, n in zip(panel.cap, (width, height)*2))]
         if panel.covered:
             self.detail = 'Another window covers the quest. Close it to continue.'
             self.heard.still(now)
@@ -261,10 +265,11 @@ class Watcher:
         self.dark = None
         screen.mask(view)       # No chat in what is read from the whole window.
         settled = self.motion.settled(view)
-        if not (kind or settled or self.reading < 0 or now > self.reading and self.motion.changed()):
+        if not (kind or self.reading < 0 or now > self.reading and self.motion.changed()
+                or settled and now > self.reading-2.6):
             return
         self.motion.done()
-        self.reading = now+3
+        self.reading = now+3        # What moves all the time is read this often, and what comes to rest at once.
         _, x, y, width, height = window
         page = screen.grey(view)
         words = self.mine.reader.words(page)

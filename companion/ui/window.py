@@ -1,7 +1,7 @@
 """The main window, the playback bar and the tray icon."""
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QLabel, QMenu, QStackedWidget, QSystemTrayIcon, QWidget)
 
@@ -13,14 +13,6 @@ from ui.widgets import Dot, Elided, Portrait, Slide, button, column, label, row,
 
 
 FAST, SLOW = 50, 1000    # Milliseconds between updates while something moves, and otherwise.
-
-
-class Bridge(QObject):
-    """Carries worker thread news over to the interface thread."""
-    news = Signal(str, object)
-
-    def tell(self, kind, value=None):
-        self.news.emit(kind, value)
 
 
 class Bar(QWidget):
@@ -180,7 +172,9 @@ class Window(QWidget):
             if self.pages.currentIndex() == 2 or not self.ticked:
                 self.settings.refresh()
             self.bar.refresh()
-        self.beat.setInterval(FAST if state in ('speaking', 'listening') and self.isVisible() else SLOW)
+        # Nothing needs to move while the game is being played and nobody speaks.
+        moving = state == 'speaking' or state == 'listening' and self.isActiveWindow()
+        self.beat.setInterval(FAST if moving and self.isVisible() else SLOW)
         self.dot.show_state(COLOURS[state], state in ('listening', 'speaking'))
         self.state.setText(title)
         self.tray.setToolTip('LOTRO Voice Next\n'+title)
@@ -205,6 +199,11 @@ class Window(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.soon.start()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and hasattr(self, 'soon'):
+            self.soon.start()
 
     def hideEvent(self, event):
         super().hideEvent(event)
