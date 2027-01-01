@@ -178,9 +178,10 @@ def chain(library, steps=3, seed=5):
                        'GROUP BY quest HAVING count(*)>=?', (steps,))
     random.Random(seed).shuffle(rows)
     for quest, in rows:
-        found = library.ask(f'SELECT lines.line,npc {join} WHERE quest=? ORDER BY pos', (quest,))
+        # Some quests repeat a line word for word. The app says that only once.
+        found = list(dict.fromkeys(library.ask(f'SELECT lines.line,npc {join} WHERE quest=? ORDER BY pos', (quest,))))
         good = [(text, npc) for text, npc in found if text.isascii() and '$' not in text and 60 <= len(text) <= 420]
-        if len(good) == len(found) and all(library.match(text).line for text, _ in good[:steps]):
+        if len(good) == len(found) >= steps and all(library.match(text).line for text, _ in good[:steps]):
             return good[:steps]
     raise AssertionError('The quest library has no such quest')
 
