@@ -160,9 +160,15 @@ class Narrator:
             self.later.clear()
             self.later.extend(requests)
             self.wake.notify_all()
-            if self.helper is None and self.later:
+        if requests:
+            self.get_help()
+
+    def get_help(self, early=False):
+        """Start the thread that works ahead. Early means to load its engine now, while it is quiet."""
+        with self.wake:
+            if self.helper is None:
                 self.helper = 'own'
-                threading.Thread(target=self.rehearse, name='ahead', daemon=True).start()
+                threading.Thread(target=self.rehearse, args=(early,), name='ahead', daemon=True).start()
 
     def sometime(self, task):
         """Run something on the synthesis thread when nothing else is going on."""
@@ -259,9 +265,21 @@ class Narrator:
                 if job:
                     self.tell('rendered', job.request)
 
-    def rehearse(self):
+    def step_aside(self):
+        """Wait while the processor is needed for what is being said right now."""
+        while (self.jobs or self.working) and self.player.ahead < 5 and not self.closed:
+            time.sleep(.05)
+
+    def rehearse(self, early=False):
         """The thread that works ahead, with a small engine of its own once it needs one."""
         engine = None
+        if early:
+            while not (self.engine.ready() or self.closed):
+                time.sleep(.2)
+            time.sleep(.5)
+            self.step_aside()
+            with suppress(Exception):
+                engine = self.engine.understudy()
         while True:
             with self.wake:
                 while not (self.later or self.closed):
@@ -270,6 +288,7 @@ class Narrator:
                 if self.closed:
                     return
                 guess = self.guessing = self.later.popleft()
+            self.step_aside()
             if not guess.role and engine is None:
                 with suppress(Exception):       # Too little memory after all, for example.
                     engine = self.engine.understudy()
@@ -296,8 +315,8 @@ class Narrator:
             return
         seconds = 0
         for line in self.plan(request):
-            while engine is not self.engine and self.working and self.player.ahead < 5 and not self.closed:
-                time.sleep(.05)     # What is being said now needs the processor more.
+            if engine is not self.engine:
+                self.step_aside()
             words = self.words(line, request)
             if self.closed or engine is self.engine and needed() or len(words[0]) > longest or not engine.ready(request.sid):
                 return

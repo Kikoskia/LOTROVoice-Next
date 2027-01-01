@@ -437,6 +437,20 @@ class NarratorTests(unittest.TestCase):
         helper.hold.set()
         self.assertTrue(wait(lambda: len(helper.made) == 2 and not n.guessing))
 
+    def test_the_helper_waits_for_the_line_being_said(self):
+        helper = Engine(self.engine.folder)
+        calls = []
+        self.engine.understudy = lambda: (calls.append(1), helper)[1]
+        n = self.narrator()
+        self.engine.hold.clear()
+        n.say(Request('The first line of a new quest.'))
+        self.assertTrue(wait(lambda: n.working))
+        n.foresee([Request('Then we can go.')])
+        time.sleep(.3)
+        self.assertFalse(calls)             # Not even loaded, while the processor is needed.
+        self.engine.hold.set()
+        self.assertTrue(wait(lambda: helper.made == ['Then we can go.']))
+
     def test_an_exception_in_a_listener_is_survived(self):
         n = Narrator(self.engine, self.player, Mock(side_effect=RuntimeError('window is gone')))
         self.addCleanup(n.close)

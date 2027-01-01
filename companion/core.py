@@ -160,6 +160,7 @@ class Companion:
             self.step = None
             self.tell('ready')
             self.narrator.sometime(self.engine.exercise)
+            self.get_ready()
             if early and time.monotonic()-early[3] < 60:
                 self.dialogue(*early)
         except Exception as exc:
@@ -253,7 +254,10 @@ class Companion:
 
     def get_ready(self):
         """While the game is in front, speech may be needed at any moment."""
-        self.player.keep_ready(self.listening and self.watcher.state == 'watching')
+        playing = self.listening and self.watcher.state == 'watching'
+        self.player.keep_ready(playing)
+        if playing and self.voices_ready and not self.expressive:
+            self.narrator.get_help(early=True)
 
     # ---- dialogue ----------------------------------------------------------
     def repeated(self, text):
