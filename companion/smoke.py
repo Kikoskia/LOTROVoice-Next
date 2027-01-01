@@ -72,6 +72,7 @@ class Window:
                                       stdout=subprocess.PIPE, text=True, env=dict(os.environ, PYTHONPATH=os.pathsep.join(paths)))
         self.npc = ''
         for _ in range(40):
+            screen.user.AllowSetForegroundWindow(0xffffffff)
             self.send(do='front')
             if screen.game():
                 break

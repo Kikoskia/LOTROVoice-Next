@@ -73,9 +73,9 @@ class Game(QWidget):
     def front(self):
         import ctypes
         user = ctypes.windll.user32
-        user.keybd_event(0x12, 0, 0, 0)     # Windows lets a program to the front after a key press.
+        user.keybd_event(0x87, 0, 0, 0)     # Windows lets a program to the front after a key press. This is F24.
+        user.keybd_event(0x87, 0, 2, 0)
         user.SetForegroundWindow(ctypes.c_void_p(int(self.winId())))
-        user.keybd_event(0x12, 0, 2, 0)
 
     def paintEvent(self, _):
         painter = QPainter(self)
