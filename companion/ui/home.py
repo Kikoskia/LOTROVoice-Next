@@ -93,8 +93,8 @@ class Home(QWidget):
 
         self.offer = card(row(
             column(label('A more expressive voice is available', 'head'),
-                   label('Your NVIDIA card can run a voice model that acts out each line. It is a one-time '
-                         'download of about 8 GB. Everything else keeps working while it installs.', 'muted', True), gap=4),
+                   label('Your NVIDIA card can run a voice model that acts out each line. It is a one-time download '
+                         'of about 8 GB and needs 25 GB of free disk space. You can keep playing meanwhile.', 'muted', True), gap=4),
             button('Not now', self.decline, 'plain'), button('Install', self.accept, 'primary'), gap=12))
         self.offer.layout().itemAt(0).layout().setStretch(0, 1)
 

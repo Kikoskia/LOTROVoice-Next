@@ -1,39 +1,28 @@
 # LOTRO Voice Next
 
-A free Windows companion that reads visible English quest dialogue aloud in *The Lord of the Rings Online*. Choose a cast, listen to different performances and keep the same voice when a character returns. Speech runs locally after setup. No paid API, subscription or previous LOTROVoice installation is needed.
+A free Windows companion that reads quest dialogue aloud in *The Lord of the Rings Online*. Open it, open a quest, and listen. Every character gets a voice and keeps it. Speech runs on your own computer. No account, paid API or subscription.
 
-**[Download the community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Installation and keyboard guide](companion/README.md) · [MIT-licensed companion](companion/)**
+![The companion while it reads a quest](companion/screenshot.png)
 
-## Hands-free quests in preview 0.7.0
+**[Download the community preview](https://github.com/Kikoskia/LOTROVoice-Next/releases) · [Guide](companion/README.md) · [MIT-licensed companion](companion/)**
 
-For this development build, extract the source ZIP, open **companion** and run **Learn-LOTRO.cmd**. The title bar should show **0.7.0 preview**. Previous installed launchers still start their original copy.
+## What it does
 
-The reader looks for the quest frame, separates the dialogue from the objective column and filters colored system instructions. Use **Learn → Diagnostics** to inspect the latest scan. Open **Shortcuts** to rebind or disable keys.
+- **Starts by itself.** The first start fetches what it needs. After that it opens ready and listening. There is nothing to configure.
+- **Finds quests on screen** in the English client, in windowed or borderless mode, and reads each one once.
+- **Speaks with expression.** Loudness, depth, tempo and pauses follow the mood of each sentence. Cards from NVIDIA with 8 GB or more can add a voice model that acts out each line.
+- **Keeps a cast.** 53 English voices, matched to each character and easy to change.
+- **Stays out of the way.** It lives in the tray, keeps talking when you look at another window and lets a sentence finish before moving on.
 
-For normal startup open **Learn**, choose **Get quest index** for optional offline NPC matching, then **Read + learn**. Play with the English client in windowed or borderless mode. No rectangle selection is required. **Learn silently** collects layout examples without speaking. **Read only** leaves the training set untouched. The local classifier saves text-free diagrams, learns from matched quest panels and accepts optional corrections. The live counters distinguish verified layout saves from queued lines and playback starts. Press Ctrl+Shift+F5 to pause detection. [How it works, privacy and limits](companion/README.md#hands-free-quests).
+To run this branch from source, extract the ZIP, open **companion** and start **Start LOTRO Voice.cmd**.
 
-## Listen to Studio
+## Listen first
 
-[Play the 107-second Live sampler](https://raw.githubusercontent.com/Kikoskia/LOTROVoice-Next/main/samples/LOTROVoice-Live.mp3) · [Track list and test notes](samples/)
+[Play the 107-second sampler of the expressive voice](https://raw.githubusercontent.com/Kikoskia/LOTROVoice-Next/main/samples/LOTROVoice-Live.mp3) · [Track list and test notes](samples/) · [248 recordings of the standard voices](https://github.com/Kikoskia/LOTROVoice-Next/releases/tag/v0.3.0-preview.1). These were recorded with earlier previews.
 
-The first six takes use the same words and voice. Listen for changes in breath, timing and emphasis, then skip to 1:18 for a whisper turning into an alarm or 1:26 to compare vocal styles. Some directions work better than others.
+## Status
 
-The **Acting** tab adds optional Qwen3-TTS CustomVoice on NVIDIA GPUs. Choose from nine speakers, direct the emotion and character, try another take and save your choice for that NPC. **Saved only** keeps faster Standard voices for everyone else. In **Studio Live**, install or upgrade the accelerator, check Studio output and press **Warm up**. The 0.5 desktop test on one RTX 5080 Laptop produced 47 seconds of audio in 30 seconds after warm-up. The median time to generate the first audio packet was 0.61 seconds. Performance during gameplay remains unverified. [Read the requirements](companion/README.md#studio-acting-on-nvidia-gpus).
-
-## Explore the Standard voices
-
-From the [0.3 listening room](https://github.com/Kikoskia/LOTROVoice-Next/releases/tag/v0.3.0-preview.1), try **LOTROVoice-12-scenes.wav**. For the full library, extract **LOTROVoice-Listening-Room.zip** and open **Listen.html**. Compare 28 original character scenes, nine deliveries by one speaker and a common line spoken by all 211 profiles. Pin one performance and switch between two recordings. The gallery works offline and includes 248 WAV files.
-
-## Play with a consistent cast
-
-Run **LOTROVoice-Next-Setup.exe** and open LOTRO Voice Next from Start, or extract **LOTROVoice-Next-Windows.zip** and launch **Start LOTRO Voice.cmd**. Approve setup and select **Download voices**. Existing users can reuse their model. See the [upgrade guide](companion/README.md#first-launch) before switching versions.
-
-- Assign a recurring voice automatically from 28 English Kokoro voices and 183 two-voice blends. Each blend combines learned styles before speech synthesis. Similar profiles can sound alike.
-- Pick a scene, adjust the pace, try a character register and save a performance. The Cast tab lets you find shared voices, change an assignment or pin a speaker.
-- For the manual fallback, choose **Select text** and drag inside the preview, or mark opposite corners with Ctrl+Alt+Shift+D twice. Select an optional name area with Ctrl+Shift+F6 twice, or use the name plugin. Press Ctrl+Alt+Shift+R to read. Ctrl+Shift+F10 stops speech.
-- Let punctuation and phrase cues shape pauses, speed and emphasis. The app preserves the wording apart from text cleanup and your pronunciation substitutions.
-
-This unsigned preview supports Windows x64 with English OCR. The Windows checks exercise a clean installation, UI interactions, text recognition and Standard synthesis. GPU testing is separate. Live gameplay, audio-device compatibility, name accuracy, performance and subjective delivery still need listener testing.
+This is an unsigned preview for 64-bit Windows 10 and 11. Automated checks on Windows cover installation, the interface, text recognition on drawn quest windows, synthesis and timing. Real play, sound devices and graphics cards vary, so reports are welcome.
 
 ### Contributors
 

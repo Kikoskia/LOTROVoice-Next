@@ -176,7 +176,7 @@ class Settings(QWidget):
         self.expressive_text.setText({
             'unsupported': 'A voice model that acts out each line. It needs an NVIDIA graphics card with 8 GB of memory.',
             'available': f'Your {core.gpu[0] if core.gpu else "graphics card"} can run a voice model that acts out each line. '
-                         'One download of about 8 GB.',
+                         'One download of about 8 GB, with 25 GB of free disk space.',
             'installing': core.studio_text or 'Installing. You can keep playing.',
             'loading': 'Loading on your graphics card. The standard voice fills in until it is ready.',
             'ready': 'Ready on your graphics card.',

@@ -1,5 +1,6 @@
 """LOTRO Voice Next. Opens, prepares itself and starts listening."""
 from contextlib import suppress
+import faulthandler
 import sys
 import threading
 import time
@@ -27,6 +28,10 @@ def record(root):
                           + ''.join(traceback.format_tb(trace))+f'{kind.__name__}\n\n')
         if sys.stderr:
             traceback.print_exception(kind, error, trace)
+    with suppress(OSError):
+        # Crashes inside a library never reach Python, so they get a file of their own.
+        crashes = (root/'crash.log').open('a', encoding='utf-8')
+        faulthandler.enable(crashes)
     sys.excepthook = write
     threading.excepthook = lambda args: write(args.exc_type, args.exc_value, args.exc_traceback)
 

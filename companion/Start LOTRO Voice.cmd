@@ -49,7 +49,7 @@ if /i "%~1"=="--check" goto check
 start "" "%VENV%\Scripts\pythonw.exe" "%~dp0app.py"
 exit /b 0
 :check
-"%VENV%\Scripts\python.exe" smoke.py
+"%VENV%\Scripts\python.exe" -u -X faulthandler smoke.py
 exit /b %errorlevel%
 :fail
 echo.

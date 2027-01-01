@@ -458,6 +458,9 @@ class Companion:
     def install_expressive(self):
         if self.installing:
             return
+        if shutil.disk_usage(self.root).free < 25e9 and self.studio_state() == 'available':
+            self.tell('note', 'The expressive voice needs 25 GB of free disk space while it installs.')
+            return
         self.installing = True
         self.studio.unload()
         self.tell('state')
