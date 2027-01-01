@@ -38,7 +38,10 @@ class Camera:
 
     def grab(self, x, y, width, height):
         # Any change of the words changes the picture as well.
-        tone = 60+hash(str(self.base.boxes)) % 120
+        seen = self.base.seen
+        if str(self.base.boxes) not in seen:
+            seen.append(str(self.base.boxes))
+        tone = 60+50*(seen.index(str(self.base.boxes)) % 4)
         return numpy.full((height, width, 4), tone, numpy.uint8)
 
 
@@ -63,7 +66,7 @@ class Base(unittest.TestCase):
         self.voice.root, self.voice.cache = self.root, self.sounds
         self.events = []
         self.installed = True
-        self.window, self.boxes = WINDOW, []
+        self.window, self.boxes, self.seen = WINDOW, [], []
         for target, name, value in (
                 (core.voice, 'Engine', lambda root: self.voice),
                 (core.voice, 'installed', lambda root: self.installed),
