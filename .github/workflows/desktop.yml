@@ -215,8 +215,8 @@ jobs:
             --notes "Try LOTROVoice-12-scenes.wav to hear twelve performances in one file. Extract LOTROVoice-Listening-Room.zip and open Listen.html for 248 local recordings, voice comparisons and original scenes. For the Windows companion, extract LOTROVoice-Next-Windows.zip and open Start LOTRO Voice.cmd. Download voices in the app if needed. Existing 0.2 users can reuse their settings and model. This preview includes persistent casting, optional name OCR, a cast editor, 28 English voices and 183 two-voice blends. Delivery controls shape timing and volume. The unsigned Windows x64 build needs English OCR. Real quest recognition, gameplay performance and acting quality still need listener testing. Read the companion guide on the main branch for shortcuts and privacy." \
             LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip LOTROVoice-12-scenes.wav SHA256SUMS.txt
 
-  studio-release:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.6.2]')
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.9.0]')
     needs: verify
     runs-on: ubuntu-latest
     permissions:
@@ -229,18 +229,19 @@ jobs:
         with:
           name: community-preview
           path: dist
-      - name: Publish the Windows Studio preview
+      - name: Publish what was just checked
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: v0.9.0-preview.1
         run: |
           set -eu
-          if gh release view v0.6.2-preview.1 >/dev/null 2>&1; then exit 0; fi
-          cp samples/LOTROVoice-Live.mp3 dist/
+          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
+          grep -q "^VERSION = '0.9.0 preview'" companion/app.py
           cd dist
           unzip -tq LOTROVoice-Next-Windows.zip
-          sha256sum *.zip *.exe *.mp3 > SHA256SUMS.txt
-          gh release create v0.6.2-preview.1 --target "$GITHUB_SHA" --prerelease \
-            --title "LOTRO Voice Next 0.6.2 • Faster quest responses" \
-            --notes "Complete-looking quests get a faster independent second OCR pass. Studio prepares the Windows output during synthesis and reuses it briefly. Improved quest control filtering, scrolling confirmation, accented name rules, corrupt cache recovery, window checks, cancellation and learning diagnostics. Existing local models and casting are reused. Windows x64 packages are unsigned. Timings from synthetic panels are in the companion guide. Live game performance depends on hardware and the client." \
-            LOTROVoice-Next-Setup.exe LOTROVoice-Next-Windows.zip LOTROVoice-Live.mp3 SHA256SUMS.txt
+          unzip -p LOTROVoice-Next-Windows.zip app.py | tr -d '\r' | cmp - ../companion/app.py
+          sha256sum *.zip *.exe > SHA256SUMS.txt
+          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+            --title "LOTRO Voice Next 0.9.0 • Starts by itself, speaks sooner" --notes-file ../.github/release-notes.md \
+            LOTROVoice-Next-Setup.exe LOTROVoice-Next-Windows.zip SHA256SUMS.txt

@@ -4,7 +4,7 @@ Reads English quest dialogue aloud while you play *The Lord of the Rings Online*
 
 ## Start
 
-1. On 64-bit Windows 10 or 11, extract the ZIP to a folder you own and open **Start LOTRO Voice.cmd** in the **companion** folder. If you have the installer, **LOTROVoice-Next-Setup.exe**, run that instead.
+1. On 64-bit Windows 10 or 11, run **LOTROVoice-Next-Setup.exe**. Or extract **LOTROVoice-Next-Windows.zip** to a folder you own and open **Start LOTRO Voice.cmd**. In the source code that file is in the **companion** folder.
 2. Wait for the first start to finish. It downloads a private Python, the libraries, the voices (about 350 MB) and an optional quest library (about 75 MB) by itself.
 3. Play with the English client in windowed or borderless mode and open a quest.
 
