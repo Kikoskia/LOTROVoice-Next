@@ -6,6 +6,10 @@ import threading
 import time
 import traceback
 
+# Must come first. The Windows text reader carries an older C++ runtime, and Qt
+# crashes when that copy is already loaded.
+import PySide6.QtCore  # noqa: F401
+
 import core
 import screen
 from hotkeys import Hotkeys

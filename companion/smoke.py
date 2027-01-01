@@ -134,9 +134,9 @@ def main():
     for leftover in ('settings.json', 'learning'):
         path = ROOT/leftover
         shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
+    qt = app.application(['check'])
     if screen.WINDOWS:
         reader()
-    qt = app.application(['check'])
     log, notes = [], []
     companion, window = app.build(ROOT, lambda: Device(log))
     window.show()
