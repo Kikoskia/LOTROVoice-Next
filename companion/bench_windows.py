@@ -26,11 +26,6 @@ class Cam:
         s.view = np.ctypeslib.as_array((c.c_ubyte*(wd*ht*4)).from_address(p.value)).reshape(ht, wd, 4); s.w, s.h = wd, ht
     def grab(s, x=0, y=0):
         ok = gdi.BitBlt(s.mem, 0, 0, s.w, s.h, s.dc, x, y, 0x00CC0020); gdi.GdiFlush(); assert ok; return s.view
-print('--- capture')
-ms('PIL ImageGrab full screen', lambda: ImageGrab.grab())
-full = Cam(W, H); ms(f'BitBlt {W}x{H}', full.grab)
-part = Cam(700, 560); ms('BitBlt 700x560', part.grab)
-ms('copy 700x560', lambda: part.view.copy())
 import screen, smoke, quest_panel, vision, zlib, quest_index
 print('--- quest image', )
 img = smoke.quest(*smoke.QUESTS[0], True); panel = quest_panel.locate(img)
@@ -82,33 +77,8 @@ async def many(parts):
 for n in (1, 2, 3, 4):
     parts = cut(half, n); ms(f'long quest scale 1.25 in {n} parallel strips', lambda: runner.run(many(parts)))
     print('   ', sum(len(l.words) for r in runner.run(many(parts)) for l in r.lines), 'words')
-print('--- accuracy: word errors by font, pixel size and scaling rule')
-from PIL import ImageFont
-from difflib import SequenceMatcher
-TEXT = "'Well met, Halbarad! I'd not thought to see a friendly face on this road, not after what happened at Oatbarton. The wolves came down from the hills three nights ago, and they were not hunting for food. Will you carry 12 letters to Éogar of Bree-town? If you find him, tell him that I kept my promise...'"
-def draw(font, size, width=520):
-    f = ImageFont.truetype(font, size); im = Image.new('L', (width, 900), 255); d = ImageDraw.Draw(im); y, line = 14, ''
-    for word in TEXT.split()+['']:
-        if not word or d.textlength(line+' '+word, font=f) > width-30: d.text((14, y), line, font=f, fill=25); y += round(size*1.3); line = word
-        else: line = (line+' '+word).strip()
-    return np.asarray(im.crop((0, 0, width, y+14)))
-def height(a):
-    r = (a < 140).any(1); e = np.flatnonzero(np.diff(np.r_[False, r, False])).reshape(-1, 2); return float(np.median(e[:, 1]-e[:, 0]))
-def errors(t):
-    x, y = TEXT.split(), t.split(); return max(len(x), len(y))-sum(b.size for b in SequenceMatcher(None, x, y, autojunk=False).get_matching_blocks())
-total = {}
-for font in ('arial.ttf', 'verdana.ttf', 'georgia.ttf', 'times.ttf', 'trebuc.ttf', 'pala.ttf'):
-    for size in (11, 12, 13, 14, 16, 18, 21, 26):
-        a = draw(font, size); h = height(a); row = []
-        for rule in (1, 1.5, 2, 'h22', 'h26', 'h30'):
-            k = rule if not isinstance(rule, str) else min(3., max(1., int(rule[1:])/h))
-            x = np.asarray(Image.fromarray(a).resize((round(a.shape[1]*k), round(a.shape[0]*k)), Image.Resampling.BICUBIC)) if k != 1 else a
-            t = T(); got = words(x, True); cost = 1000*(T()-t); e = errors(got); row.append(f'{rule}:{e}'); q = total.setdefault(str(rule), [0, 0.]); q[0] += e; q[1] += cost
-            if rule == 'h26' and e: miss = [w for w in got.split() if w not in TEXT.split()][:6]
-        print(f'{font:12s}{size:3d}px row height {h:4.0f}', *row, flush=True)
-print({k: (v[0], round(v[1]/48, 1)) for k, v in total.items()}, 'total errors, mean ms')
 print('--- index')
-db = Path('check/reference.db')
+db = Path('check/reference.db').resolve()
 if db.exists():
     text = 'The road is long and I have not seen my brother since the harvest ended last year.'; ms('match', lambda: quest_index.match(db, text)); ms('gender', lambda: quest_index.gender(db, 'Halbarad'))
 print('--- files')
