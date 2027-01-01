@@ -22,6 +22,10 @@ class TestCompanion(unittest.TestCase):
         self.assertEqual(clean('Level: 12\nI have two objectives in mind.\nRewards\nGold'),'I have two objectives in mind.')
         self.assertEqual(clean('Visit the camp.\nIs it safe?'),'Visit the camp. Is it safe?')
 
+    def test_misread_letters(self):
+        self.assertEqual(clean("'l have heard it, and l'll go. | know."),"'I have heard it, and I'll go. I know.")
+        self.assertEqual(clean("L'Arc and a tall wall fell. All is well."),"L'Arc and a tall wall fell. All is well.")
+
     def test_segments(self):
         line = ('One short sentence. A longer sentence, with some commas. '*20).strip()
         parts = list(segments(line))

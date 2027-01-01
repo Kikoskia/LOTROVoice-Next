@@ -20,7 +20,9 @@ def clean(text):
             continue
         if line:
             lines.append(line)
-    return re.sub(r'\s+([?!.,;:])', r'\1', ' '.join(lines))
+    text = re.sub(r'\s+([?!.,;:])', r'\1', ' '.join(lines))
+    # A lone small L or a bar is the word I, as in "l have" or "l'll".
+    return re.sub(r"(?<![\w’'.-])([‘’'“\"]?)[l|](?=\s+[a-z]|['’](?:m|ll|ve|d)\b)", r'\1I', text)
 
 
 def pronounce(text, rules):

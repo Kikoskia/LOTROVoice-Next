@@ -124,7 +124,7 @@ class Home(QWidget):
         if reader:
             self.detail.setText('Windows needs one more component to read English text.')
             self.step.setText('Add English (United States) under Language, with its optional text recognition feature. '
-                              'Then reopen this app.')
+                              'Reading begins by itself afterwards. If it does not, reopen this app.')
         elif self.core.problem:
             self.detail.setText('The voices could not be prepared.')
         self.setup.setVisible(bool(step or self.core.problem or reader))

@@ -244,7 +244,6 @@ def extract(boxes, size, panel, target='', lookup=None):
             body.append(a)
     text = clean('\n'.join(a.text for a in body))
     text = re.sub(r'(?<=\w)- (?=[a-z])', '-', text)
-    text = re.sub(r"(?<!\S)\|(?=\s+[a-z])", "I", text)
     if not text or len(text) > 3000 or not re.search(r'[a-zA-Z]{2}', text):
         return None, 'No readable dialogue'
     hit = lookup(text) if lookup else quest_index.Hit(text)

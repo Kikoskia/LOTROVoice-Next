@@ -28,6 +28,7 @@ import app
 import quest_index
 import screen
 import stage
+import vision
 import voice
 from hotkeys import Hotkeys
 
@@ -362,7 +363,7 @@ def soak(seconds):
         play.pump(lambda: core.history and core.history[0].id != newest, 6, f'quest {shown}')
         slow.append(time.perf_counter()-opened)
         seen = core.history[0].text
-        assert seen[:20] == text[:20] or quest_index.words(seen)[:3] == quest_index.words(text)[:3], (seen, text)
+        assert vision.echoes(seen, text) or quest_index.words(text)[-3:] == quest_index.words(seen)[-3:], (seen, text)
         play.rest(picker.choice((.05, .2, .6, 1.5)))
         if picker.random() < .4:
             play.game.clear()
