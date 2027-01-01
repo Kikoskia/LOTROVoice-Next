@@ -10,6 +10,7 @@ missing and reports how long a player waits for the first word.
 """
 from contextlib import suppress
 import ctypes
+import faulthandler
 import json
 import os
 from pathlib import Path
@@ -215,11 +216,13 @@ class Play:
 
     def pump(self, until, seconds, what):
         end = time.monotonic()+seconds
+        faulthandler.dump_traceback_later(seconds+40, exit=True)        # Should anything ever block, show where.
         while not until():
             self.qt.processEvents()
             time.sleep(.002)
             watcher = self.core.watcher
             assert time.monotonic() < end, (what, self.core.status(), watcher.detail, watcher.problem, screen.game())
+        faulthandler.dump_traceback_later(60, exit=True)
 
     def rest(self, seconds):
         self.pump(lambda end=time.monotonic()+seconds: time.monotonic() > end, seconds+2, 'a moment')
@@ -329,6 +332,7 @@ def check():
     keys.close()
     play.close()
     print('Interface passed')
+    faulthandler.cancel_dump_traceback_later()
     launch()
     voice.audition(ROOT, HERE/'auditions')
     print('Voices passed')
@@ -381,6 +385,7 @@ def soak(seconds):
     print(f'{100*(time.process_time()-idle[0])/(time.monotonic()-idle[1]):.0f}% of one core while only watching')
     assert after[0] <= before[0]+3
     play.close()
+    faulthandler.cancel_dump_traceback_later()
 
 
 if __name__ == '__main__':
