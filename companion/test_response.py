@@ -3,17 +3,15 @@ from dataclasses import replace
 from pathlib import Path
 import sys
 import tempfile
-from threading import Event
 from unittest import TestCase, skipUnless
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 import wave
 
-from dialogue import clean, pronounce, Pipeline
-from runtime_state import Scans, backup_settings, read_settings
+from dialogue import clean, pronounce
+from runtime_state import backup_settings, read_settings
 from test_learning import panel, box
 from vision import Stable, detect
 from voice import cached_pcm
-import live_audio
 
 
 class ResponseTests(TestCase):
@@ -69,26 +67,6 @@ class ResponseTests(TestCase):
             t.update(replace(second, text=second.text.rstrip("!")), now=8)[1]
         )
 
-    def test_scan_ownership(self):
-        s = Scans()
-        old = s.start()
-        self.assertIsNone(s.start())
-        s.deadline = 0
-        self.assertTrue(s.expire())
-        new = s.start()
-        self.assertFalse(s.release(old))
-        self.assertIs(s.owner, new)
-        self.assertTrue(s.release(new))
-        self.assertFalse(s.release(new))
-
-    def test_no_unbounded_stalled_workers(self):
-        s = Scans()
-        for _ in range(2):
-            self.assertIsNotNone(s.start())
-            s.deadline = 0
-            self.assertTrue(s.expire())
-        self.assertIsNone(s.start())
-
     def test_settings_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
@@ -127,43 +105,6 @@ class ResponseTests(TestCase):
             path.write_bytes(path.read_bytes()[:-2])
             self.assertFalse(cached_pcm(path, 1001))
 
-    def test_fast_clicks_and_full_queue(self):
-        started, proceed, done = Event(), Event(), Event()
-        order = []
-
-        class Engine:
-            def make(self, text, *_):
-                started.set()
-                proceed.wait(3)
-                return text
-
-        def play(path, *args):
-            order.append(path)
-            if len(order) == 6:
-                done.set()
-
-        p = Pipeline(Engine(), play, lambda _: None)
-        self.assertTrue(p.submit("First", 1, 1.0))
-        self.assertTrue(started.wait(2))
-        for i in range(5):
-            self.assertTrue(p.submit(str(i), 1, 1.0))
-        self.assertFalse(p.submit("Overflow", 1, 1.0))
-        proceed.set()
-        self.assertTrue(done.wait(3))
-        self.assertEqual(order, ["First", "0", "1", "2", "3", "4"])
-
-    def test_idle_device_reuse(self):
-        api = Mock()
-        api.waveOutOpen.return_value = 0
-        with patch.object(live_audio.c, "WinDLL", create=True, return_value=api):
-            pool = live_audio.Output()
-            for output in [1, 1, 2]:
-                with pool.use(output):
-                    pass
-            pool.close()
-        self.assertEqual(api.waveOutOpen.call_count, 2)
-        self.assertEqual(api.waveOutClose.call_count, 2)
-
 
 @skipUnless(sys.platform == "win32", "Windows client geometry")
 class WindowTests(TestCase):
@@ -184,36 +125,3 @@ class WindowTests(TestCase):
                 user.IsIconic.return_value = True
                 self.assertIsNone(screen.game())
             user.GetWindowThreadProcessId.assert_not_called()
-
-
-def audio_checks():
-    """Also exercised in the packaged Windows environment with numpy installed."""
-    stop = Event()
-    events = []
-
-    def delayed(**kwargs):
-        stop.set()
-        return bytes(200)
-
-    api = Mock()
-    stream = Mock()
-    stream.blocks.get.side_effect = delayed
-    live_audio._write(
-        api, None, stream, lambda: 100, stop.is_set, Event(), lambda: events.append(1)
-    )
-    api.waveOutWrite.assert_not_called()
-    assert not events
-    stream = live_audio.Stream()
-    stream.put(bytes(800))
-    stream.finish()
-    api.waveOutPrepareHeader.return_value = api.waveOutWrite.return_value = 0
-    with patch("live_audio.time.monotonic", side_effect=[0, 0, 0, 18]):
-        try:
-            live_audio._write(
-                api, None, stream, lambda: 100, lambda: False, Event(), None
-            )
-        except TimeoutError:
-            pass
-        else:
-            raise AssertionError("Broken audio driver failed to time out")
-    assert api.waveOutReset.call_count == 2

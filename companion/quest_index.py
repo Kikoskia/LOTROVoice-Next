@@ -13,6 +13,60 @@ SOURCE = 'https://raw.githubusercontent.com/LotroCompanion/lotro-data/b843503d2f
 FILES = [('quests.xml', 35055123, 'd546c429c2cea2483053a824d2d07ca5f798a5abe060bab758310358235a3b81'),
          ('labels/en/quests.xml', 39869197, '7bc83e385259a187e56276a373e8d260eae1c627fae43d99a42e33d4e38c5b73')]
 
+PEOPLE = ('NPCs.xml', 1082370, '661880521d1fc37bbb5acbdfa6eade6d0d8e28d81f98c3766deef19ecc688477')
+
+
+def fetch(entry, source=None, report=lambda fraction: None):
+    """Read one published file and accept it only if it matches the pinned hash."""
+    name, size, digest = entry
+    data = bytearray()
+    with (open(source, 'rb') if source else urllib.request.urlopen(SOURCE+name, timeout=90)) as src:
+        while block := src.read(1 << 20):
+            data += block
+            if len(data) > size:
+                break
+            report(len(data)/size)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError('Reference download incomplete or changed. Please retry later.')
+    return bytes(data)
+
+
+def people(data):
+    """Names with one unambiguous gender in the published character list."""
+    found = {}
+    for el in ET.fromstring(data).iter('NPC'):
+        name = ' '.join(words(el.get('name', '')))
+        gender = {'MALE': 'Male', 'FEMALE': 'Female'}.get(el.get('gender'))
+        if name and gender:
+            found[name] = gender if found.get(name, gender) == gender else None
+    return [(name, gender) for name, gender in found.items() if gender]
+
+
+def add_people(path, data):
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS people(name TEXT PRIMARY KEY, gender TEXT)')
+        db.executemany('INSERT OR REPLACE INTO people VALUES(?,?)', people(data))
+        db.commit()
+
+
+def complete(path):
+    try:
+        with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro', uri=True)) as db:
+            return db.execute('SELECT count(*) FROM people').fetchone()[0] > 0
+    except sqlite3.Error:
+        return False
+
+
+def gender(path, name):
+    if not name or not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
+            row = db.execute('SELECT gender FROM people WHERE name=?', (' '.join(words(name)),)).fetchone()
+            return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
 
 def words(text):
     return re.findall(r'\w+', text.casefold().replace('’', '').replace("'", ''))
@@ -28,21 +82,27 @@ def index(path, records):
         return count
 
 
-def install(path, notify, local=None):
+def install(path, notify=lambda text, fraction=None: None, local=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and not complete(path) and not local:
+        # An index from an earlier version only lacks the character list.
+        notify('Downloading character list', None)
+        add_people(path, fetch(PEOPLE))
+        return
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         files = []
-        for i, (name, size, digest) in enumerate(FILES):
-            notify('Checking ' + name + ' …')
-            with (open(local[i], 'rb') if local else urllib.request.urlopen(SOURCE+name, timeout=90)) as src:
-                data = src.read(size+1)
-            if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError('Reference download incomplete or changed. Please retry later.')
+        entries = [*FILES, PEOPLE]
+        total = sum(size for _, size, _ in entries)
+        done = 0
+        for i, entry in enumerate(entries):
+            def report(fraction, done=done, size=entry[1]):
+                notify('Downloading quest library', (done+fraction*size)/total)
             dest = Path(tmp)/str(i)
-            dest.write_bytes(data)
+            dest.write_bytes(fetch(entry, local[i] if local else None, report))
             files.append(dest)
-        notify('Linking English dialogue to speakers …')
+            done += entry[1]
+        notify('Linking dialogue to speakers', None)
         labels = {}
         for _, el in ET.iterparse(files[1]):
             if el.tag == 'label':
@@ -65,6 +125,7 @@ def install(path, notify, local=None):
         count = index(built, records())
         if count < 10000:
             raise ValueError('Incomplete index')
+        add_people(built, files[2].read_bytes())
         built.replace(path)
         return count
 

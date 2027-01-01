@@ -1,43 +1,10 @@
-"""Main-thread scan ownership and validation of the local preferences file."""
+"""Validation and recovery of the local preferences file."""
 
 import json
 import math
 import tempfile
-import time
 from ensemble import valid
 from direction import ACTORS
-
-
-class Scans:
-    """Only the latest owner can release a scan. Bound orphaned native calls."""
-
-    def __init__(self):
-        self.owner = None
-        self.pending = set()
-        self.deadline = 0
-
-    def start(self):
-        if self.owner is not None or len(self.pending) >= 2:
-            return None
-        self.owner = object()
-        self.pending.add(self.owner)
-        self.deadline = (
-            time.monotonic() + 14
-        )  # a manual name and body can require two OCR calls
-        return self.owner
-
-    def expire(self):
-        if self.owner is not None and time.monotonic() >= self.deadline:
-            self.owner = None
-            return True
-        return False
-
-    def release(self, ticket):
-        self.pending.discard(ticket)
-        if ticket is None or ticket is not self.owner:
-            return False
-        self.owner = None
-        return True
 
 
 def number(n):
@@ -62,6 +29,8 @@ def valid_record(row):
             )
         )
         and type(row.get("variation", 0)) is int
+        and number(row.get("pitch", 0))
+        and abs(row.get("pitch", 0)) <= 4
         and ("actor" not in row or row["actor"] in ACTORS)
     )
 
@@ -117,6 +86,14 @@ def read_settings(path):
         "narrator_register",
         "narrator_mode",
         "studio_device",
+        "quality",
+        "policy",
+        "narrator_pitch",
+        "listen",
+        "learning",
+        "tray",
+        "use_region",
+        "lore",
     ):
         if key not in data:
             continue
@@ -125,6 +102,14 @@ def read_settings(path):
             good = number(value) and (
                 0.75 <= value <= 1.3 if key == "speed" else 0 <= value <= 100
             )
+        elif key in ("listen", "learning", "tray", "use_region", "lore"):
+            good = isinstance(value, bool)
+        elif key == "quality":
+            good = value in ("Automatic", "Standard")
+        elif key == "policy":
+            good = value in ("switch", "queue")
+        elif key == "narrator_pitch":
+            good = number(value) and abs(value) <= 4
         elif key == "narrator":
             good = valid(value)
         elif key in ("recent", "recent_actors"):

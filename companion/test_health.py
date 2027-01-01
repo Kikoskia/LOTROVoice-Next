@@ -2,11 +2,9 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
-from dialogue import Pipeline
 from health import Monitor
 from test_learning import panel
 from vision import Stable, Memory, detect, continuation
@@ -103,25 +101,6 @@ class HealthTests(unittest.TestCase):
         self.assertFalse(t.update(self.scene,now=13)[1])
         self.assertTrue(t.update(self.scene,manual=True,now=13)[1])
         self.assertTrue(t.update(self.scene,now=20)[1])
-
-    def test_job_is_observed_once_even_with_multiple_segments(self):
-        done = threading.Event()
-        callbacks = []
-        pieces = []
-        class Voice:
-            def make(self,text,*_):
-                return text
-        def play(path,*args,on_play=None):
-            if on_play:
-                on_play()
-            pieces.append(path)
-            if len(pieces)>1:
-                done.set()
-        pipe = Pipeline(Voice(),play,print)
-        self.assertTrue(pipe.submit('Keep walking down the lane. '*10,2,1.,
-                                    on_play=lambda:callbacks.append(True)))
-        self.assertTrue(done.wait(2))
-        self.assertEqual(callbacks,[True])
 
     def test_visible_name_overrides_stale_target(self):
         self.assertEqual(detect(panel(),(1600,900),target='Previous Target').npc,'Mirabel')

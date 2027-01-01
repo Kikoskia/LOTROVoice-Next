@@ -1,5 +1,6 @@
 """English quest panel detection. No image, text or speaker goes into the layout store."""
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from statistics import median
 import json
 import re
@@ -291,6 +292,31 @@ class Memory:
         self.items = items
 
 
+def near(a,b):
+    """True when two word lists differ only by recognition noise, not by wording."""
+    if a==b:
+        return True
+    if min(len(a),len(b))<5:
+        return False
+    changes = 0
+    for kind,i,j,k,l in SequenceMatcher(None,a,b,autojunk=False).get_opcodes():
+        if kind=='equal':
+            continue
+        x,y = ''.join(a[i:j]),''.join(b[k:l])
+        if not x or not y:
+            if len(x or y)>1:
+                return False
+        elif SequenceMatcher(None,x,y,autojunk=False).ratio()<.6:
+            return False
+        changes += 1
+    return changes<=max(1,len(a)//10)
+
+
+def echoes(text,other):
+    """The same passage again, whatever the speaker was taken to be."""
+    return bool(text and other) and near(quest_index.words(text),quest_index.words(other))
+
+
 class Stable:
     def __init__(self):
         self.last = self.spoken = None
@@ -301,7 +327,7 @@ class Stable:
     def same(a,b):
         if not a or not b or a.npc!=b.npc or a.category!=b.category or distance(a.layout,b.layout)>42:
             return False
-        return a.text==b.text or quest_index.words(a.text)==quest_index.words(b.text)
+        return a.text==b.text or near(quest_index.words(a.text),quest_index.words(b.text))
 
     def accepted(self,scene,now):
         self.spoken = scene
@@ -313,6 +339,6 @@ class Stable:
         self.misses = 0 if scene and scene.text else self.misses+1
         if self.misses>=2:
             self.spoken = None
-        duplicate = (self.same(scene,self.spoken) or any(
-            now-t<7 and s.npc==scene.npc and (s.text==scene.text or self.same(s,scene)) for t,s in self.recent)) if scene else False
+        duplicate = (self.same(scene,self.spoken) or self.spoken and echoes(scene.text,self.spoken.text) or any(
+            now-t<7 and echoes(scene.text,s.text) for t,s in self.recent)) if scene else False
         return bool(scene and stable), bool(scene and (manual or not duplicate))

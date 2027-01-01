@@ -1,24 +1,31 @@
-"""Read a foreground LOTRO client on Windows."""
+"""Read a foreground LOTRO client on Windows. Elsewhere it reports that no game is open."""
 import asyncio
 import ctypes as c
 from ctypes import wintypes as w
 from pathlib import Path
+import sys
 import time
 
-user = c.WinDLL('user32', use_last_error=True)
-kernel = c.WinDLL('kernel32', use_last_error=True)
-user.GetForegroundWindow.restype = w.HWND
-user.IsIconic.argtypes = [w.HWND]
-user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
-user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
-user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
-kernel.OpenProcess.restype = w.HANDLE
-kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
-kernel.CloseHandle.argtypes = [w.HANDLE]
-user.SetProcessDpiAwarenessContext(c.c_void_p(-4))
+WINDOWS = sys.platform == 'win32'
+if WINDOWS:
+    user = c.WinDLL('user32', use_last_error=True)
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    user.GetForegroundWindow.restype = w.HWND
+    user.IsIconic.argtypes = [w.HWND]
+    user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+    user.ClientToScreen.argtypes = [w.HWND, c.POINTER(w.POINT)]
+    user.GetClientRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
+    kernel.OpenProcess.restype = w.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    user.SetProcessDpiAwarenessContext(c.c_void_p(-4))
+else:
+    user = kernel = None
 
 
 def game():
+    if user is None:
+        return None
     hwnd = user.GetForegroundWindow()
     if not hwnd or user.IsIconic(hwnd):
         return None
@@ -137,6 +144,8 @@ async def recognize(image, positioned=False, pixels=None):
 
 
 def documents():
+    if user is None:
+        raise OSError('Only available on Windows.')
     buf = c.create_unicode_buffer(32768)
     if c.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) != 0:
         raise OSError('Windows Documents folder is unavailable.')

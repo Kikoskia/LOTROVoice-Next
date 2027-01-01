@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 import dataclasses
 import quest_index
-from vision import detect, Memory, Stable, rows
+from vision import detect, Memory, Stable
 
 
 def box(t,x,y):
@@ -115,5 +115,5 @@ class Tests(unittest.TestCase):
     def test_download_integrity(self):
         self.file.write_bytes(b'wrong')
         with self.assertRaises(ValueError):
-            quest_index.install(self.file,lambda _:None,[self.file])
+            quest_index.install(self.file,lambda *_:None,[self.file])
         self.assertEqual(self.file.read_bytes(),b'wrong')
