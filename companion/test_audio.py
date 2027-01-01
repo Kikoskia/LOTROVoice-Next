@@ -262,6 +262,8 @@ class Delivery(unittest.TestCase):
         line = next(direct('Hush! They are listening.'))
         self.assertEqual(line.text, 'Hush! They are listening.')
         self.assertEqual(speakable(line.text), 'Hush, They are listening.')
+        self.assertEqual(speakable('The road is clear'), 'The road is clear.')
+        self.assertEqual(speakable('The road,'), 'The road,')
 
 
 WORKER = '''

@@ -109,8 +109,12 @@ def joined(text):
 
 
 def speakable(text):
-    """The model garbles a lone short word. Lean it on the next phrase instead."""
-    return re.sub(r'^([^\W\d_]{1,8})[.!] (?=\w)', r'\1, ', text)
+    """The model garbles a lone short word. Lean it on the next phrase instead.
+
+    Recognition tends to lose the last full stop, and without one a line sounds cut off.
+    """
+    text = re.sub(r'^([^\W\d_]{1,8})[.!] (?=\w)', r'\1, ', text)
+    return text+'.' if text[-1:].isalnum() else text
 
 
 def clauses(sentence, opening):

@@ -15,7 +15,8 @@ BLOCK = re.compile(r'\b(?:backpacks?|inventory|bags? ?\d|item level|durability|a
 META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\s*:?$|choose (?:one|a reward)|select a reward|bestow quest|completing this quest will|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
 BUTTON = re.compile(r'^(?:accept|decline|finish|continue|complete|bestow)(?: now| quest)?$', re.I)
 SIDE = re.compile(r'^(?:next|quest) objectives?\b', re.I)
-NAME = re.compile(r'^(?:NPC|speaker|talking to)\s*:\s*(.+)$', re.I)
+# Windows often reads the colon after a label as a full stop.
+NAME = re.compile(r'^(?:(?:NPC|speaker|talking to)\s*:|NPC\s*[.;,])\s*(.+)$', re.I)
 LABELS = ('quest', 'uncertain', 'ignore')
 
 

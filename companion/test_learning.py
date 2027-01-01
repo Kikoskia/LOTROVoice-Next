@@ -35,6 +35,11 @@ class Tests(unittest.TestCase):
             self.assertEqual(s.npc,'Mirabel')
             self.assertTrue(self.mem.decide(s))
 
+    def test_misread_name_label(self):
+        boxes = [(t.replace('NPC:','NPC.'),*b) for t,*b in panel()]
+        scene = detect(boxes,self.size)
+        self.assertEqual(scene.npc,'Mirabel')
+
     def test_chat_login(self):
         for word in ['Password','Email address','Private message','tells you','hello@invalid']:
             self.assertIsNone(detect(panel()+[box(word,2,3)],self.size))

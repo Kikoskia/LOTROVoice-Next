@@ -289,9 +289,10 @@ class Companion:
             return
         if remember:
             self.history.appendleft(request)
-            self.save()
+        self.narrator.say(request, policy)      # Before the slow parts.
+        if remember:
             self.tell('history')
-        self.narrator.say(request, policy)
+            self.save()
         self.tell('state')
 
     def replay(self, request=None):
