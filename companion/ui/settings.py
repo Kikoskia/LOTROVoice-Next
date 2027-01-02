@@ -167,7 +167,7 @@ class Settings(QWidget):
                     line('Start listening when this app opens', '', Switch('Start listening', prefs['listen'], lambda on: put('listen', on))),
                     line('Keep running in the tray when closed', 'Quests are still read while the window is hidden.',
                          Switch('Keep in tray', prefs['tray'], lambda on: put('tray', on))),
-                    line('Start as administrator', 'Windows asks for your confirmation each time. Normally there is no need for it.',
+                    line('Start as administrator', 'Windows asks for your confirmation at each start. Without it the app works as well.',
                          Switch('Start as administrator', prefs['admin'], lambda on: put('admin', on))),
                     ask, pause, spot,
                     line('When a new quest opens mid-speech', 'Speech fades out between two words, never in the middle of one.', policy)),

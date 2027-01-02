@@ -156,7 +156,7 @@ def launch():
         # Reuse the downloads, so this does not fetch them again.
         shutil.copytree(ROOT/voice.PACK, root/voice.PACK)
         shutil.copyfile(ROOT/quest_index.NAME, root/quest_index.NAME)
-        (root/'settings.json').write_text('{"offer_hidden": true}')
+        (root/'settings.json').write_text('{"offer_hidden": true, "admin": false}')
         first = subprocess.Popen([sys.executable, str(HERE/'app.py')], env=env)
         try:
             time.sleep(7)

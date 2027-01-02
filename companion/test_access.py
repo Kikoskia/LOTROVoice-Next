@@ -1,5 +1,5 @@
 """Our own files stay readable, however the app was started."""
-import json
+import contextlib
 from pathlib import Path
 import subprocess
 import sys
@@ -17,12 +17,39 @@ def rights(path):
     return subprocess.run(['icacls', str(path)], capture_output=True, text=True).stdout
 
 
+def given_to_administrators(path):
+    """Windows makes them the owner of what a program with their rights creates, on most computers."""
+    subprocess.run(['icacls', str(path), '/setowner', '*S-1-5-32-544', '/t', '/q'], capture_output=True, check=True)
+
+
+@contextlib.contextmanager
+def ordinary():
+    """What a start without administrator rights would be allowed to do. Only for this thread."""
+    import ctypes
+    from ctypes import wintypes as w
+    kernel, security = ctypes.WinDLL('kernel32'), ctypes.WinDLL('advapi32')
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    handle = ctypes.POINTER(w.HANDLE)
+    security.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, handle]
+    security.CreateRestrictedToken.argtypes = [w.HANDLE, w.DWORD, *[w.DWORD, ctypes.c_void_p]*3, handle]
+    security.ImpersonateLoggedOnUser.argtypes = [w.HANDLE]
+    own, less = w.HANDLE(), w.HANDLE()
+    assert security.OpenProcessToken(kernel.GetCurrentProcess(), 0xF01FF, ctypes.byref(own))
+    assert security.CreateRestrictedToken(own, 4, 0, None, 0, None, 0, None, ctypes.byref(less))
+    assert security.ImpersonateLoggedOnUser(less)
+    try:
+        yield
+    finally:
+        security.RevertToSelf()
+        kernel.CloseHandle(own)
+        kernel.CloseHandle(less)
+
+
 class Access(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)/'data'
-        self.root.mkdir()
+        room = workspace(tempfile.gettempdir(), 'lvn-test-')    # A folder from tempfile would be closed itself.
+        self.root = room.__enter__()
+        self.addCleanup(room.__exit__, None, None, None)
 
     def test_a_workspace_leaves_only_what_was_moved_out(self):
         with self.assertRaises(ValueError), workspace(self.root) as folder:
@@ -48,30 +75,59 @@ class Access(unittest.TestCase):
         self.assertIn('B', line.split('"')[1])
 
     def test_the_choice_to_start_as_administrator(self):
-        self.assertFalse(access.wanted(self.root))
-        for text, expected in (('{"admin": true}', True), ('{"admin": 1}', False), ('[]', False), ('{', False)):
+        self.assertTrue(access.wanted(self.root))       # The first start has no settings yet.
+        for text, expected in (('{"admin": false}', False), ('{"admin": true}', True), ('{}', True), ('[]', True), ('{', True)):
             (self.root/'settings.json').write_text(text)
             self.assertEqual(access.wanted(self.root), expected, text)
 
-    @unittest.skipUnless(WINDOWS, 'Windows permissions')
-    def test_unpacked_files_have_ordinary_permissions(self):
-        with workspace(self.root) as folder:
-            (folder/'model').write_text('x')
-            (folder/'model').rename(self.root/'model')
-        (self.root/'plain').write_text('x')
-        self.assertEqual(rights(self.root/'model').split(' ', 1)[1].replace('model', ''),
-                         rights(self.root/'plain').split(' ', 1)[1].replace('plain', ''))
+    def test_the_entry_an_error_is_about(self):
+        about = lambda name: access.entry(self.root, PermissionError(13, 'Access is denied', name))
+        self.assertEqual(about(str(self.root/'voices'/'model.onnx')), self.root/'voices')
+        for other in (None, '/elsewhere/file', str(self.root), 7):
+            self.assertIsNone(about(other))
+        self.assertIsNone(access.entry(self.root, ValueError()))
 
-    @unittest.skipUnless(WINDOWS and access.administrator(), 'Changes permissions as administrator')
+    def test_in_use_is_not_denied(self):
+        busy = PermissionError(13, 'in use')
+        busy.winerror = 32
+        self.assertFalse(access.denied(busy))
+        self.assertTrue(access.denied(PermissionError(13, 'Access is denied')))
+
+    @unittest.skipUnless(WINDOWS, 'Windows permissions')
+    def test_who_is_asked(self):
+        self.assertFalse(access.limited() and access.administrator())
+
+    @unittest.skipUnless(WINDOWS and access.administrator(), 'Needs the rights it takes away')
+    def test_a_normal_start_reads_what_an_administrator_unpacked(self):
+        with workspace(self.root) as folder:
+            (folder/'voices').mkdir()
+            (folder/'voices'/'model').write_text('x')
+            (folder/'voices').rename(self.root/'voices')
+        given_to_administrators(self.root/'voices')
+        with ordinary():
+            self.assertEqual(access.locked(self.root), [])
+            self.assertEqual((self.root/'voices'/'model').read_text(), 'x')
+
+    @unittest.skipUnless(WINDOWS and access.administrator(), 'Needs the rights it takes away')
     def test_closed_files_are_repaired(self):
+        """Exactly what versions before 0.9.1 left behind, in a folder whose name is awkward for a command line."""
         voices = self.root/'voices & more'
-        voices.mkdir()
-        (voices/'model').write_text('x')
-        for path in (voices/'model', voices):
-            subprocess.run(['icacls', str(path), '/inheritance:r', '/grant:r', '*S-1-5-18:F'], capture_output=True, check=True)
-        self.assertEqual(access.locked(self.root), [voices])
-        self.assertTrue(access.repair(self.root), rights(voices))
-        self.assertEqual((voices/'model').read_text(), 'x')
+        with tempfile.TemporaryDirectory(dir=self.root) as folder:
+            (Path(folder)/'voices'/'deep').mkdir(parents=True)
+            for name in ('words', 'deep/model'):
+                (Path(folder)/'voices'/name).write_text('x')
+            (Path(folder)/'voices').rename(voices)
+        given_to_administrators(voices)
+        with ordinary():
+            self.assertEqual(access.locked(self.root), [voices], rights(voices))
+            with self.assertRaises(PermissionError) as caught:
+                (voices/'words').is_file()
+        print('A normal start gets:', str(caught.exception).split(':')[0])
+        self.assertEqual(access.entry(self.root, caught.exception), voices)
+        self.assertTrue(access.repair(self.root, voices))       # Here nothing looks closed, it has to be named.
+        with ordinary():
+            self.assertEqual(access.locked(self.root), [], rights(voices))
+            self.assertEqual((voices/'deep'/'model').read_text(), 'x')
 
 
 if __name__ == '__main__':

@@ -173,11 +173,17 @@ class Startup(Base):
         self.assertTrue(app.locked)
         self.assertIn('administrator', app.status()[2])
         self.assertNotIn('model.onnx', app.status()[2])
-        with patch.object(core.access, 'repair', lambda root: False):
+        with patch.object(core.access, 'repair', lambda root, named: False):
             app.unlock()
             self.assertTrue(wait(lambda: self.count('note')))       # Declined, or still in use.
         self.assertFalse(app.voices_ready)
-        with patch.object(core.access, 'repair', lambda root: closed.pop() and closed.append(False) is None):
+        with patch.object(core.access, 'repair', lambda root, named: True):
+            app.unlock()
+            self.assertTrue(wait(lambda: app.problem and not app.locked))   # Repaired, but something else blocks them.
+        self.assertIn('security program', app.status()[2])
+        self.assertIn('PermissionError 13', app.report('x'))
+        closed[0] = False
+        with patch.object(core.access, 'repair', lambda root, named: True):
             app.unlock()
             self.assertTrue(wait(lambda: app.voices_ready))
         self.assertFalse(app.problem or app.locked)

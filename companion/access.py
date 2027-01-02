@@ -1,7 +1,8 @@
 """Windows permissions: files of our own that we may not read, and starting as administrator.
 
-The app needs no special rights. But files that were made by a copy started as
-administrator could be closed to a normal start. Windows then has to be asked once.
+The app asks to start as administrator, which can be switched off: it also works without.
+Files that were made by a copy with more rights could be closed to a normal start, though.
+Windows then has to be asked once to open them again.
 """
 import json
 import os
@@ -14,20 +15,36 @@ QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def denied(exc):
-    return isinstance(exc, PermissionError) or getattr(exc, 'winerror', None) == 5
+    """Not allowed, as opposed to being in use by another program."""
+    return isinstance(exc, PermissionError) and getattr(exc, 'winerror', None) in (None, 5)
 
 
-def locked(root):
-    """The entries of our data folder that hold something unreadable."""
+def locked(root, most=300):
+    """The entries of our data folder that hold something unreadable. Looks at the first files of each."""
     def closed(path):
+        nonlocal left
         try:
             if path.is_dir():
-                return any(closed(p) for p in sorted(path.iterdir())[:200] if p.is_file())
+                return any(left > 0 and closed(p) for p in sorted(path.iterdir()))
+            left -= 1
             with path.open('rb'):
                 return False
         except OSError as exc:
             return denied(exc)
-    return [path for path in sorted(Path(root).iterdir()) if closed(path)]
+    found = []
+    for path in sorted(Path(root).iterdir()):
+        left = most
+        if closed(path):
+            found.append(path)
+    return found
+
+
+def entry(root, exc):
+    """The entry of our data folder that an error is about, or None."""
+    try:
+        return Path(root)/Path(exc.filename).relative_to(root).parts[0]
+    except (AttributeError, TypeError, ValueError, IndexError):
+        return None
 
 
 def commands(paths, owner):
@@ -48,6 +65,28 @@ def administrator():
         return False
     import ctypes
     return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def limited():
+    """This person is an administrator, but this start has ordinary rights.
+
+    Only then does it make sense to ask. Anyone else would have to name another account,
+    and the app would open there, with other settings and voices.
+    """
+    if not WINDOWS:
+        return False
+    import ctypes
+    from ctypes import wintypes as w
+    kernel, security = ctypes.WinDLL('kernel32'), ctypes.WinDLL('advapi32')
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    security.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+    security.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
+    token, kind, size = w.HANDLE(), w.DWORD(), w.DWORD()
+    if not security.OpenProcessToken(kernel.GetCurrentProcess(), 8, ctypes.byref(token)):
+        return False
+    known = security.GetTokenInformation(token, 18, ctypes.byref(kind), 4, ctypes.byref(size))
+    kernel.CloseHandle(token)
+    return bool(known) and kind.value == 3      # 1: no such distinction, 2: has the rights, 3: could get them.
 
 
 def elevated(program, arguments, wait=False, show=0):
@@ -71,9 +110,9 @@ def elevated(program, arguments, wait=False, show=0):
     return True
 
 
-def repair(root):
-    """Make our own files readable again. Returns whether they are."""
-    paths = locked(root)
+def repair(root, named=None):
+    """Make our own files readable again, above all the entry an error named. Returns whether they are."""
+    paths = sorted({*locked(root), *([named] if named and named.exists() else [])})
     if paths:
         line = ' & '.join(commands(paths, account()))
         if administrator():
@@ -84,11 +123,11 @@ def repair(root):
 
 
 def wanted(root):
-    """The person chose to start the app as administrator."""
+    """Start as administrator, unless the person switched that off."""
     try:
-        return json.loads((Path(root)/'settings.json').read_text('utf-8')).get('admin') is True
+        return json.loads((Path(root)/'settings.json').read_text('utf-8')).get('admin') is not False
     except (OSError, ValueError, AttributeError):
-        return False
+        return True
 
 
 def restart():

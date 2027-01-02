@@ -6,6 +6,7 @@ Reads English quest dialogue aloud while you play *The Lord of the Rings Online*
 
 1. On 64-bit Windows 10 or 11, run **LOTROVoice-Next-Setup.exe**. Or extract **LOTROVoice-Next-Windows.zip** to a folder you own and open **Start LOTRO Voice.cmd**. In the source code that file is in the **companion** folder.
 2. Wait for the first start to finish. It downloads a private Python, the libraries, the voices (about 350 MB) and an optional quest library (about 75 MB) by itself.
+   At each start Windows asks whether the app may make changes, because it opens as administrator. If you answer no, it opens normally and works as well. **Start as administrator** in Settings turns the question off.
 3. Play with the English client in windowed or borderless mode and open a quest.
 
 That is all. The app starts listening when it opens, waits for the game and reads each quest once. Later starts take a second or two and work offline. The app is unsigned. Releases publish SHA-256 hashes to compare.
@@ -78,7 +79,7 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 - **Cannot read the game.** Windows needs English (United States) with its text recognition feature, under language settings. Run the game and this app with the same user and the same privileges.
 - **Wrong speaker.** Change or forget the character in Characters. Two people with identical names share a voice.
 - **No sound.** The first page says so when Windows does not take the sound. **Settings → Test sound** plays two notes and tells whether they went through. The app follows when you plug in headphones, and uses another output when the Windows default does not work.
-- **Windows denies access to the voices.** That happens when a copy of the app was once started as administrator. Press **Repair access** and confirm once. The app does not need administrator rights. If you prefer them, switch on **Start as administrator** in Settings, and Windows asks every time.
+- **Windows denies access to the voices.** That happens when a copy of the app was once started as administrator. Press **Repair access** and confirm once. It can also come from a security program, which then has to allow this app.
 - **Waiting for the game.** Quests are read only while LOTRO is the window in front. When the game runs behind other windows, the app says that LOTRO is running.
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
 - **Expressive does not install.** Close the game and other programs that use the graphics card, update the driver and try again. Details are in `Studio-setup.log` in the data folder.

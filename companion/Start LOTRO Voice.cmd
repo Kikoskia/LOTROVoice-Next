@@ -23,7 +23,7 @@ echo   Getting ready for the first start. This takes a minute or two.
 echo   The app opens by itself when it is done.
 echo.
 echo   Python and the audio, text and window libraries are downloaded from
-echo   GitHub and PyPI into your own user folder. No administrator rights needed.
+echo   GitHub and PyPI into your own user folder. Nothing else is changed.
 echo   %BASE%
 echo.
 :prepare

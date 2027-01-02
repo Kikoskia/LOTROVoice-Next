@@ -2,7 +2,7 @@ Version 0.9.1 finds the real quest window of the game again, fixes sound on comp
 
 ### Install
 
-Run **LOTROVoice-Next-Setup.exe** on 64-bit Windows 10 or 11 and open LOTRO Voice Next. Prefer no installer? Extract **LOTROVoice-Next-Windows.zip** and open **Start LOTRO Voice.cmd**. No administrator rights are needed.
+Run **LOTROVoice-Next-Setup.exe** on 64-bit Windows 10 or 11 and open LOTRO Voice Next. Prefer no installer? Extract **LOTROVoice-Next-Windows.zip** and open **Start LOTRO Voice.cmd**. Installing needs no administrator rights.
 
 The app is not signed, so Windows may ask whether you trust it. Compare the download with `SHA256SUMS.txt` first. Coming from an earlier version? Close it. Your cast, settings and voices are kept. The quest library is downloaded once more, about 75 MB.
 
@@ -14,6 +14,7 @@ The app is not signed, so Windows may ask whether you trust it. Compare the down
 - **Sound test** in Settings, and a clear message when Windows does not take the sound.
 - **The app tells that LOTRO is running** when the game is behind another window.
 - **Copy report** in Settings, for questions about faults.
+- **Opens as administrator.** Windows asks at each start. The app also works if you decline, and Settings can turn the question off.
 
 ### Fixed
 

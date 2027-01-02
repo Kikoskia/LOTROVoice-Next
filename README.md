@@ -14,7 +14,7 @@ For 64-bit Windows 10 and 11.
 2. Open **LOTRO Voice Next** and wait for the first start to finish.
 3. Open a quest in the game.
 
-The first start downloads about 600 MB and needs no administrator rights. Settings, cast and voices of earlier previews are kept. The installer is not signed, so Windows may ask whether you trust it. Each release has checksums to compare, a ZIP for use without installing, and what is new.
+The first start downloads about 600 MB. The app asks to open as administrator, which you can decline or switch off in Settings. Settings, cast and voices of earlier previews are kept. The installer is not signed, so Windows may ask whether you trust it. Each release has checksums to compare, a ZIP for use without installing, and what is new.
 
 ## What it does
 

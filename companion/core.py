@@ -32,7 +32,7 @@ from watcher import Watcher
 
 DEFAULTS = dict(volume=85, speed=1., intensity=85, quality='Automatic', policy='switch', listen=True,
                 learning=True, tray=True, use_region=False, lore=True, narrator=26, prepare=True,
-                wait=0., ask=False, button=True, admin=False)
+                wait=0., ask=False, button=True, admin=True)
 REST = 1800     # Seconds without the game after which the GPU voice is unloaded.
 GREETING = 'Well met, traveller. The road is long, but you need not walk it in silence.'
 
@@ -105,7 +105,8 @@ class Companion:
         self.quest = None                   # Where a quest window stands on screen.
         self.step = None                    # (text, fraction) while something is being prepared
         self.problem = ''
-        self.locked = False                 # Windows denies us our own files.
+        self.locked = self.mended = False   # Windows denies us our own files. It was asked to open them.
+        self.barred, self.cause = None, ''  # The entry it is about, and the error without any path.
         self.silent = ''                    # Why no sound comes out, in the words of Windows.
         self.stage = ''                     # How far the last line has come: read, made or played.
         self.testing = ''                   # The sound test: running, passed or failed.
@@ -134,7 +135,8 @@ class Companion:
     def unlock(self):
         """Get access to our own files back, then carry on."""
         def work():
-            if access.repair(self.root):
+            if access.repair(self.root, self.barred):
+                self.mended = True
                 self.retry()
             else:
                 self.tell('note', 'The files are still closed. If another copy of this app is open, quit it from its tray '
@@ -179,7 +181,7 @@ class Companion:
             with self.lock:
                 self.voices_ready = True
                 early, self.early = self.early, None
-            self.step = None
+            self.step, self.mended = None, False
             self.tell('ready')
             self.narrator.sometime(self.engine.exercise)
             self.narrator.get_help()
@@ -188,8 +190,13 @@ class Companion:
                 self.dialogue(*early)
         except Exception as exc:
             self.step = None
-            self.locked = access.denied(exc)
+            self.barred = access.entry(self.root, exc)
+            self.cause = f'{type(exc).__name__} {getattr(exc, "winerror", None) or getattr(exc, "errno", None) or ""} {self.barred.name if self.barred else ""}'
             self.problem = self.explain(exc)
+            self.locked = access.denied(exc) and not self.mended
+            if access.denied(exc) and self.mended:
+                self.problem = ('Windows still does not let this app read its own voices. A security program may be blocking them. '
+                                'Allow this app there, or restart Windows, then try again.')
             self.tell('state')
             return
         self.start_studio()
@@ -698,7 +705,7 @@ class Companion:
                  'last line': self.stage or 'none', 'sound': self.silent or 'no complaint', 'sound test': self.testing or 'not run',
                  'sound outputs': ask(live_audio.devices), 'chosen output': self.prefs.get('studio_device') or 'Windows default',
                  'add-on': ask(screen.addon), 'quest library': self.library.ready, 'expressive voice': self.studio_state(),
-                 'closed files': ask(lambda: [p.name for p in access.locked(self.root)]),
+                 'cause': self.cause or 'none', 'closed files': ask(lambda: [p.name for p in access.locked(self.root)]),
                  'processor threads': os.cpu_count(), 'free memory': f'{voice.free_memory()/1e9:.1f} GB', **ask(screen.facts)}
         return '\n'.join(f'{k}: {v}' for k, v in facts.items())
 
