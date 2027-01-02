@@ -89,11 +89,10 @@ class Home(QWidget):
         self.outputs = button('Open Windows sound settings', self.open_sound, 'primary')
         self.setup = card(self.step, self.bar, row(self.unlock, self.again, self.language, self.outputs, None), gap=12)
 
+        self.old = label(kind='muted', wrap=True)
         self.offer = card(row(
-            column(label('A more expressive voice is available', 'head'),
-                   label('Your NVIDIA card can run a voice model that acts out each line. It is a one-time download '
-                         'of about 8 GB and needs 25 GB of free disk space. You can keep playing meanwhile.', 'muted', True), gap=4),
-            button('Not now', self.decline, 'plain'), button('Install', self.accept, 'primary'), gap=12))
+            column(label('The voices are new', 'head'), self.old, gap=4),
+            button('Keep them', self.decline, 'plain'), button('Delete old voices', self.core.clear_leftovers, 'primary'), gap=12))
         self.offer.layout().itemAt(0).layout().setStretch(0, 1)
 
         self.face, self.name, self.voice = Portrait(48), label(kind='head'), label(kind='muted')
@@ -148,8 +147,10 @@ class Home(QWidget):
                 self.bar.setValue(round(1000*fraction))
         elif self.core.problem:
             self.step.setText(self.core.problem)
-        self.offer.setVisible(self.core.studio_state() == 'available' and self.core.voices_ready
-                              and not self.core.prefs.get('offer_hidden'))
+        left = self.core.leftovers
+        self.offer.setVisible(left > 50e6 and self.core.voices_ready and not self.core.prefs.get('keep_old'))
+        self.old.setText(f'Everyone was given one of them. The voices of earlier versions still take {left/1e9:.1f} GB on this computer '
+                         'and are not used any more.')
         self.sample.setEnabled(self.core.voices_ready)
         if not self.core.current and not self.core.narrator.busy:
             self.idle()
@@ -170,7 +171,7 @@ class Home(QWidget):
             self.show_history()
         self.face.show_name(request.name)
         self.name.setText(request.name or 'Narrator')
-        self.voice.setText(f'{request.voice}'+(' · expressive' if request.role else ''))
+        self.voice.setText(request.voice.replace(' + ', ' and '))
         self.words.show_text(request.text, span)
         self.change.setVisible(True)
         self.sample.setVisible(False)
@@ -208,8 +209,5 @@ class Home(QWidget):
     def open_sound(self):
         QDesktopServices.openUrl(QUrl('ms-settings:sound'))
 
-    def accept(self):
-        self.core.install_expressive()
-
     def decline(self):
-        self.core.set('offer_hidden', True)
+        self.core.set('keep_old', True)

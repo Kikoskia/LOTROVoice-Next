@@ -1,122 +1,21 @@
-"""Local speech and bounded, content-addressed audio cache."""
+"""Speech: finished takes on a shelf, and the troupe that makes new ones."""
 from collections import OrderedDict
 from contextlib import suppress
 import hashlib
 import os
-from pathlib import Path
 import queue
 import sys
-import tarfile
 import tempfile
 import threading
-from time import perf_counter, sleep, time
+from pathlib import Path
+from time import monotonic, sleep, time
 import urllib.error
 import urllib.request
 import wave
+import zlib
 
-from ensemble import NAMES, PAIRS, HOUSE
-from health import workspace
-
-PACK = 'kokoro-multi-lang-v1_0'
-URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/' + PACK + '.tar.bz2'
-# sherpa-onnx tts-models release asset 946910198, published 2026-12-26.
-DIGEST = '554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c'
-
-# The model expects its original number of rows. The 28 English voices always
-# occupy the first rows. The spare rows hold blends, chosen once at start so
-# that no character ever waits for the model to be opened again.
-BASE = 28
-
-
-def table_rows(folder):
-    rows, remainder = divmod((folder / 'voices.bin').stat().st_size, 510 * 256 * 4)
-    if remainder or not BASE < rows <= 128:
-        raise ValueError('Unexpected Kokoro style table. Reinstall the pinned model.')
-    return rows
-
-
-def choose_blends(wanted, spare):
-    """Blends already given to characters come first, then the house selection."""
-    picked = []
-    for sid in [*wanted, *HOUSE]:
-        if BASE <= sid < len(PAIRS) and sid not in picked:
-            picked.append(sid)
-    return picked[:spare]
-
-
-def render_table(folder, blends, target):
-    import numpy as np
-    rows = table_rows(folder)
-    table = np.fromfile(folder / 'voices.bin', dtype='<f4').reshape(rows,510,256)
-    for row, sid in enumerate(blends[:rows-BASE], BASE):
-        a,b = PAIRS[sid]
-        table[row] = .5 * (table[a] + table[b])
-    if not np.isfinite(table).all():
-        raise ValueError('Invalid model voice data.')
-    table.tofile(target)
-
-
-def shift(samples, semitones):
-    """Move a whole line up or down by resampling in the frequency domain.
-
-    The model is asked for a correspondingly slower or faster read first, so the
-    final pace is unchanged. Small moves sound like the same person speaking up
-    or settling down. Larger ones change the apparent size of the speaker.
-    """
-    import numpy as np
-    if abs(semitones) < .02:
-        return np.asarray(samples, dtype=np.float32)
-    x = np.asarray(samples, dtype=np.float32)
-    pad = 1200
-    x = np.pad(x, pad)
-    size = round(len(x) / 2**(semitones/12))
-    bins = np.fft.rfft(x)
-    out = np.zeros(size//2+1, dtype=bins.dtype)
-    keep = min(len(out), len(bins))
-    out[:keep] = bins[:keep]
-    y = np.fft.irfft(out, size) * (size/len(x))
-    edge = round(pad / 2**(semitones/12))
-    return y[edge:size-edge].astype(np.float32)
-
-
-def master(samples, rate, emphasis=1., gap=0):
-    """Bring speech to a steady reference, then apply the directed emphasis.
-
-    Emphasis is a linear gain. It is what keeps a whisper quieter than a shout.
-    """
-    import numpy as np
-    x = np.array(samples, dtype=np.float32, copy=True)
-    if x.size < 1000 or not np.isfinite(x).all() or np.abs(x).max() < .0001:
-        raise ValueError('No usable speech was generated.')
-    peak = np.abs(x).max()
-    active = np.flatnonzero(np.abs(x) > peak*.006)
-    x = x[max(0, active[0] - int(rate*.045)):active[-1]+int(rate*.085)]
-    window = int(rate*.02)
-    if len(x) < window:
-        raise ValueError('Speech too short.')
-    frames = x[:len(x)//window*window].reshape(-1,window)
-    energy = np.mean(frames**2, axis=1)
-    rms = float(np.sqrt(energy[energy > energy.max()*.003].mean()))
-    x *= min(3.2, .135*emphasis/max(rms,.0001))
-    # Soft knee above -3 dBFS, no processing below that threshold.
-    hot = np.abs(x) > .71
-    x[hot] = np.sign(x[hot])*(.71 + .23*np.tanh((np.abs(x[hot])-.71)/.23))
-    fade = min(len(x)//2, int(rate*.005))
-    x[:fade] *= np.linspace(0,1,fade)
-    x[-fade:] *= np.linspace(1,0,fade)
-    return np.pad(x, (0, int(rate*gap/1000))) if gap else x
-
-SAMPLES = [
-    (26, 'The river has risen in the night. We must find another way across.'),
-    (22, 'Listen. There is a bell in the valley, and no one left to ring it.'),
-    (17, 'Keep that lamp steady, friend. These old stones have a story to tell.'),
-    (20, 'Here you are! I was beginning to think I would have to eat both pies.'),
-]
-REQUIRED = ('tokens.txt', 'model.onnx', 'voices.bin', 'lexicon-us-en.txt', 'espeak-ng-data/phontab')
-
-
-def installed(root):
-    return all((root / PACK / p).is_file() for p in REQUIRED)
+import troupe
+from troupe import ROLES, install, installed    # noqa: F401 - for those who only know this module
 
 
 def download(url, target, limit, report, attempts=5):
@@ -148,49 +47,6 @@ def download(url, target, limit, report, attempts=5):
                 raise
         sleep(min(8, 1.5*2**attempt))
     raise OSError('urlopen: the connection ended early')
-
-
-def install(root, report=lambda text, fraction=None: None):
-    if installed(root):
-        return
-    root.mkdir(parents=True, exist_ok=True)
-    archive = root/'voices.part'
-    download(URL, archive, 400_000_000, lambda fraction: report('Downloading voices', fraction))
-    report('Checking and unpacking voices', None)
-    with archive.open('rb') as f:
-        digest = hashlib.file_digest(f, 'sha256').hexdigest()
-    if digest != DIGEST:
-        archive.unlink()
-        raise ValueError('Model checksum mismatch. Check for a newer release.')
-    with workspace(root) as tmp:
-        with tarfile.open(archive) as tar:
-            for m in tar:
-                if m.isfile() and m.name.startswith(PACK + '/'):
-                    tar.extract(m, tmp, filter='data')
-        if not installed(tmp):
-            raise RuntimeError('Incomplete speech model')
-        if (root / PACK).exists():
-            (root / PACK).rename(root / f'damaged-model-{round(time())}')
-        (tmp / PACK).rename(root / PACK)
-    archive.unlink(missing_ok=True)
-
-
-def cached_pcm(path, minimum=1):
-    """Both packaged backends create 24 kHz, mono, signed 16-bit PCM."""
-    try:
-        with wave.open(str(path),'rb') as w:
-            if w.getparams()[:3]!=(1,2,24000) or w.getnframes()<minimum:
-                return False
-            w.setpos(w.getnframes()-1)
-            if len(w.readframes(1))!=2:
-                return False
-    except (OSError, EOFError, wave.Error, ValueError, OverflowError):
-        return False
-    try:
-        os.utime(path)
-    except OSError:
-        pass
-    return True
 
 
 def threads():
@@ -334,145 +190,189 @@ class Shelf:
                 size -= n
 
 
+GOOD = 2.2      # A take that follows this well needs no rival, see director.strain. Measured: 2 takes on average, and bad ones are still replaced.
+CLOSE = 2.      # Semitones from where a voice should begin that nobody minds.
+
+
 class Engine:
-    """Opens the model once and keeps it open. Synthesis belongs to one thread."""
-    def __init__(self, root, shelf=None, cores=None):
+    """Makes passages. They follow on from each other, so each one knows which came before."""
+    TAKES = 5           # At most, for one passage.
+    OPENINGS, SOON = 5, .5      # The same for the beginning of something that is waited for, and the seconds it may take.
+
+    def __init__(self, root, shelf=None):
         self.root = root
-        self.cores = cores or threads()
-        self.tts = None
-        self.blends = []
-        self.wanted = []
-        self.cost = .45   # Seconds of work per second of speech, updated as we go.
-        self.cache = root/'audio'
+        self.troupe = troupe.Troupe(root, threads())
+        self.cache = root/'speech'
         self.shelf = shelf or Shelf(self.cache)
+        self.sounds = OrderedDict()     # How the latest passages ended.
+        self.early = None               # The key, first pieces and open take of a passage that will be wanted soon.
+        self.pace = 4.                  # Seconds of speech made per second, updated as we go.
 
-    def load(self, sid=0):
-        import sherpa_onnx as so
-        if not installed(self.root):
-            raise RuntimeError('The voice library is not installed yet.')
-        folder = self.root / PACK
-        def path(name):
-            return str(folder / name)
-        wanted = [sid]+self.wanted if sid >= BASE else self.wanted
-        for name in REQUIRED:       # The library ends the whole program when it may not read one of these.
-            with (folder/name).open('rb'):
-                pass
-        blends = choose_blends(wanted, table_rows(folder)-BASE)
-        self.tts = None
-        model = so.OfflineTtsKokoroModelConfig(
-            model=path('model.onnx'), voices=str(self.table(folder, blends)),
-            tokens=path('tokens.txt'), data_dir=path('espeak-ng-data'),
-            lexicon=path('lexicon-us-en.txt'))
-        cfg = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
-            kokoro=model, num_threads=self.cores, provider='cpu'), max_num_sentences=1)
-        if not cfg.validate():
-            raise RuntimeError('The model could not be opened.')
-        self.tts = so.OfflineTts(cfg)
-        self.blends = blends
+    def ready(self):
+        return self.troupe.ready
 
-    def table(self, folder, blends):
-        """The voice table with these blends. It is kept, because it rarely changes between starts."""
-        name = hashlib.sha256(f'{DIGEST}|{blends}'.encode()).hexdigest()[:16]
-        kept = folder/f'voices-{name}.bin'
-        if not kept.is_file() or kept.stat().st_size != (folder/'voices.bin').stat().st_size:
-            fresh = kept.with_suffix('.part')
-            render_table(folder, blends, fresh)
-            os.replace(fresh, kept)
-            for other in folder.glob('voices-*.bin'):
-                if other != kept:
-                    with suppress(OSError):
-                        other.unlink()
-        return kept
-
-    def row(self, sid):
-        return sid if sid < BASE else BASE+self.blends.index(sid)
-
-    def ready(self, sid=0):
-        return self.tts is not None and (sid < BASE or sid in self.blends)
-
-    def warm(self, wanted=()):
-        """Open the model with the voices that are in use."""
-        self.wanted = [sid for sid in dict.fromkeys(wanted) if sid >= BASE]
-        if not self.ready():
-            self.load()
+    def warm(self, sid=0):
+        """Open the model and have this voice at hand."""
+        self.troupe.load()
+        self.troupe.enter(sid)
         self.shelf.later(self.shelf.trim)
 
-    def understudy(self):
-        """A second copy on a few cores, which prepares lines while this one stays free.
-
-        Synthesis cannot be interrupted, so with a single copy a wrong guess would keep a
-        real line waiting. None when the computer has too little to spare.
-        """
-        cores = os.cpu_count() or 1
-        if cores < 4 or free_memory() < 6e9 or not self.ready():
-            return None
-        other = Engine(self.root, self.shelf, max(1, cores//4))
-        other.wanted = self.blends
-        other.load()
-        return other
-
-    def exercise(self):
-        """The first line after opening is a little slower. Get that over with in a quiet moment."""
-        if self.tts:
-            self.tts.generate('Ready.', sid=26, speed=1.)
-
     @staticmethod
-    def key(text, sid, speed=1., level=0., gap=0, pitch=0.):
-        return hashlib.sha256(f'{DIGEST}|6|{level}|{gap}|{pitch}|{sid}|{speed}|{text}'.encode()).hexdigest()
+    def key(text, sid, tempo=1., level=0., energy=0., rest=400, pitch=0., after=''):
+        """after: the key of the passage before, because another beginning leads to another take."""
+        return hashlib.sha256(f'troupe-1|{sid}|{tempo}|{level}|{energy}|{rest}|{pitch}|{after}|{text}'.encode()).hexdigest()
 
-    def prepared(self, *line):
-        return self.shelf.has(self.key(*line))
+    def shelved(self, *what):
+        return self.shelf.get(self.key(*what))
 
-    def shelved(self, *line):
-        """The finished samples of a line, or None. Any thread may ask."""
-        return self.shelf.get(self.key(*line))
+    def finish(self, key, x, level, pitch, gain):
+        """To the same loudness for everybody, and to the build of this character."""
+        import numpy as np
+        from depth import shifted
+        x = x*10**((gain+level)/20)
+        hot = np.abs(x) > .7
+        x[hot] = np.sign(x[hot])*(.7+.28*np.tanh((np.abs(x[hot])-.7)/.28))      # Soft knee, so that a shout never crackles.
+        pcm = shifted((x*32767).astype('<i2').tobytes(), pitch)
+        self.shelf.put(key, pcm)
+        return pcm
 
-    def speech(self, text, sid, speed=1., level=0., gap=0, pitch=0., hold=True):
-        """16-bit samples of one line, from the shelf or freshly made."""
-        if not text.strip() or not 0 <= sid < len(NAMES) or not .6 <= speed <= 1.6 or abs(pitch) > 6:
-            raise ValueError('Check the voice, speed and text.')
-        key = self.key(text, sid, speed, level, gap, pitch)
+    def remember(self, key, sound, drift):
+        """drift: how far from the usual loudness it was heard, or None when nobody knows any more."""
+        sound.drift = drift
+        self.sounds[key] = sound
+        while len(self.sounds) > 60:
+            self.sounds.popitem(last=False)
+
+    def ending(self, key, home, pitch):
+        """How the passage with this key sounds, before the build of the character was applied."""
+        import numpy as np
+        import director
+        if key and key not in self.sounds:
+            pcm = self.shelf.get(key)
+            if not pcm:
+                return None
+            sound = director.Sound(np.frombuffer(pcm, '<i2').astype(np.float32)/32768, home+pitch)
+            sound.start, sound.end, sound.middle = sound.start-pitch, sound.end-pitch, sound.middle-pitch
+            self.remember(key, sound, None)
+        return self.sounds.get(key)
+
+    def speech(self, text, sid, tempo=1., level=0., energy=0., rest=400, pitch=0., after='', hurry=lambda: False):
+        """The take that follows on best, as 16-bit samples. hurry: the listener is about to wait, so be content with what there is."""
+        import numpy as np
+        import director
+        key = self.key(text, sid, tempo, level, energy, rest, pitch, after)
         pcm = self.shelf.get(key)
         if pcm:
             return pcm
-        if not self.ready(sid):
-            self.load(sid)
-        start = perf_counter()
-        a = self.tts.generate(text, sid=self.row(sid), speed=speed/2**(pitch/12))
-        samples = master(shift(a.samples, pitch), a.sample_rate, 10**(level/20), gap)
-        self.cost = .7*self.cost + .3*(perf_counter()-start)/max(.3, len(samples)/a.sample_rate)
-        pcm = (samples*32767).astype('<i2').tobytes()
-        self.shelf.put(key, pcm, hold)
-        return pcm
+        before, best, lowest = self.ending(after, ROLES[sid].pitch, pitch), None, None
+        for n in range(self.TAKES):
+            began = monotonic()
+            x = director.trim(np.asarray(self.troupe.take(text, sid, tempo, zlib.crc32(text.encode()) % 9973+n, .7+.12*energy)))
+            self.pace = .8*self.pace+.2*min(20., len(x)/24000/max(.01, monotonic()-began))
+            if len(x) < 2400 or np.abs(x).max() < .005:
+                continue
+            sound = director.Sound(x, ROLES[sid].pitch)
+            cost = director.strain(sound, ROLES[sid].pitch, before, energy)
+            if best is None or cost < lowest:
+                best, lowest, kept = x, cost, sound
+            if cost < GOOD or hurry():
+                break
+        if best is None:
+            raise ValueError('No usable speech was generated.')
+        # The first passage was heard before anybody could know how loud it would be. Go back to normal little by little.
+        drift = .6*(before.drift or 0.) if before else 0.
+        self.remember(key, kept, drift)
+        return self.finish(key, director.rests(best, rest), level, pitch, director.LOUD+drift-kept.level)
 
-    def make(self, text, sid, speed=1., level=0., gap=0, pitch=0.):
-        """The same as a WAV file, for tools that want one."""
-        path = self.shelf.path(self.key(text, sid, speed, level, gap, pitch))
-        pcm = self.speech(text, sid, speed, level, gap, pitch)
-        self.shelf.flush()
-        if not cached_pcm(path):
-            write_pcm(path, pcm)
-        return path
+    def prepare(self, *what, cancelled=lambda: False):
+        """Choose the opening of a passage that will be wanted in a moment."""
+        key = self.key(*what)
+        if self.early and self.early[0] == key or self.shelf.get(key):
+            return
+        self.forgo()
+        text, sid, tempo, _, energy, _, pitch, after = what
+        parts, take = self.choose(text, sid, tempo, energy, self.ending(after, ROLES[sid].pitch, pitch), cancelled)
+        if cancelled():
+            take.close()
+        else:
+            self.early = key, parts, take
 
+    def forgo(self):
+        early, self.early = self.early, None
+        if early:
+            early[2].close()
 
-def audition(root, dest):
-    import shutil
-    import numpy as np
-    dest.mkdir(parents=True, exist_ok=True)
-    install(root)
-    engine = Engine(root)
-    for sid, line in SAMPLES:
-        start = perf_counter()
-        path = engine.make(line, sid, .98)
-        with wave.open(str(path)) as w:
-            seconds = w.getnframes()/w.getframerate()
-            pcm = np.frombuffer(w.readframes(w.getnframes()), '<i2').astype(float)
-            rms = np.mean(pcm**2)**.5
-            assert 1 < seconds < 30 and rms > 30 and w.getframerate() == 24000
-        print(f'SAMPLE {NAMES[sid]} duration={seconds:.2f}s render={perf_counter()-start:.2f}s rms={rms:.1f}', flush=True)
-        shutil.copyfile(path, dest / (NAMES[sid]+'.wav'))
-        assert engine.make(line, sid, .98) == path
+    def choose(self, text, sid, tempo, energy, before, cancelled):
+        """Begin several takes and keep the first one that starts where this voice belongs: its first pieces, and the open take.
 
+        The same line can begin ten semitones higher or lower, and the first second tells where all of it will be.
+        """
+        import numpy as np
+        import director
+        began, best, lowest, parts = monotonic(), None, 0., []
+        try:
+            for n in range(self.OPENINGS):
+                take = self.troupe.begin(text, sid, tempo, zlib.crc32(text.encode()) % 9973+n, .7+.12*energy)
+                heard, seconds = [], 0.
+                for x in take:
+                    heard.append(np.asarray(x))
+                    seconds += len(x)/24000
+                    if seconds > 1 or cancelled():
+                        break
+                away = director.stray(np.concatenate(heard), ROLES[sid].pitch, before, energy) if heard else 99.
+                away = 3. if away is None else away
+                if best is None or away < lowest:
+                    take, best, parts, lowest = best, take, heard, away
+                if take is not None:
+                    take.close()
+                if lowest < CLOSE or cancelled() or monotonic()-began > self.SOON:
+                    break
+        except BaseException:
+            if best is not None:
+                best.close()
+            raise
+        return parts, best
 
-if __name__ == '__main__':
-    audition(Path('check'), Path('auditions'))
+    def opening(self, key, text, sid, tempo, energy, before, cancelled):
+        """The first pieces of the chosen take, and the take itself. It may have been chosen already."""
+        if self.early and self.early[0] == key:
+            (_, parts, take), self.early = self.early, None
+            return parts, take
+        self.forgo()
+        return self.choose(text, sid, tempo, energy, before, cancelled)
+
+    def live(self, text, sid, tempo=1., level=0., energy=0., rest=400, pitch=0., after='', cancelled=lambda: False):
+        """The same as it is being made, for a passage that somebody waits for. Yields 16-bit samples."""
+        import numpy as np
+        import director
+        from depth import Depth
+        began, role = monotonic(), ROLES[sid]
+        key = self.key(text, sid, tempo, level, energy, rest, pitch, after)
+        parts, take = self.opening(key, text, sid, tempo, energy, self.ending(after, role.pitch, pitch), cancelled)
+        try:
+            parts = list(parts)
+            depth, flow, fader, out = Depth(pitch), director.Flow(rest, role.level), director.Fader(role.level, level), []
+            def sound(x):
+                x = fader.push(flow.push(x))
+                out.append(x)
+                hot = np.abs(x) > .7
+                x[hot] = np.sign(x[hot])*(.7+.28*np.tanh((np.abs(x[hot])-.7)/.28))
+                return depth.push((x*32767).astype('<i2').tobytes())
+            if parts:
+                yield sound(np.concatenate(parts))
+            for x in take:
+                if cancelled():
+                    return
+                parts.append(np.asarray(x))
+                yield sound(parts[-1])
+        finally:
+            take.close()
+        yield depth.push((fader.push(flow.finish())*32767).astype('<i2').tobytes())
+        yield depth.finish()
+        x = director.trim(np.concatenate(parts)) if parts else np.zeros(0, np.float32)
+        if len(x) < 2400 or np.abs(x).max() < .005:
+            raise ValueError('No usable speech was generated.')
+        self.pace = .7*self.pace+.3*min(20., len(x)/24000/max(.01, monotonic()-began))
+        said = director.Sound(x, role.pitch)
+        self.remember(key, said, director.Sound(np.concatenate(out), role.pitch).level-level-director.LOUD)
+        self.finish(key, director.rests(x, rest), level, pitch, director.LOUD-said.level)

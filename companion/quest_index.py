@@ -199,6 +199,7 @@ class Library:
         self.folk = {}
         self.known = {}         # The player's own name and the like. Never written to disk.
         self.votes = {}
+        self.met = {}           # Where the people asked about so far are met.
         self.open()
 
     @property
@@ -249,6 +250,26 @@ class Library:
 
     def gender(self, name):
         return self.folk.get(' '.join(words(name))) if name else None
+
+    def haunts(self, name):
+        """How many quests somebody has on which map."""
+        if name not in self.met:
+            self.look_up([name])
+        return self.met.get(name, {})
+
+    def look_up(self, names):
+        """The same for many at once, which takes no longer than for one."""
+        if not self.complete:
+            return
+        new = [name for name in names if name not in self.met]
+        for at in range(0, len(new), 500):
+            some = new[at:at+500]
+            found = {name: {} for name in some}
+            for name, place, quests in self.ask('SELECT l.npc, p.place, COUNT(DISTINCT s.quest) FROM lines l JOIN steps s ON s.line=l.id '
+                                                f'JOIN places p ON p.quest=s.quest WHERE l.npc IN ({",".join("?"*len(some))}) '
+                                                'GROUP BY l.npc, p.place', some):
+                found[name][place] = quests
+            self.met.update(found)
 
     def fill(self, line):
         """Put known names into a line. Unknown ones stay as they are."""
@@ -335,40 +356,3 @@ class Library:
             return Hit(line, npc, number, True)
         return Hit(visible, npc, number, True)
 
-    def ahead(self, number, limit=7):
-        """Lines likely to be seen after this one, soonest first, as (text, speaker)."""
-        found, here = [], self.ask('SELECT quest,min(pos) FROM steps WHERE line=? GROUP BY quest LIMIT 4', (number,))
-        for quest, pos in here:
-            found += self.ask('SELECT line FROM steps WHERE quest=? AND pos>? ORDER BY pos LIMIT ?', (quest, pos, limit))
-        for quest, _ in here:
-            found += self.ask('SELECT line FROM steps WHERE pos=0 AND quest IN (SELECT next FROM follows WHERE quest=?) LIMIT 3',
-                              (quest,))
-        result = []
-        for n in dict.fromkeys(row[0] for row in found):
-            if n != number and len(result) < limit:
-                (line, npc), = self.ask('SELECT line,npc FROM lines WHERE id=?', (n,))
-                result.append((self.fill(line), npc))
-        return result
-
-    def quests(self, number):
-        """The quests that a line belongs to."""
-        return [q for q, in self.ask('SELECT DISTINCT quest FROM steps WHERE line=? LIMIT 4', (number,))]
-
-    def around(self, quests, limit=800, reach=3):
-        """First lines of quests that someone who did these may meet next, the most likely first.
-
-        Quests in the same places come before others of a similar level. Returns the level
-        that was assumed and (quest, text, speaker) rows.
-        """
-        if not self.complete or not quests:
-            return 0, []
-        marks = ','.join('?'*len(quests))
-        levels = sorted(n for n, in self.ask(f'SELECT level FROM quests WHERE level>0 AND quest IN ({marks})', quests))
-        level = levels[len(levels)//2] if levels else 0
-        rows = self.ask(f"""SELECT s.quest, l.line, l.npc FROM quests q JOIN steps s ON s.quest=q.quest AND s.pos=0
-            JOIN lines l ON l.id=s.line LEFT JOIN (SELECT quest, count(*) AS n FROM places WHERE place IN
-                (SELECT place FROM places WHERE quest IN ({marks})) GROUP BY quest) p ON p.quest=q.quest
-            WHERE q.quest NOT IN ({marks}) AND (q.level BETWEEN ? AND ? OR p.n AND q.level<=0) AND length(l.line)>=38
-            ORDER BY p.n IS NULL, abs(q.level-?), p.n DESC, s.quest LIMIT ?""",
-                        (*quests, *quests, level-reach, level+reach, level, limit))
-        return level, [(quest, self.fill(line), npc) for quest, line, npc in rows]

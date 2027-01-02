@@ -34,6 +34,7 @@ class Interface(unittest.TestCase):
         self.core, self.window = self.app.build(pathlib.Path(self.folder.name), Sink)
         self.core.voices_ready = True
         self.core.engine.speech = self.speech
+        self.core.engine.live = lambda *what, **_: iter([self.speech(*what)])
         self.made = []
         self.core.player.start()
         self.window.show()
@@ -187,14 +188,29 @@ class Interface(unittest.TestCase):
         self.window.refresh()
         self.assertFalse(home.setup.isVisibleTo(self.window))
 
-    def test_the_expressive_voice_is_offered_once(self):
-        home = self.window.home
-        self.core.gpu = 'NVIDIA', 12000
+    def test_old_voices_can_be_deleted_or_kept(self):
+        home, old = self.window.home, self.core.root/'studio-model'
+        shown = lambda: home.offer.isVisibleTo(self.window)
+        self.assertFalse(shown())
+        self.core.leftovers = 8_300_000_000
         self.window.refresh()
-        self.assertTrue(home.offer.isVisibleTo(self.window))
+        self.assertTrue(shown())
+        self.assertIn('8.3 GB', home.old.text())
         home.decline()
         self.pump()
-        self.assertFalse(home.offer.isVisibleTo(self.window))
+        self.assertFalse(shown())
+        self.assertTrue(self.core.prefs['keep_old'])
+        self.core.set('keep_old', False)
+        self.pump()
+        self.assertTrue(shown())
+        old.mkdir()
+        (old/'model.bin').write_bytes(b'x'*1000)
+        from PySide6.QtWidgets import QPushButton
+        next(b for b in home.offer.findChildren(QPushButton) if b.text() == 'Delete old voices').click()
+        self.pump(3, lambda: not self.core.leftovers)
+        self.pump(.05)
+        self.assertFalse(old.exists())
+        self.assertFalse(shown())
 
     def test_shortcuts(self):
         from PySide6.QtCore import Qt

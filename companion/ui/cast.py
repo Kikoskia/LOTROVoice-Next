@@ -2,8 +2,7 @@
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QWidget
 
-from ensemble import CASTING, FEMALE, NAMES, describe, identity
-from direction import ACTORS
+from ensemble import FEMALE, NAMES, describe, identity
 from ui import theme
 from ui.widgets import Choice, Elided, Portrait, Slide, button, card, column, label, row, rule
 
@@ -49,13 +48,11 @@ class Cast(QWidget):
         self.try_text = QLineEdit()
         self.try_text.setPlaceholderText('Type a line to try, or leave empty for the last one heard')
         self.try_text.returnPressed.connect(self.audition)
-        self.actor_label = label('Expressive voice')
-        self.actor = Choice('Expressive voice', [], None, self.act)
         self.reset = button('Back to automatic', self.release, 'plain')
         self.remove = button('Forget', self.forget, 'plain', 'Remove from this list. Meeting them again starts fresh.')
         self.detail = card(
             row(self.face, column(self.title, self.about, gap=2), gap=18), rule(),
-            self.actor_label, self.actor, self.voice_label, self.voice, self.try_text, row(self.listen, self.other, None),
+            self.voice_label, self.voice, self.try_text, row(self.listen, self.other, None),
             row(label('Depth'), None, self.depth_text), self.depth,
             row(label('Deeper', 'small'), None, label('Lighter', 'small')), None, row(self.reset, self.remove, None), gap=13, pad=26)
         self.detail.layout().itemAt(0).layout().setStretch(1, 1)
@@ -135,29 +132,15 @@ class Cast(QWidget):
         how = '' if not name else 'Voice chosen by you' if c['manual'] else 'Voice chosen automatically'
         self.about.setText(' · '.join(filter(None, [group, how])))
         self.voice.clear()
-        singles = [i for i in range(28)]
-        blends = [i for i in CASTING if i >= 28]
-        if c['sid'] >= 28 and c['sid'] not in blends:
-            blends.insert(0, c['sid'])
-        for heading, ids in (('Women', [i for i in singles if i in FEMALE]), ('Men', [i for i in singles if i not in FEMALE]),
-                             ('Blended women', [i for i in blends if i in FEMALE]),
-                             ('Blended men', [i for i in blends if i not in FEMALE])):
+        for heading, ids in (('Women', [i for i in range(len(NAMES)) if i in FEMALE]),
+                             ('Men', [i for i in range(len(NAMES)) if i not in FEMALE])):
             self.voice.addItem(heading.upper())
             self.voice.model().item(self.voice.count()-1).setEnabled(False)
             for i in ids:
-                self.voice.addItem(f'{pretty(i)}   {describe(i).replace("Blend · ", "")}', i)
+                self.voice.addItem(f'{pretty(i)}   {describe(i)}', i)
         self.voice.setCurrentIndex(self.voice.findData(c['sid']))
         self.depth.setValue(round(10*c['pitch']))
         self.say_depth()
-        expressive = self.core.expressive
-        for item in (self.actor, self.actor_label):
-            item.setVisible(expressive)
-        self.voice_label.setText('Standard voice, whenever the expressive one is not ready' if expressive else 'Voice')
-        if expressive:
-            self.actor.clear()
-            for actor in ACTORS:
-                self.actor.addItem(actor.replace('_', ' '), actor)
-            self.actor.setCurrentIndex(max(0, self.actor.findData(c['actor'])))
         self.reset.setVisible(c['manual'])
         self.remove.setVisible(bool(name))
         self.listen.setEnabled(self.core.voices_ready)
@@ -179,7 +162,7 @@ class Cast(QWidget):
     def choose(self, sid):
         if sid is not None and not self.filling:
             self.core.assign(self.name, sid)
-            self.core.preview(self.name, self.sample(), standard=True)
+            self.core.preview(self.name, self.sample())
 
     def another(self):
         self.core.another(self.name)
@@ -193,11 +176,6 @@ class Cast(QWidget):
     def keep_depth(self):
         self.core.assign(self.name, pitch=self.depth.value()/10)
         self.core.preview(self.name, self.sample())
-
-    def act(self, actor):
-        if not self.filling:
-            self.core.assign(self.name, actor=actor)
-            self.core.preview(self.name, text=self.sample())
 
     def release(self):
         self.core.release(self.name)

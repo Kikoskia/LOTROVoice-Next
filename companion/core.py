@@ -1,7 +1,7 @@
 """The companion itself, without any interface.
 
-start() is the whole setup: it fetches what is missing, opens the voices,
-prepares the GPU voice when there is one and begins listening for quests.
+start() is the whole setup: it fetches what is missing, opens the voices and begins
+listening for quests.
 """
 from collections import deque
 import functools
@@ -10,32 +10,34 @@ import os
 import platform
 import re
 import shutil
-import subprocess
+import stat
 import threading
 import time
 import zipfile
 
 import access
 import controls
-import direction
 import ensemble
-from ensemble import CASTING, cast, key_for, remember, suggest, valid
+from ensemble import CASTING, NARRATOR, cast, key_for, remember, suggest, valid
+import feelings
 import live_audio
 from narration import Narrator, Request
+from peoples import people
 from player import RATE, Clip, Player
-from stock import Stock
 import quest_index
 import runtime_state
 import screen
-import studio
 import vision
 import voice
 from watcher import Watcher
 
-DEFAULTS = dict(volume=85, speed=1., intensity=85, quality='Automatic', policy='switch', listen=True,
-                learning=True, tray=True, use_region=False, lore=True, narrator=26, prepare=True,
+DEFAULTS = dict(volume=85, speed=1., intensity=85, policy='switch', listen=True,
+                learning=True, tray=True, use_region=False, lore=True, narrator=NARRATOR,
                 wait=0., ask=False, button=True, admin=True)
-REST = 1800     # Seconds without the game after which the GPU voice is unloaded.
+LINGERS = 180   # Seconds for which somebody goes on in the mood they were last heard in.
+CAST = 3        # Which voices the characters in the settings belong to. Others are given new ones.
+# Made by earlier versions for voices that are gone: 350 MB, and 8 GB and more with the expressive one.
+LEFTOVERS = ('kokoro-multi-lang-v1_0', 'studio-040', 'studio-model', 'hub', 'numba', 'audio', 'voices.part', 'planned.json', 'Studio-setup.log')
 FOLDERS = re.compile(r'(?:\b[A-Za-z]:|(?<![\w.\\/]))[\\/]+(?! )(?:[^\\/:*?"<>|\n]+[\\/]+)+')    # Of a path, up to the file name.
 GREETING = 'Well met, traveller. The road is long, but you need not walk it in silence.'
 
@@ -46,21 +48,6 @@ def chime():
     t = np.arange(RATE*9//20)/RATE
     notes = [np.sin(2*np.pi*f*t)*np.minimum(1, t/.01)*np.exp(-t*6) for f in (523.25, 783.99)]
     return (np.concatenate(notes)*11000).astype('<i2').tobytes()
-
-
-def graphics():
-    """The NVIDIA card and its memory in MB, or None."""
-    tool = shutil.which('nvidia-smi')
-    if not tool:
-        return None
-    try:
-        out = subprocess.run([tool, '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'],
-                             capture_output=True, text=True, timeout=8,
-                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
-        name, memory = out.splitlines()[0].rsplit(',', 1)
-        return name.strip(), int(memory)
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
 
 
 def locked(method):
@@ -86,18 +73,16 @@ class Companion:
         if not controls.valid(self.prefs.get('shortcuts')):
             self.prefs['shortcuts'] = controls.DEFAULT.copy()
         self.engine = voice.Engine(root)
-        self.studio = studio.Studio(self.engine, lambda text: self.tell('studio', text))
         self.player = Player(sink or (lambda: live_audio.open_output(self.prefs.get('studio_device'))), self.event)
         self.player.volume = self.prefs['volume']
-        self.narrator = Narrator(self.engine, self.player, self.event, self.studio)
+        self.narrator = Narrator(self.engine, self.player, self.event)
         self.narrator.rules = self.prefs.get('words', {})
         self.library = quest_index.Library(root)
         self.watcher = Watcher(root, self.event, self.library)
         self.apply_region()
         self.watcher.learning = self.prefs['learning']
         self.watcher.spot = self.prefs.get('spot')
-        self.stock = self.narrator.stock = Stock(self)
-        self.roles = {}                     # The same for the expressive voice, in this session.
+        self.moods = {}                     # Who was heard when, and what they felt at the end.
         self.history = deque(maxlen=40)     # This session only. Never written to disk.
         self.current = self.latest = None   # Being heard now, and given to the narrator last.
         self.tried = {}
@@ -113,19 +98,35 @@ class Companion:
         self.silent = ''                    # Why no sound comes out, in the words of Windows.
         self.stage = ''                     # How far the last line has come: read, made or played.
         self.testing = ''                   # The sound test: running, passed or failed.
-        self.gpu = None
-        self.installing = False
-        self.studio_text = ''               # Progress of that installation.
-        self.studio_tries, self.studio_next = 0, 0.
-        self.played = time.monotonic()      # When the game was last in front.
+        self.leftovers = 0                  # Bytes that earlier versions left behind.
         self.closed = False
         self.preparing = threading.Lock()
         self.writing = threading.Lock()
         self.unsaved = threading.Event()
+        self.recast()
 
     # ---- starting up -------------------------------------------------------
+    def recast(self):
+        """Everybody who was met with other voices gets one of these, by who they are. Nobody is forgotten."""
+        if self.prefs.get('cast') == CAST:
+            return
+        notes = self.prefs.get('cast_notes', {})
+        # Very early versions kept no more than a name and a voice.
+        met = [(notes.get(key, {}).get('name') or key, notes.get(key, {})) for key in {**self.prefs.get('assignments', {}), **notes} if key]
+        for key in ('assignments', 'cast_notes', 'recent', 'narrator_pitch', 'studio_cast', 'recent_actors', 'trail', 'quality', 'prepare'):
+            self.prefs.pop(key, None)
+        self.prefs.update(cast=CAST, narrator=NARRATOR)
+        self.library.look_up([name for name, _ in met])
+        for name, note in met:
+            group, style, register = self.hints(name)
+            chosen = note.get('group', 'Any'), note.get('style', 'Any')
+            hints = (chosen[0] if chosen[0] in ensemble.GROUPS[1:] else group, chosen[1] if chosen[1] in ('Male', 'Female') else style,
+                     note['register'] if note.get('register') in ensemble.REGISTERS else register)
+            remember(name, self.prefs, hints=hints, mode=note.get('mode') or 'Follow dialogue', pool=CASTING)
+
     def start(self, audio=True):
-        for left in [*self.root.glob('unfinished-*'), *self.engine.cache.glob('unfinished-*')]:     # From a start that was cut short.
+        for left in [*self.root.glob('unfinished-*'), *self.engine.cache.glob('unfinished-*'),
+                     *self.engine.troupe.folder.glob('unfinished-*')]:     # From a start that was cut short.
             shutil.rmtree(left, ignore_errors=True)
         if audio:
             self.player.start()
@@ -172,7 +173,7 @@ class Companion:
             opened, failed = threading.Event(), []
             def warm():
                 try:
-                    self.engine.warm(self.wanted())
+                    self.engine.warm(self.prefs['narrator'])
                 except Exception as exc:
                     failed.append(exc)
                 finally:
@@ -186,8 +187,6 @@ class Companion:
                 early, self.early = self.early, None
             self.step, self.mended = None, False
             self.tell('ready')
-            self.narrator.sometime(self.engine.exercise)
-            self.narrator.get_help()
             self.get_ready()
             if early and time.monotonic()-early[3] < 60 and (early[2] or self.listening and self.watcher.showing):
                 self.dialogue(*early)
@@ -202,7 +201,6 @@ class Companion:
                                 'Allow this app there, or restart Windows, then try again.')
             self.tell('state')
             return
-        self.start_studio()
         try:
             if not self.library.complete:       # Or it is from an earlier version and lacks something.
                 self.library.install(self.progress)
@@ -210,9 +208,47 @@ class Companion:
             # Speech works without it. It is tried again on the next start.
             self.tell('note', 'The quest library could not be downloaded. Names may be less reliable for now.')
         self.step = None
-        if not studio.accelerated(self.root):
-            self.gpu = graphics()
+        self.leftovers = self.weigh()
         self.tell('state')
+
+    def weigh(self):
+        """How much space the old voices still take."""
+        size, shared = 0, {}
+        for path in self.old_files():
+            for file in [path] if path.is_file() else path.rglob('*') if path.is_dir() else ():
+                try:
+                    about = file.lstat()
+                    if stat.S_ISDIR(about.st_mode):
+                        continue
+                    if about.st_nlink > 1:      # One file in several folders. It is gone when the last of them is.
+                        left = shared.get((about.st_dev, about.st_ino), about.st_nlink)-1
+                        shared[about.st_dev, about.st_ino] = left
+                        if left:
+                            continue
+                    size += about.st_size
+                except OSError:
+                    pass
+        return size
+
+    def old_files(self):
+        """The downloads of the expressive voice went through a folder that the setup of this app uses too."""
+        had = any((self.root/name).exists() for name in ('studio-040', 'studio-model'))
+        return [*(self.root/name for name in LEFTOVERS+('download-cache',)*had), *self.root.glob('damaged-model-*')]
+
+    def clear_leftovers(self):
+        """Delete the old voices, and nothing else."""
+        def work():
+            for path in reversed(self.old_files()):     # That folder first, while it can be told that it is wanted.
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass        # In use. It can be tried again.
+            self.leftovers = self.weigh()
+            self.tell('state')
+        threading.Thread(target=work, name='clearing', daemon=True).start()
 
     @staticmethod
     def explain(exc):
@@ -223,23 +259,8 @@ class Companion:
         if isinstance(exc, OSError) and ('urlopen' in text or 'timed out' in text or 'getaddrinfo' in text):
             return 'The download needs an internet connection. Check it, then try again.'
         if getattr(exc, 'errno', None) == 28:
-            return 'There is not enough free disk space. About 1 GB is needed.'
+            return 'There is not enough free disk space. About 500 MB are needed.'
         return text or 'Something went wrong while preparing the voices.'
-
-    @locked
-    def wanted(self):
-        """Blended voices that characters already use, most recent first."""
-        recent = [s for s in reversed(self.prefs.get('recent', [])) if valid(s)]
-        return [*recent, self.prefs['narrator'], *filter(valid, self.prefs.get('assignments', {}).values())]
-
-    def start_studio(self):
-        if self.expressive and not self.studio.ready:
-            self.studio.start(done=lambda ok: self.tell('state'))
-            self.tell('state')
-
-    @property
-    def expressive(self):
-        return self.prefs['quality'] != 'Standard' and studio.accelerated(self.root)
 
     # ---- what the person sees ----------------------------------------------
     def status(self):
@@ -277,7 +298,7 @@ class Companion:
                 self.dialogue(*value)
         elif kind == 'sighted':
             text, name = value
-            if self.voices_ready and not self.expressive and not self.repeated(text, name):
+            if self.voices_ready and not self.repeated(text, name):
                 self.narrator.prepare(self.request(text, name, save=False))
         elif kind == 'made':
             self.stage = self.stage if self.stage == 'played' else 'made'
@@ -290,8 +311,6 @@ class Companion:
                 self.tell('state')
         elif kind == 'error':
             self.tell('note', 'A line could not be spoken. '+str(value))
-        elif kind == 'studio_error':
-            self.tell('note', 'The expressive voice had trouble, so the standard voice took over.')
         elif kind == 'audio_error':
             self.silent = str(value).rstrip('.')+'. Check the output device in Windows, or choose another one in Settings.'
             self.testing = 'failed' if self.testing == 'running' else self.testing
@@ -312,8 +331,6 @@ class Companion:
         """While the game is in front, speech may be needed at any moment."""
         playing = self.listening and self.watcher.state == 'watching'
         self.player.keep_ready(playing)
-        if playing and self.voices_ready and not self.expressive:
-            self.narrator.get_help(early=True)
 
     # ---- dialogue ----------------------------------------------------------
     def repeated(self, text, name='', line=0):
@@ -350,7 +367,7 @@ class Companion:
             return
         with self.lock:
             self.pending = request, line
-        self.narrator.prepare(request)      # It can be made in the meantime.
+        self.narrator.prepare(request)
         if not self.prefs['ask']:
             self.remind(request, self.prefs['wait'])
         self.tell('state')
@@ -366,8 +383,6 @@ class Companion:
         # The rest of a long text, after scrolling, comes after its beginning and not instead of it.
         rest = line and any(r.line == line and vision.shared(request.text, r.text) < .3 for r in self.narrator.promised)
         self.speak(request, 'now' if manual or sample or self.player.paused else 'queue' if rest else self.prefs['policy'])
-        self.foresee(line)
-        self.follow(line)
 
     def let_go(self, request=None, last=False):
         """Read the quest that was waiting. From the timer, only if it is still the same one and still open."""
@@ -394,45 +409,10 @@ class Companion:
         else:
             self.watcher.ask('read')
 
-    @locked
-    def follow(self, line):
-        """Remember the last few quests. They tell the level and the area."""
-        quests = self.library.quests(line) if line else []
-        trail = self.prefs.get('trail', [])
-        if quests and quests[0] not in trail:
-            self.prefs['trail'] = [*trail, quests[0]][-8:]
-            self.stock.restart()
-            self.save_soon()
-
-    @locked
-    def rehearsal(self, text, name):
-        """A line as it will sound, without meeting its speaker yet. They keep the voice it is made with."""
-        key = key_for(name, self.prefs)
-        met = self.prefs.get('assignments', {})
-        if key and not valid(met.get(key)) and not valid(self.stock.planned.get(key)):
-            # Spread the voices over everyone who was met or is expected.
-            crowd = dict(self.prefs, assignments={**self.stock.planned, **met}, cast_notes={},
-                         recent=list(self.stock.planned.values())[-6:])
-            self.stock.plan(key, remember(name, crowd, hints=self.hints(name), pool=CASTING)[0])
-        request = self.request(text, name, save=False)
-        if key and not valid(met.get(key)) and request.role:
-            self.roles.setdefault(key, request.role)
-        return request
-
-    @locked
-    def foresee(self, line):
-        """Have the next lines of this quest ready before the player gets there."""
-        guesses = []
-        for text, name in self.library.ahead(line) if line else ():
-            if '${' in text[:90]:       # Its opening holds something only the game knows.
-                continue
-            guesses.append(self.rehearsal(text, name))
-        if guesses:
-            # The graphics card is shared with the game, so it gets fewer lines to guess at.
-            self.narrator.foresee(guesses[:3] if guesses[0].role else guesses)
-
     def hints(self, name):
         group, style, register = suggest(name, self.prefs)
+        if group == 'Any' and self.prefs.get('lore', True):
+            group = people(name, self.library.haunts(name))
         return group, self.library.gender(name) or style, register
 
     @locked
@@ -448,22 +428,22 @@ class Companion:
             if valid(held) and not notes.get(key, {}).get('manual', True) and hints[1] in ('Male', 'Female') \
                     and (held in ensemble.FEMALE) != (hints[1] == 'Female'):
                 prefs['assignments'].pop(key)
-                prefs.get('studio_cast', {}).pop(key, None)
-            planned = None
-            if not valid(prefs.get('assignments', {}).get(key)):
-                planned, role = self.stock.planned.get(key), self.roles.get(key)
-                if role and key not in prefs.get('studio_cast', {}):
-                    prefs.setdefault('studio_cast', {})[key] = {k: v for k, v in role.items() if k != 'engine'}
-            sid, register, mode = remember(name, prefs, planned, hints=hints, pool=CASTING)
+            sid, register, mode = remember(name, prefs, hints=hints, pool=CASTING)
             pitch = notes.get(key, {}).get('pitch', 0.)
         else:
             sid, register, mode = remember('', prefs)
             pitch = prefs.get('narrator_pitch', 0.)
-        role = None
-        if self.expressive:
-            role = dict(direction.profile(name, sid, prefs, save=save and bool(key)), engine='Live')
-        return Request(text, sid, name, pitch, mode, register, prefs['intensity']/100,
-                       max(.75, min(1.3, prefs['speed'])), role)
+        note = prefs.get('cast_notes', {}).get(key, {}) if key else {}
+        said = self.moods.get(key)
+        request = Request(text, sid, name, pitch, mode, prefs['intensity']/100, max(.75, min(1.3, prefs['speed'])),
+                          feelings.temper(note.get('name', name) if key else '', note.get('group', 'Any') if key else 'Narrator',
+                                          register, note.get('style', 'Any')),
+                          # The same words again sound the same again.
+                          None if not said or time.monotonic()-said[1] > LINGERS else
+                          said[0].before if said[0].text == text else said[0].feeling or said[0].before)
+        if save:
+            self.moods[key] = request, time.monotonic()     # The narrator notes the feeling at its end in it.
+        return request
 
     def speak(self, request, policy='now', remember=True):
         if not self.voices_ready:
@@ -485,13 +465,11 @@ class Companion:
         if request:
             self.speak(self.request(request.text, request.name), remember=False)
 
-    def preview(self, name='', text=None, standard=False):
-        """Audition a character as they will sound in the game, or with the Standard voice only."""
+    def preview(self, name='', text=None):
+        """Audition a character as they will sound in the game."""
         said = next((r.text for r in self.history if name and r.name == name), '')
         request = self.request(text or said[:220] or GREETING, name, save=False)
         request.sample = True
-        if standard:
-            request.role = None
         self.speak(request, remember=False)
 
     def hold(self):
@@ -532,14 +510,13 @@ class Companion:
     @locked
     def characters(self):
         notes = self.prefs.get('cast_notes', {})
-        actors = self.prefs.get('studio_cast', {})
         found = []
         for key, sid in self.prefs.get('assignments', {}).items():
             if valid(sid):
                 info = notes.get(key, {})
                 found.append(dict(key=key, name=info.get('name', key), sid=sid, pitch=info.get('pitch', 0.),
                                   group=info.get('group', 'Any'), register=info.get('register', 'Balanced'),
-                                  manual=info.get('manual', True), actor=actors.get(key, {}).get('actor')))
+                                  manual=info.get('manual', True)))
         return sorted(found, key=lambda c: c['name'].casefold())
 
     @locked
@@ -549,16 +526,14 @@ class Companion:
         info = self.prefs.get('cast_notes', {}).get(key, {})
         if not key:
             return dict(key='', name='', sid=cast('', self.prefs), pitch=self.prefs.get('narrator_pitch', 0.),
-                        group='Narrator', register=self.prefs.get('narrator_register', 'Balanced'), manual=True,
-                        actor=self.prefs.get('studio_cast', {}).get('', {}).get('actor'))
+                        group='Narrator', register=self.prefs.get('narrator_register', 'Balanced'), manual=True)
         group, _, register = self.hints(name)
         return dict(key=key, name=info.get('name', name), sid=cast(name, self.prefs, pool=CASTING),
                     pitch=info.get('pitch', ensemble.build(key, group)), group=info.get('group', group),
-                    register=info.get('register', register), manual=info.get('manual', False),
-                    actor=self.prefs.get('studio_cast', {}).get(key, {}).get('actor'))
+                    register=info.get('register', register), manual=info.get('manual', False))
 
     @locked
-    def assign(self, name, sid=None, pitch=None, actor=None):
+    def assign(self, name, sid=None, pitch=None):
         key = key_for(name, self.prefs)
         if not key:
             if sid is not None:
@@ -572,9 +547,6 @@ class Companion:
             remember(name, self.prefs, now['sid'] if sid is None else sid, hints,
                      note.get('mode', 'Follow dialogue'), True)
             self.prefs['cast_notes'][key]['pitch'] = now['pitch'] if pitch is None else pitch
-        if actor:
-            record = direction.profile(name, self.character(name)['sid'], self.prefs)
-            self.prefs.setdefault('studio_cast', {})[key] = dict(record, actor=actor, manual=True)
         self.save_soon()
         self.tell('cast')
 
@@ -583,20 +555,13 @@ class Companion:
         """Suggest the next voice that suits this character, without repeating the last few."""
         now = self.character(name)
         key = now['key']
-        if self.expressive:
-            # There the actor makes the difference.
-            pool = direction.HIGH if now['sid'] in ensemble.FEMALE else direction.LOW
-            last = direction.choose_actor(name, now['sid'], self.prefs)
-            actor = pool[(pool.index(last)+1) % len(pool)] if last in pool else pool[0]
-            self.assign(name, actor=actor)
-            return actor
         tried = self.tried.setdefault(key, deque(maxlen=12))
         tried.append(now['sid'])
         style = self.prefs.get('cast_notes', {}).get(key, {}).get('style') or self.hints(name)[1]
         if style not in ('Male', 'Female'):
             style = 'Female' if now['sid'] in ensemble.FEMALE else 'Male' if key else 'Any'
         pool = [s for s in CASTING if s not in tried] or CASTING
-        sid = ensemble.propose(name or 'narrator', self.prefs, (now['group'], style, now['register']), pool=pool)
+        sid = ensemble.propose(name or 'narrator', self.prefs, (now['group'], style, now['register']), now['sid'], pool)
         self.assign(name, sid)
         return sid
 
@@ -611,14 +576,12 @@ class Companion:
         else:
             ensemble.forget(name, self.prefs)
             remember(name, self.prefs, hints=self.hints(name), pool=CASTING)
-        self.prefs.get('studio_cast', {}).pop(key, None)
         self.save_soon()
         self.tell('cast')
 
     @locked
     def forget(self, name):
         ensemble.forget(name, self.prefs)
-        self.prefs.get('studio_cast', {}).pop(key_for(name, self.prefs), None)
         self.save_soon()
         self.tell('cast')
 
@@ -636,14 +599,6 @@ class Companion:
             self.watcher.learning = value
         elif key in ('region', 'name_region', 'use_region'):
             self.apply_region()
-        elif key == 'quality':
-            if value == 'Standard':
-                self.studio.unload()
-            else:
-                self.studio_tries = 0
-                self.start_studio()
-        if key in ('speed', 'intensity', 'words', 'quality', 'prepare'):
-            self.stock.restart()
         self.save_soon()
         if key not in ('volume', 'speed', 'intensity', 'wait'):     # Sliders send dozens of these.
             self.tell('state')
@@ -685,34 +640,6 @@ class Companion:
                 self.tell('note', 'Settings could not be saved. '+str(exc))
 
     # ---- optional extras ---------------------------------------------------
-    def studio_state(self):
-        if self.installing:
-            return 'installing'
-        if studio.accelerated(self.root):
-            return self.studio.state
-        return 'available' if self.gpu and self.gpu[1] >= 7500 else 'unsupported'
-
-    def install_expressive(self):
-        if self.installing:
-            return
-        if shutil.disk_usage(self.root).free < 25e9 and self.studio_state() == 'available':
-            self.tell('note', 'The expressive voice needs 25 GB of free disk space while it installs.')
-            return
-        self.installing = True
-        self.studio.unload()
-        self.tell('state')
-        def work():
-            try:
-                studio.launch_setup(self.root, lambda text: self.tell('studio', text))
-                self.tell('note', 'The expressive voice is installed and loading.')
-            except Exception as exc:
-                self.tell('note', str(exc))
-            finally:
-                self.installing = False
-                self.start_studio()
-                self.tell('state')
-        threading.Thread(target=work, name='studio-setup', daemon=True).start()
-
     def report(self, version):
         """Facts for finding a fault. No dialogue, no names of characters and nothing about the person."""
         def ask(question):
@@ -726,8 +653,7 @@ class Companion:
                  'quest window found at': watcher.spot and [round(v, 3) for v in watcher.spot], 'fixed area': bool(watcher.region),
                  'last line': self.stage or 'none', 'sound': self.silent or 'no complaint', 'sound test': self.testing or 'not run',
                  'sound outputs': ask(live_audio.devices), 'chosen output': self.prefs.get('studio_device') or 'Windows default',
-                 'add-on': ask(lambda: f'wrote {heard} s ago' if isinstance(heard := screen.addon(), int) else heard), 'quest library': self.library.ready, 'expressive voice': self.studio_state()+(f', made {self.studio.pace:.2f} times as fast as it plays, graphics priority {self.studio.priority}'
-                                                                                         if self.studio.pace else ''),
+                 'add-on': ask(lambda: f'wrote {heard} s ago' if isinstance(heard := screen.addon(), int) else heard), 'quest library': self.library.ready, 'voices made': f'{self.engine.pace:.1f} times as fast as they are heard',
                  'cause': self.cause or 'none', 'closed files': ask(lambda: [p.name for p in access.locked(self.root)]),
                  'processor threads': os.cpu_count(), 'free memory': f'{voice.free_memory()/1e9:.1f} GB', **ask(screen.facts)}
         return '\n'.join(f'{k}: {v}' for k, v in facts.items())
@@ -769,21 +695,6 @@ class Companion:
     def tend(self):
         """Light housekeeping from the interface timer. Everything that can stop is looked after here."""
         self.watcher.check()
-        now = time.monotonic()
-        playing = self.listening and self.watcher.state == 'watching'
-        if playing:
-            self.played = now
-        if self.installing or not self.voices_ready or not self.expressive:
-            return
-        if self.studio.ready:
-            self.studio_tries = 0
-            if now-self.played > REST:      # Hand the graphics memory back when nobody is playing.
-                self.studio.unload()
-        elif playing and self.studio.state != 'loading' and now > self.studio_next and self.studio_tries < 6:
-            # It was resting, or it crashed. Come back by itself, less eagerly each time.
-            self.studio_next = now+30*2**self.studio_tries
-            self.studio_tries += 1
-            self.start_studio()
 
     def close(self):
         self.closed = True
@@ -791,9 +702,7 @@ class Companion:
         self.watcher.close()
         self.narrator.close()
         self.player.close()
-        self.studio.unload()
         self.unsaved.set()
-        self.stock.save()
         self.engine.shelf.flush()
         self.library.close()
 

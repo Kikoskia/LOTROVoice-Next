@@ -10,7 +10,7 @@ from dialogue import clean, pronounce
 from runtime_state import backup_settings, read_settings
 from test_learning import panel, box
 from vision import Heard, detect
-from voice import cached_pcm
+from voice import read_pcm
 
 
 class ResponseTests(TestCase):
@@ -67,11 +67,11 @@ class ResponseTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(
-                '{"narrator":-1,"assignments":{"one":2,"two":999},"studio_cast":{"da":null},"volume":[]}'
+                '{"narrator":-1,"assignments":{"one":2,"two":999},"cast":"new","keep_old":1,"volume":[]}'
             )
             fixed, bad = read_settings(path)
             self.assertTrue(bad)
-            self.assertEqual(fixed, dict(assignments={"one": 2}, studio_cast={}))
+            self.assertEqual(fixed, dict(assignments={"one": 2}))
             backup_settings(path)
             self.assertEqual(
                 next(path.parent.glob("settings-recovery-*")).read_bytes(),
@@ -79,8 +79,9 @@ class ResponseTests(TestCase):
             )
             path.write_bytes(b"{")
             self.assertEqual(read_settings(path), ({}, True))
-            path.write_text(json.dumps(dict(studio_cast={"a": {"actor": "Ryan"}})))
-            self.assertFalse(read_settings(path)[1])
+            good = dict(cast=3, keep_old=True, cast_notes={"a": {"name": "A", "pitch": -1}})
+            path.write_text(json.dumps(good))
+            self.assertEqual(read_settings(path), (good, False))
 
     def test_cache_format_and_truncation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,12 +95,11 @@ class ResponseTests(TestCase):
                 with wave.open(str(path), "wb") as file:
                     file.setparams((ch, width, hz, 0, "NONE", ""))
                     file.writeframes(bytes(4096))
-                with patch("voice.os.utime", side_effect=OSError):
-                    self.assertEqual(
-                        cached_pcm(path, 1001), (ch, width, hz) == (1, 2, 24000)
-                    )
+                good = (ch, width, hz) == (1, 2, 24000)
+                self.assertEqual(read_pcm(path), bytes(4096) if good else None)
             path.write_bytes(path.read_bytes()[:-2])
-            self.assertFalse(cached_pcm(path, 1001))
+            self.assertIsNone(read_pcm(path))
+            self.assertIsNone(read_pcm(Path(tmp) / "gone.wav"))
 
 
 @skipUnless(sys.platform == "win32", "Windows client geometry")

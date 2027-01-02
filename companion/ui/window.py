@@ -160,9 +160,6 @@ class Window(QWidget):
             self.cast.update_name()
         elif kind == 'note':
             self.toast(value)
-        elif kind == 'studio':
-            self.core.studio_text = value
-            self.settings.refresh()
         elif kind == 'key':
             self.key(value)
         elif kind == 'keys':

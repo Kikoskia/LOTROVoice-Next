@@ -1,7 +1,7 @@
 [Setup]
 AppId=Kikoskia.LOTROVoiceNext
 AppName=LOTRO Voice Next
-AppVersion=0.9.2-preview.1
+AppVersion=0.9.3-preview.1
 AppPublisher=LOTRO Voice Next contributors
 AppPublisherURL=https://github.com/Kikoskia/LOTROVoice-Next
 DefaultDirName={localappdata}\Programs\LOTROVoiceNext
@@ -35,6 +35,18 @@ Source: "Fresh copy\*"; DestDir: "{app}"; Excludes: "__pycache__\*,*.pyc"; Flags
 Type: files; Name: "{autoprograms}\LOTRO Voice Next - Read and learn.lnk"
 Type: files; Name: "{app}\Learn-LOTRO.cmd"
 Type: files; Name: "{app}\learning.py"
+Type: files; Name: "{app}\acting_assets.py"
+Type: files; Name: "{app}\acting_worker.py"
+Type: files; Name: "{app}\direction.py"
+Type: files; Name: "{app}\gallery.py"
+Type: files; Name: "{app}\listening.html"
+Type: files; Name: "{app}\live_benchmark.py"
+Type: files; Name: "{app}\scenes.py"
+Type: files; Name: "{app}\stock.py"
+Type: files; Name: "{app}\studio.py"
+Type: files; Name: "{app}\studio_benchmark.py"
+Type: files; Name: "{app}\studio_setup.py"
+Type: files; Name: "{app}\test_studio.py"
 [Icons]
 Name: "{autoprograms}\LOTRO Voice Next"; Filename: "{app}\Start LOTRO Voice.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\lotro-voice.ico"; Flags: runminimized
 Name: "{autodesktop}\LOTRO Voice Next"; Filename: "{app}\Start LOTRO Voice.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\lotro-voice.ico"; Flags: runminimized; Tasks: desktopicon

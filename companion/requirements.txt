@@ -1,7 +1,6 @@
 numpy==2.5.5
 Pillow==13.0.0
-sherpa-onnx==1.13.8
-sherpa-onnx-core==1.13.8
+ptts==0.10.2
 typing-extensions==4.16.0
 winrt-runtime==3.2.1
 winrt-Windows.Foundation==3.2.1

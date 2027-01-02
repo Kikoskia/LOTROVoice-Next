@@ -3,7 +3,6 @@ import collections
 import ctypes as c
 import queue
 import time
-import wave
 
 
 class Stream:
@@ -114,17 +113,6 @@ def open_output(name):
         except OSError as exc:
             failure = exc
     raise failure
-
-
-def from_wav(path):
-    stream = Stream()
-    with wave.open(str(path),'rb') as w:
-        if w.getparams()[:3]!=(1,2,24000):
-            raise ValueError('Unexpected Studio cache format')
-        while block := w.readframes(12000):
-            stream.put(block)
-    stream.finish()
-    return stream
 
 
 class Output:

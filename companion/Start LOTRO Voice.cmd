@@ -25,7 +25,7 @@ echo   LOTRO Voice Next
 echo   Getting ready. This takes a minute or two and is rarely needed again.
 echo   The app opens by itself when it is done.
 echo.
-echo   Python and the audio, text and window libraries are downloaded from
+echo   Python and the voice, text and window libraries are downloaded from
 echo   GitHub and PyPI into your own user folder. Nothing else is changed.
 echo   %BASE%
 echo.
@@ -48,8 +48,10 @@ if errorlevel 1 goto fail
 :packages
 "%UV%" --no-config pip install --only-binary :all: --python "%VENV%\Scripts\python.exe" -r requirements.txt
 if errorlevel 1 goto fail
-"%VENV%\Scripts\python.exe" -I -c "import sherpa_onnx, PIL, PySide6.QtWidgets, PySide6.QtSvg, PySide6.QtNetwork, winrt.windows.media.ocr"
-if errorlevel 1 goto fail
+"%VENV%\Scripts\python.exe" -I -c "import ptts, PIL, PySide6.QtWidgets, PySide6.QtSvg, PySide6.QtNetwork, winrt.windows.media.ocr"
+rem On a processor without AVX2 Windows ends this at ptts. That leaves a negative number, which "if errorlevel 1" does not see.
+if "%errorlevel%"=="-1073741795" goto processor
+if not "%errorlevel%"=="0" goto fail
 copy /y requirements.txt "%VENV%\ready.txt" >nul
 :launch
 if /i "%~1"=="--check" goto check
@@ -58,9 +60,14 @@ exit /b 0
 :check
 "%VENV%\Scripts\python.exe" -u -X faulthandler smoke.py
 exit /b %errorlevel%
+:processor
+echo.
+echo The voices cannot run on this computer. They need a processor with AVX2, as nearly all have since about 2015.
+goto stop
 :fail
 echo.
 echo Setup could not finish. Check your internet connection and the message above, then open the app again.
+:stop
 if /i "%~1"=="--check" exit /b 1
 pause
 exit /b 1

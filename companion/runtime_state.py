@@ -4,7 +4,6 @@ import json
 import math
 import tempfile
 from ensemble import valid
-from direction import ACTORS
 
 
 def number(n):
@@ -24,14 +23,12 @@ def valid_record(row):
                 "style",
                 "note",
                 "register",
-                "actor",
                 "colour",
             )
         )
         and type(row.get("variation", 0)) is int
         and number(row.get("pitch", 0))
         and abs(row.get("pitch", 0)) <= 4
-        and ("actor" not in row or row["actor"] in ACTORS)
     )
 
 
@@ -51,7 +48,6 @@ def read_settings(path):
     repaired = False
     for key, check in [
         ("assignments", valid),
-        ("studio_cast", valid_record),
         ("cast_notes", valid_record),
         ("words", lambda v: isinstance(v, str)),
     ]:
@@ -78,7 +74,6 @@ def read_settings(path):
         "intensity",
         "narrator",
         "recent",
-        "recent_actors",
         "group",
         "style",
         "routing",
@@ -86,7 +81,6 @@ def read_settings(path):
         "narrator_register",
         "narrator_mode",
         "studio_device",
-        "quality",
         "policy",
         "narrator_pitch",
         "listen",
@@ -94,8 +88,8 @@ def read_settings(path):
         "tray",
         "use_region",
         "lore",
-        "prepare",
-        "trail",
+        "keep_old",
+        "cast",
         "wait",
         "ask",
         "button",
@@ -108,24 +102,20 @@ def read_settings(path):
             good = number(value) and (
                 0.75 <= value <= 1.3 if key == "speed" else 0 <= value <= 100
             )
-        elif key in ("listen", "learning", "tray", "use_region", "lore", "prepare", "ask", "button", "admin"):
+        elif key in ("listen", "learning", "tray", "use_region", "lore", "keep_old", "ask", "button", "admin"):
             good = isinstance(value, bool)
         elif key == "wait":
             good = number(value) and 0 <= value <= 10
-        elif key == "trail":
-            good = isinstance(value, list) and all(type(v) is int for v in value)
-        elif key == "quality":
-            good = value in ("Automatic", "Standard")
+        elif key == "cast":
+            good = type(value) is int
         elif key == "policy":
             good = value in ("switch", "queue")
         elif key == "narrator_pitch":
             good = number(value) and abs(value) <= 4
         elif key == "narrator":
             good = valid(value)
-        elif key in ("recent", "recent_actors"):
-            good = isinstance(value, list) and all(
-                valid(v) if key == "recent" else isinstance(v, str) for v in value
-            )
+        elif key == "recent":
+            good = isinstance(value, list) and all(valid(v) for v in value)
         else:
             good = isinstance(value, str)
         if not good:

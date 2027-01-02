@@ -1,17 +1,19 @@
-# LOTRO Voice Next 0.9.2 preview
+# LOTRO Voice Next 0.9.3 preview
 
-Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice of their own and keeps it. Everything runs on your computer. There is no account, subscription or cloud speech service.
+Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice and a temperament of their own and keeps them. Everything runs on your computer. There is no account, subscription or cloud speech service.
 
 ## Start
 
 1. On 64-bit Windows 10 or 11, run **LOTROVoice-Next-Setup.exe**. Or extract **LOTROVoice-Next-Windows.zip** to a folder you own and open **Start LOTRO Voice.cmd**. In the source code that file is in the **companion** folder.
-2. Wait for the first start to finish. It downloads a private Python, the libraries, the voices (about 350 MB) and an optional quest library (about 75 MB) by itself.
+2. Wait for the first start to finish. It downloads a private Python, the libraries, the voices (72 MB) and an optional quest library (76 MB) by itself, about 300 MB in all.
    At each start Windows asks whether the app may make changes, because it opens as administrator. If you answer no, it opens normally and works as well. **Start as administrator** in Settings turns the question off.
 3. Play with the English client in windowed or borderless mode and open a quest.
 
-That is all. The app starts listening when it opens, waits for the game and reads each quest once. Later starts take a second or two and work offline. The app is unsigned. Releases publish SHA-256 hashes to compare.
+That is all. The app starts listening when it opens, waits for the game and reads each quest once. Later starts work offline. The app is unsigned. Releases publish SHA-256 hashes to compare.
 
-Coming from an earlier preview? Close it first. Your cast, settings and voices are kept.
+You need a processor with AVX2. Nearly all computers made since about 2015 have it. The app tells you if yours does not. A graphics card is not used for the voices.
+
+**Coming from an earlier version?** Quit it with a right-click on its icon near the clock, then run the installer. It goes over the old version and keeps your settings and cast. All voices are new, so everybody you have met sounds different from before. They keep their name, people and mood. Voices and depths that you had picked by hand, also for the narrator, have to be picked again. The first page offers to delete the old voices, which nothing uses any more. They stay until you click.
 
 ## The window
 
@@ -21,7 +23,7 @@ Coming from an earlier preview? Close it first. Your cast, settings and voices a
 
 On the quest window in the game sits a small gold button. Press it to hear the quest again, or to stop. It belongs to this app, sends nothing to the game and can be switched off in Settings.
 
-People in the game often say something aloud when you click on them. If that gets in the way, set **Wait before reading** to a few seconds, or switch on **Read only when I ask** and use the button. The voice is prepared meanwhile. Close a quest and open it again to hear it once more.
+People in the game often say something aloud when you click on them. If that gets in the way, set **Wait before reading** to a few seconds, or switch on **Read only when I ask** and use the button. Close a quest and open it again to hear it once more.
 
 No button to be seen? **Settings → Copy report** says what became of it. LOTRO should run windowed or in full screen (windowed), because exclusive full screen hides every other window. The shortcut **Ctrl+Alt+Shift+R** reads the open quest in any case.
 
@@ -42,33 +44,30 @@ Change or disable any of them in Settings. They work while the app is running an
 
 ## Voices
 
-**Standard** works on any computer. It uses [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) with 28 English voices and 25 blends chosen from them. Blends you picked in an earlier preview keep working. New characters are matched by what is known about them: the quest library says whether most speakers are men or women, and names and titles hint at a people or a temperament. Each character also gets a small, lasting shift in depth, so two people who share a voice still differ.
+There are 51 voices for dwarves, elves, hobbits, humans, rangers, riders of Rohan, wizards, orcs, ents and children. Twelve are designed characters. The others are blends: two voices mixed into a third person. The voices were made by [Gradium](https://gradium.ai/phonon), see the [credits](#credits-and-licences).
 
-The delivery follows the text. Wording and punctuation decide the mood of each sentence, and the mood changes its loudness, depth, tempo and the rest after it. **Expression** in Settings controls how strongly. It can misread a line, because it does not understand the story.
-
-**Expressive** is an optional voice for NVIDIA cards with at least 8 GB of memory. It runs [Qwen3-TTS 1.7B CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), which receives directions along with each line. The app offers it when your card is suitable. It is a download of about 8 GB and needs 25 GB of free disk space while installing. It loads in the background when the app opens, and the standard voice speaks until it is ready or whenever it is too slow. Switch it off in Settings to keep that graphics memory for the game.
-
-The depth of a character applies to both voices. In Characters, **Listen** always plays the voice you will hear in the game.
-
-If a name is pronounced wrong, add it under **Settings → Pronunciation**, such as `Aelwyn` as `Ayl win`.
+- **Who gets which voice.** The app works out somebody's people from where they are met in the game and how their name sounds. So someone in the Shire gets a hobbit's voice and someone in Thorin's Gate a dwarf's. About 7 in 10 quest lines are matched that way, and everybody else gets one of the human voices. The quest library also says whether most speakers are men or women, and a title hints at a manner. If a guess is wrong, change the voice in Characters. Each character also gets a small, lasting shift in depth, so two people who share a voice still differ.
+- **Temperament.** Everybody has a lasting one: how openly they show their feelings, how fast they speak and how long they rest. It follows from who they are. Hobbits are quick and cheerful, ents take their time, and two bakers are still not the same baker.
+- **Feelings.** They come from the words and the punctuation. A feeling builds up, lingers and fades from one passage to the next. When the same person speaks again within three minutes, they go on from the mood they were in. **Expression** in Settings controls how much of it is heard. The app does not understand the story, so it can misread a line.
+- **Takes.** While you listen, several takes of the next passage are made. The one that follows on best in pitch and loudness is kept.
+- **Boards, letters and signs** are read by the narrator.
+- **Names.** Hundreds of names of Middle-earth, such as Aughaire, Forochel and Celeborn, are spelled for the voice so that they come out closer to how they should sound. If a name is still wrong, add your own under **Settings → Pronunciation**, such as `Aelwyn` as `Ayl win`. Yours always wins. The text on screen stays as it is.
 
 ## How fast it is
 
-Three things take time: finding and reading the window, speaking, and the sound device.
-
 - **Reading** takes about a tenth of a second, from the window appearing to knowing its text.
-- **Speaking** is the slow part, because the voice model has to make the first sentence. On the slow machine that runs the automated checks a short line starts after about two seconds and a long opening sentence after three to five. Faster processors need less.
-- So the app works ahead, in quiet moments. Once it knows a quest, it prepares the lines that follow, and those of the quest after it. From the last quests you read it also knows your level and area, and prepares the first words of the quests around you: a few hundred, 30 to 120 MB. How far it has come is shown under **Settings → Prepare quests near you**, where you can switch it off. A prepared line starts one to two tenths of a second after its window appears, even in a quest that you have never opened. Everything spoken is also kept on disk, so a second character hears it at once. On computers with four or more processor threads and 6 GB of free memory, a small second copy of the voice model does this work, so that it does not hold up a line you open. Together they use about 1.3 GB while you play.
+- **Speaking** begins while the rest of the passage is still being made. On the test machine, with four processor cores, the first word came about 0.3 seconds after the quest window appeared, and up to one second for some characters. The app listens to several beginnings in that time and keeps the one that suits the character.
+- **Read only when I ask** and **Wait before reading** give it time to choose the beginning. Then the voice follows the button in less than a tenth of a second.
 
-With the standard voice this goes on while you play, on a fraction of the processor, and can take an hour for a new area. The expressive voice needs the graphics card, so quests around you are prepared only while the game is not in front, such as before you start it.
+These are measurements on a Linux machine without the game. Your computer will differ. **Settings → Copy report** says how fast voices are made on yours.
 
-Your character's name appears in many lines. The app picks it up from the quests you read, so that those lines can be prepared as well. It is forgotten when the app closes.
+Nothing has to be prepared in advance, so the option to prepare quests near you is gone. The app used 0.3 to 0.5 GB of memory in the same test.
 
 ## How quests are found
 
 While LOTRO is in front, the app looks at the visible game window in memory, many times a second. Most looks cover only a sliver of the screen where quest windows open, so they cost next to nothing. When a quest window appears, its text goes to the text reader that is built into Windows, and a second picture makes sure that the text had settled. Windows without the usual frame are found by the words beside their quest buttons. Chat in its default corner is masked there, and windows with private text are skipped. If another window lies over a quest that the library knows, only the quest's own words are read, or nothing at all. Press **Read the screen now** when the app holds back a quest that you want to hear. Nothing is captured while another program is in front.
 
-The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names, corrects reading mistakes and knows which lines come next in a quest.
+The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names and corrects reading mistakes.
 
 It can still miss custom skins, partly covered windows and very short pages. Books, cinematics and speech bubbles are not supported. If your interface confuses it:
 
@@ -78,44 +77,61 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 
 ## Help
 
+- **Everyone sounds different since the update.** That is meant to be. Version 0.9.3 has all new voices, and the old ones are gone. Change any of them in Characters.
+- **The voices need a processor with AVX2.** Without it this version cannot speak, and no setting changes that.
 - **Cannot read the game.** Windows needs English (United States) with its text recognition feature, under language settings. Run the game and this app with the same user and the same privileges.
 - **Wrong speaker.** Change or forget the character in Characters. Two people with identical names share a voice.
 - **No sound.** The first page says so when Windows does not take the sound. **Settings → Test sound** plays two notes and tells whether they went through. The app follows when you plug in headphones, and uses another output when the Windows default does not work.
-- **Which version is this?** It stands at the bottom left of the window. To update, run the new installer. It keeps everything and tells you when the old version is still open.
+- **Which version is this?** It stands at the bottom left of the window. To update, quit the app and run the new installer. From 0.9.3 on it tells you when the app is still open.
 - **"uv trampoline failed to spawn Python child process".** The installers of 0.9.0 and 0.9.1 could show this when they opened the app. The app was installed all the same and opens from its shortcut.
 - **Windows denies access to the voices.** That happens when a copy of the app was once started as administrator. Press **Repair access** and confirm once. It can also come from a security program, which then has to allow this app.
 - **Waiting for the game.** Quests are read only while LOTRO is the window in front. When the game runs behind other windows, the app says that LOTRO is running.
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
-- **Expressive pauses between phrases.** The game leaves the graphics card too little time. Limit the frame rate in the game, lower its settings or switch Expressive off. As administrator the voice goes before the game.
-- **Expressive does not install.** Close the game and other programs that use the graphics card, update the driver and try again. Details are in `Studio-setup.log` in the data folder.
 - **A quest stays silent or stops early.** Press **Settings → Save details** right after it happened. This makes a zip file in `reports` in the data folder, with pictures of the game and the text of the last few quests. Look through it and send it along with your question.
 - **Anything else.** The data folder (Settings → Open data folder) has `companion.log` and `crash.log` with errors of the program itself. They contain no dialogue. **Settings → Copy report** collects what the app can see of the game and your sound devices, to send along with a question.
 
 ## Privacy and removal
 
-No dialogue, screenshot or name is sent anywhere. The app connects to the internet only for the downloads named above. Your data folder, `%LOCALAPPDATA%\LOTRO Voice Next`, holds the settings with the names of characters you met and the numbers of the last eight quests, the voices chosen for people nearby, spoken audio up to 1 GB, window outlines in `learning/`, the files you made with **Save details** in `reports/`, and the downloads. The list of earlier lines and the last eight readings exist only while the app is open.
+No dialogue, screenshot or name is sent anywhere. The app connects to the internet only for the downloads named above, which come from GitHub, PyPI and Hugging Face. Your data folder, `%LOCALAPPDATA%\LOTRO Voice Next`, holds the settings with the names of characters you met, spoken audio up to 1 GB, window outlines in `learning/`, the files you made with **Save details** in `reports/`, and the downloads. The list of earlier lines and the last eight readings exist only while the app is open.
 
 To remove the app use Windows Installed apps or delete the extracted folder, then delete the data folder. If you installed the add-on, remove `VoiceNext` from the LOTRO plugins folder in Documents.
+
+## Credits and licences
+
+**The voices are the work of [Gradium](https://gradium.ai/phonon).**
+
+- [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en), the speech model, by Gradium. Apache-2.0. It builds on [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) and the Mimi codec by Kyutai.
+- [Phonon voices](https://huggingface.co/gradium/phonon-voices), by Gradium. Apache-2.0. The app uses the twelve designed characters and fifteen more voices, and mixes blends from them. The page has a sample of each.
+- [ptts](https://github.com/gradium-ai/xn-ptts), the program that runs the model, by Laurent Mazare and Gradium. MIT or Apache-2.0.
+
+Model and voices are downloaded from their makers at the first start and checked against fixed SHA-256 hashes. They are not part of this repository.
+
+Credit also to moveit124, ils94 and the LOTRO plugin community for pioneering this workflow. Other third-party parts keep their own terms: [uv](https://github.com/astral-sh/uv), [Python](https://www.python.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/) (LGPL), [PyWinRT](https://github.com/pywinrt/pywinrt), [NumPy](https://numpy.org/) and [Pillow](https://python-pillow.org/). The quest library keeps its original rights.
+
+This folder is independent code under [0BSD](LICENSE), so you can do anything you like with it, no credit needed. No game assets or dialogue are included. Unofficial community project, unaffiliated with the game publisher and rights holders.
 
 ## Development
 
 | File | Role |
 |---|---|
-| `app.py`, `ui/`, `hotkeys.py` | Window, tray, shortcuts |
-| `core.py` | Startup, settings, characters. No interface code |
-| `watcher.py` | Watches the game. Uses `screen.py`, `vision.py`, `quest_panel.py`, `quest_index.py` |
-| `narration.py`, `performance.py`, `direction.py` | Turns text into directed sentences |
-| `voice.py`, `studio.py`, `acting_worker.py`, `depth.py` | The two voices, and how deep they sound |
-| `stock.py` | Prepares the quests around the player |
-| `access.py` | Windows permissions, and starting as administrator |
-| `priority.py` | Asks Windows not to slow the voices down during a game |
+| `app.py`, `ui/`, `hotkeys.py`, `controls.py` | Window, tray, shortcuts |
+| `core.py`, `runtime_state.py` | Startup, settings, characters. No interface code |
+| `watcher.py` | Watches the game. Uses `screen.py`, `vision.py`, `quest_panel.py`, `quest_index.py`, `dialogue.py` |
+| `ensemble.py`, `peoples.py` | Who speaks with which voice, and which people somebody belongs to |
+| `feelings.py`, `performance.py` | Temperament, feelings, and how each passage is to be spoken |
+| `names.py`, `names.txt` | Names that a voice would read wrongly. One word and its plain spelling per line, with a tab between them |
+| `narration.py` | Turns text into speech, passage by passage |
+| `troupe.py`, `voice.py` | The voices and their blends, and the speech kept on disk |
+| `director.py`, `depth.py` | Chooses between takes, and how deep a voice sounds |
 | `player.py`, `live_audio.py` | One continuous audio output |
+| `access.py`, `priority.py` | Windows permissions, starting as administrator, and no power saving during a game |
 | `stage.py`, `fake_game.py`, `smoke.py` | The stand-in game and the full check |
+| `check_installer.py` | Opens the app from its own installer. Only for a GitHub machine |
 
-Run `python -m unittest discover -v` in this folder. With the dependencies installed this also drives the interface without a screen. `Start LOTRO Voice.cmd --check` sets up a clean runtime, starts the real app next to a stand-in for the game with a moving world and drawn quest windows, and reports the time from a window appearing to the first spoken word. It saves pictures of the interface in `shots`. `python smoke.py soak 120` plays hectically for two minutes and watches for missed quests and anything that wears out. `gallery.py`, `sampler.py` and `intelligibility.py` build and check the public voice samples. `studio_benchmark.py` and `live_benchmark.py` need an NVIDIA card.
+Voices are numbered by their place in `troupe.ROLES`, and settings store these numbers. Add new ones at the end.
+
+Run `python -m unittest discover -v` in this folder. With the dependencies installed this also drives the interface without a screen. `Start LOTRO Voice.cmd --check` sets up a clean runtime, starts the real app next to a stand-in for the game with a moving world and drawn quest windows, and reports the time from a window appearing to the first spoken word. It saves pictures of the interface in `shots`. `python smoke.py soak 120` plays hectically for two minutes and watches for missed quests and anything that wears out.
 
 The workflow in GitHub's Actions tab starts by hand and builds the package and the installer. With a version number it publishes them, and with **check** it runs everything on Windows first.
 
 Automated checks cannot judge a performance or your game. Reports about real play are the most useful contribution. Please use invented dialogue in them, and leave out private chat, logs and quest recordings.
-
-This folder is independent code under [0BSD](LICENSE), so you can do anything you like with it, no credit needed. Credit to moveit124, ils94 and the LOTRO plugin community for pioneering this workflow. No game assets or dialogue are included. Third-party parts keep their own terms: [uv](https://github.com/astral-sh/uv), [Python](https://www.python.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/) (LGPL), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS), [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts), [PyTorch](https://pytorch.org/), [PyWinRT](https://github.com/pywinrt/pywinrt), [NumPy](https://numpy.org/) and [Pillow](https://python-pillow.org/). The quest library keeps its original rights. Unofficial community project, unaffiliated with the game publisher and rights holders.

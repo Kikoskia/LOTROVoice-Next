@@ -28,6 +28,7 @@ import app
 import quest_index
 import screen
 import stage
+import troupe
 import vision
 import voice
 from hotkeys import Hotkeys
@@ -39,6 +40,10 @@ QUESTS = [
     ('Old Fennick', 'You have come at last! I had almost given up hope. Will you carry this letter to my sister?'),
     ('Mirabel', 'Keep your lantern by the window tonight. If I see it burning, I shall know that you are safe.'),
 ]
+# A hobbit, an elf and an orc, to be listened to.
+AUDITIONS = [('Old Nan', 'Come in, come in! The kettle is on, and there is seed cake if my grandsons have left any.'),
+             ('Snow Queen + Morwenna', 'The stars were brighter when I was young. Walk softly here, for these trees remember.'),
+             ('Azgorath', 'Who goes there? Speak, maggot, or we will see how well you run!')]
 
 
 class Device:
@@ -154,9 +159,9 @@ def launch():
         root = Path(folder)/'LOTRO Voice Next'
         root.mkdir()
         # Reuse the downloads, so this does not fetch them again.
-        shutil.copytree(ROOT/voice.PACK, root/voice.PACK)
+        shutil.copytree(ROOT/troupe.FOLDER, root/troupe.FOLDER)
         shutil.copyfile(ROOT/quest_index.NAME, root/quest_index.NAME)
-        (root/'settings.json').write_text('{"offer_hidden": true, "admin": false}')
+        (root/'settings.json').write_text('{"admin": false}')
         first = subprocess.Popen([sys.executable, str(HERE/'app.py')], env=env)
         try:
             time.sleep(7)
@@ -172,7 +177,7 @@ def launch():
 
 
 def chain(library, steps=3, seed=5):
-    """Consecutive lines of one quest from the downloaded library, to measure prediction."""
+    """Consecutive lines of one quest from the downloaded library."""
     join = 'FROM steps JOIN lines ON lines.id=steps.line'
     rows = library.ask(f"SELECT quest {join} WHERE npc<>'' AND length(lines.line) BETWEEN 60 AND 420 "
                        'GROUP BY quest HAVING count(*)>=?', (steps,))
@@ -184,6 +189,23 @@ def chain(library, steps=3, seed=5):
         if len(good) == len(found) >= steps and all(library.match(text).line for text, _ in good[:steps]):
             return good[:steps]
     raise AssertionError('The quest library has no such quest')
+
+
+def audition():
+    """A few characters as files, for whoever wants to hear what this copy makes."""
+    from ensemble import NAMES
+    from performance import perform, speakable
+    engine, folder = voice.Engine(ROOT), HERE/'auditions'
+    folder.mkdir(exist_ok=True)
+    for name, text in AUDITIONS:
+        sid = NAMES.index(name)
+        engine.warm(sid)
+        line = perform(text)[0][0]
+        pcm = engine.speech(speakable(line.text), sid, line.tempo, line.level, line.energy, line.rest)
+        assert 1 < len(pcm)/48000 < 20, (name, len(pcm)/48000)
+        voice.write_pcm(folder/f'{name}.wav', pcm)
+    engine.shelf.flush()
+    print('Voices passed')
 
 
 def threads_and_memory():
@@ -296,9 +318,9 @@ def press_button(play):
             screen.user.mouse_event(4, 0, 0, 0, 0)
         else:
             button.press()
+    pressed = time.perf_counter()
     click()
-    play.pump(lambda: core.current, 15, 'speech after the button')
-    assert core.current.text[:30] == QUESTS[0][1][:30], core.current
+    print(f'From the button to the voice: {1000*play.hear(pressed, QUESTS[0][1], 15):.0f} ms')
     play.rest(.4)
     click()
     play.pump(lambda: not core.current and not core.narrator.busy, 5, 'quiet after the button')
@@ -309,8 +331,41 @@ def press_button(play):
     print('Button on the quest window passed')
 
 
+def head_start(play):
+    """How a quest begins is settled while it waits for the button. Every other one without that, to see what it is worth."""
+    core, engine = play.core, play.core.engine
+    play.silence()
+    core.set('ask', True)
+    prepare, opening, used, waits = core.narrator.prepare, engine.opening, [], {True: [], False: []}
+
+    def watched(key, *what):
+        used.append(bool(engine.early) and engine.early[0] == key)
+        return opening(key, *what)
+    engine.opening = watched
+    for n, (text, _) in enumerate(line for seed in (11, 12) for line in chain(core.library, seed=seed)):
+        ahead = n % 2 == 0
+        core.narrator.prepare = prepare if ahead else lambda request: None
+        used.clear()
+        play.game.quest(text)
+        play.pump(lambda: core.pending and core.pending[0].text[:30] == text[:30], 6, 'the quest to wait')
+        play.rest(1.)
+        pressed = time.perf_counter()
+        core.press()
+        waits[ahead].append(play.hear(pressed, text))
+        assert used[0] == ahead, (text, used)
+        core.stop()
+        play.game.clear()
+        play.rest(.7)
+    core.narrator.prepare, engine.opening = prepare, opening
+    core.set('ask', False)
+    for ahead, found in waits.items():
+        print(f'From the button to the voice, {"prepared" if ahead else "not prepared"}: {" ".join(f"{1000*w:.0f}" for w in found)} ms, '
+              f'median {1000*statistics.median(found):.0f} ms')
+    assert statistics.median(waits[True]) < min(.25, statistics.median(waits[False]))
+
+
 def check():
-    for leftover in ('audio', 'settings.json', 'planned.json', 'learning'):
+    for leftover in ('speech', 'settings.json', 'learning'):
         path = ROOT/leftover
         shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
     play = Play()
@@ -360,38 +415,30 @@ def check():
         assert max(gaps) < 2
         play.game.clear()
         play.rest(.8)
-    press_button(play)
-    # Lines of a real quest, one after the other, as in play.
-    play.game.npc = ''
-    for seed in (5, 6):
-        for step, (text, npc) in enumerate(chain(core.library, seed=seed)):
-            opened = play.game.quest(text)
-            wait = listen(text, opened)
-            assert core.current.name == npc, (core.current.name, npc)
-            kind = ('the first line of a quest', 'a predicted line, interrupting another', 'a predicted line')[step]
-            waits.setdefault(kind, []).append(wait)
-            pump(lambda: not core.narrator.later and not core.narrator.guessing, 90, 'working ahead')
-            if step:
-                core.stop()
-            play.rest(.3)
-            play.game.clear()
-            play.rest(.4)
+    # The last one once more. It is finished by now, so it only has to be played.
+    play.rest(1.2)          # Any sooner, and it would count as the same window that was hidden for a moment.
+    waits['a quest heard before'] = [listen(text, play.game.quest(text, 17+2*i))]
     core.stop()
     play.game.clear()
-    # Quests that were never opened, in the area of those above. A few are enough here.
-    _, near = core.library.around(core.prefs['trail'])
-    near = [(text, npc) for _, text, npc in near if text.isascii() and '$' not in text and len(text) < 420][:5]
-    core.stock.rows, core.stock.stale = [(0, *row) for row in near], False
-    pump(lambda: not core.stock.rows and not core.narrator.guessing and core.narrator.resting, 120, 'quests nearby')
-    for text, npc in near:
-        waits.setdefault('a quest nearby, never opened', []).append(listen(text, play.game.quest(text)))
-        core.stop()
+    play.rest(.8)
+    press_button(play)
+    head_start(play)
+    # Lines of real quests, one after the other, as in play.
+    play.game.npc = ''
+    for n, (text, npc) in enumerate(line for seed in (5, 6, 7) for line in chain(core.library, seed=seed)):
+        wait = listen(text, play.game.quest(text))
+        assert core.current.name == npc, (core.current.name, npc)
+        waits.setdefault('interrupting another' if n % 3 == 1 else 'a line of a real quest', []).append(wait)
+        if n % 3:
+            core.stop()
         play.rest(.3)
         play.game.clear()
-        play.rest(.5)
+        play.rest(.4)
+    core.stop()
     for kind, found in waits.items():
         print(f'From window to voice, {kind}: {" ".join(f"{1000*w:.0f}" for w in found)} ms, median {1000*statistics.median(found):.0f} ms')
-    assert statistics.median(waits['a predicted line']) < .35
+    assert waits['a quest heard before'][0] < .5
+    assert statistics.median(waits['a line of a real quest']) < 1.5
     print('Last look:', core.watcher.detail)
     play.window.open_character('Old Fennick')
     shot('4-characters')
@@ -405,8 +452,7 @@ def check():
     print('Interface passed')
     faulthandler.cancel_dump_traceback_later()
     launch()
-    voice.audition(ROOT, HERE/'auditions')
-    print('Voices passed')
+    audition()
 
 
 def soak(seconds):
@@ -448,10 +494,10 @@ def soak(seconds):
           f'{100*(after[2]-before[2])/took:.0f}% of one core while speaking all the time')
     play.game.clear()
     core.stop()
-    play.pump(lambda: core.narrator.resting, 120, 'working ahead')
+    play.pump(lambda: not core.narrator.busy, 20, 'the voice to fall silent')
     idle = time.process_time(), time.monotonic()
     play.rest(6)
-    print(f'{100*(time.process_time()-idle[0])/(time.monotonic()-idle[1]):.0f}% of one core while watching and preparing quests nearby')
+    print(f'{100*(time.process_time()-idle[0])/(time.monotonic()-idle[1]):.0f}% of one core while watching')
     assert after[0] <= before[0]+3
     play.close()
     faulthandler.cancel_dump_traceback_later()

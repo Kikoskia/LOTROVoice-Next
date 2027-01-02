@@ -1,9 +1,8 @@
-"""The promises of the audio path: no clicks, no chopped lines, no needless reloads."""
+"""The promises of the audio path: no clicks, no chopped lines, no needless waiting."""
 import io
 from pathlib import Path
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 import unittest
@@ -13,10 +12,10 @@ try:
     import numpy as np
 except ImportError:
     np = None
-import studio
 from live_audio import Stream
+import names
 from narration import Narrator, Request
-from performance import Line, direct, speakable
+from performance import perform, speakable
 from player import BLOCK, RATE, Clip, Player
 import voice
 from voice import Shelf, write_pcm
@@ -192,6 +191,13 @@ class PlayerTests(unittest.TestCase):
         stream.finish()
         self.assertTrue(np.any(self.run_blocks(12)))
         self.assertFalse(self.player.busy)
+
+    def test_speech_that_waits_its_turn_is_in_hand(self):
+        stream = Stream()
+        self.player.add(Clip(tone(.5)))
+        self.player.add(Clip(stream))
+        stream.put(tone(3))
+        self.assertAlmostEqual(self.player.ahead, 3.5)
 
     def test_unplugged_device_resumes_without_losing_a_word(self):
         heard = io.BytesIO()
@@ -407,26 +413,33 @@ class PlayerTests(unittest.TestCase):
 
 class Engine:
     """Instant speech. Each character lasts 20 ms."""
+    pace = 4.
+    key = staticmethod(voice.Engine.key)
+
     def __init__(self, folder):
-        self.folder, self.made, self.hold = folder, [], threading.Event()
-        self.voices, self.ready_lines = [], set()
+        self.folder, self.shelf = folder, Shelf(folder)
+        self.made, self.voices, self.streamed, self.asked, self.openings = [], [], [], [], []
+        self.ready_lines = set()
         self.bad, self.tried = set(), []    # What it cannot speak, and every attempt.
-        self.shelf = Shelf(folder)
-        self.hold.set()
+        self.hold, self.more = threading.Event(), threading.Event()     # It may begin, and go on after the first 80 ms.
+        self.hold.set(), self.more.set()
 
-    def understudy(self):
-        return None
+    def ready(self):
+        return True
 
-    def prepared(self, text, *_):
-        return text in self.made
+    def warm(self, sid=0):
+        pass
 
     def shelved(self, text, *_):
         return b'\1\1'*(BLOCK*len(text)) if text in self.ready_lines else None
 
-    def ready(self, sid=0):
-        return True
+    def prepare(self, *what, cancelled=lambda: False):
+        while not self.hold.is_set() and not cancelled():
+            time.sleep(.005)
+        if not cancelled():
+            self.openings.append(what)
 
-    def speech(self, text, sid=0, *_, **__):
+    def make(self, text, sid):
         self.hold.wait(3)
         self.tried.append(text)
         if text in self.bad:
@@ -434,6 +447,28 @@ class Engine:
         self.made.append(text)
         self.voices.append(sid)
         return b'\1\1'*(BLOCK*len(text))
+
+    def speech(self, *what, hurry=lambda: False):
+        self.asked.append(what)
+        return self.make(*what[:2])
+
+    def live(self, *what, cancelled=lambda: False):
+        self.asked.append(what)
+        pcm = self.make(*what[:2])
+        self.streamed.append(what[0])
+        for at in range(0, len(pcm), 8*BLOCK):
+            if at:
+                self.more.wait(3)
+            if cancelled():
+                return
+            yield pcm[at:at+8*BLOCK]
+
+
+# Three paragraphs, each of which is one passage.
+OPENING = 'The gate is open and the lamps are lit, so come in and warm your hands by the fire.'
+MIDDLE = 'My brother went north with the last of the riders, nine days ago, and nobody between here and the river remembers his face.'
+END = 'Find him for me before they come down from the hills, and do not stop for anyone who calls your name on the old road!'
+LONG = '\n\n'.join((OPENING, MIDDLE, END))
 
 
 class NarratorTests(unittest.TestCase):
@@ -443,28 +478,74 @@ class NarratorTests(unittest.TestCase):
         self.events = []
         self.engine = Engine(Path(temp.name))
         self.player = Player(None)
-        self.studio = None
 
-    def narrator(self, studio=None):
-        n = Narrator(self.engine, self.player, lambda *e: self.events.append(e), studio)
+    def narrator(self):
+        n = Narrator(self.engine, self.player, lambda *e: self.events.append(e))
         self.addCleanup(n.close)
+        self.addCleanup(self.engine.more.set)
+        self.addCleanup(self.engine.hold.set)
         return n
 
     def clips(self):
-        return [c for c in self.player.clips]
+        return list(self.player.clips)
+
+    def spans(self, text):
+        return [text[slice(*e[1][1])] for e in self.events if e[0] == 'line']
+
+    def quiet(self, n):
+        self.assertTrue(wait(lambda: not (n.jobs or n.working)))
+
+    def test_the_text_used_here_has_three_passages(self):
+        self.assertEqual([l.text for l in perform(LONG)[0]], [OPENING, MIDDLE, END])
+
+    @unittest.skipUnless(np, 'Run with the app dependencies')
+    def test_the_first_passage_is_heard_while_it_is_made(self):
+        n = self.narrator()
+        self.engine.more.clear()
+        n.say(Request(LONG))
+        self.assertTrue(wait(self.clips))
+        clip, = self.clips()
+        clip.fill()
+        self.assertEqual(len(clip.data), 8*BLOCK)       # Only its first 80 ms exist.
+        self.assertFalse(clip.complete)
+        self.engine.more.set()
+        self.assertTrue(wait(lambda: len(self.clips()) == 3))
+        clip.fill()
+        self.assertTrue(clip.complete)
+        self.assertEqual(len(clip.data), 2*BLOCK*len(OPENING))
+        self.assertEqual(self.engine.streamed, [OPENING])       # Nobody waits for the others, so there is a choice of takes.
+        self.assertEqual(self.engine.made, [OPENING, MIDDLE, END])
+
+    def test_every_passage_knows_the_one_before(self):
+        n = self.narrator()
+        n.say(Request(LONG, sid=4, pitch=9.))
+        self.quiet(n)
+        first, second, third = self.engine.asked
+        self.assertEqual((first[1], first[6], first[-1]), (4, 4., ''))
+        self.assertEqual(second[-1], self.engine.key(*first))
+        self.assertEqual(third[-1], self.engine.key(*second))
 
     def test_new_dialogue_replaces_what_was_not_yet_spoken(self):
         n = self.narrator()
-        n.say(Request('The first road is long. The second road is longer.'))
-        self.assertTrue(wait(lambda: len(self.clips()) == 2))
+        n.say(Request(LONG))
+        self.assertTrue(wait(lambda: len(self.clips()) == 3))
         self.player.current = self.player.clips.popleft()
         n.say(Request('Turn back now.'))
         self.assertTrue(wait(lambda: self.engine.made[-1] == 'Turn back now.' and len(self.clips()) == 1))
-        self.assertIsNotNone(self.player.current)      # Still finishing its sentence
+        self.assertIsNotNone(self.player.current)      # Still finishing its words.
         self.assertEqual(self.player.cut, 0)
 
+    def test_now_does_not_wait_for_the_end_of_a_word(self):
+        n = self.narrator()
+        n.say(Request(LONG))
+        self.assertTrue(wait(lambda: len(self.clips()) == 3))
+        self.player.current = self.player.clips.popleft()
+        n.say(Request('Turn back now.'), 'now')
+        self.assertTrue(self.player.cut)
+        self.assertTrue(wait(lambda: [c.token.text for c in self.clips()] == ['Turn back now.']))
+
     @unittest.skipUnless(np, 'Run with the app dependencies')
-    def test_prepared_speech_follows_an_interrupted_sentence_at_once(self):
+    def test_finished_speech_follows_an_interrupted_sentence_at_once(self):
         n = self.narrator()
         self.player.current = Clip(tone(9))
         self.engine.hold.clear()                       # The engine is still making more of the old text.
@@ -474,13 +555,14 @@ class NarratorTests(unittest.TestCase):
         n.say(Request('The gate is open.'))
         self.assertEqual(len(self.clips()), 1)
         self.assertLess(self.player.ahead, 1.2)
-        self.engine.hold.set()
 
     def test_queue_and_stop(self):
         n = self.narrator()
         n.say(Request('The first road is long.'))
         n.say(Request('The second road is longer.'), 'queue')
-        self.assertTrue(wait(lambda: len(self.clips()) == 2))
+        n.say(Request('The third road is the longest of them.'), 'queue')
+        self.assertTrue(wait(lambda: len(self.clips()) == 3))
+        self.assertEqual(self.engine.made, ['The first road is long.', 'The second road is longer.', 'The third road is the longest of them.'])
         n.stop()
         self.assertFalse(self.clips())
         self.assertTrue(wait(lambda: not n.busy))
@@ -497,91 +579,115 @@ class NarratorTests(unittest.TestCase):
         self.assertEqual(self.engine.made[-1], 'This one is heard.')
 
     @unittest.skipUnless(np, 'Run with the app dependencies')
+    def test_nothing_is_heard_after_stop(self):
+        for policy in ('now', 'switch', 'queue'):
+            with self.subTest(policy=policy):
+                self.player, self.events[:] = Player(None), []
+                n = self.narrator()
+                self.engine.more.clear()
+                n.say(Request(LONG), policy)
+                self.assertTrue(wait(self.clips))       # A stream that has only begun.
+                self.player.clips[0].source.put(tone(1))
+                x = [self.player.next_block()[0] for _ in range(4)]
+                self.assertTrue(np.any(x))
+                n.stop()
+                for _ in range(8):      # The fade.
+                    self.player.next_block()
+                self.events.clear()
+                self.engine.more.set()
+                self.quiet(n)
+                self.assertFalse(np.any([self.player.next_block()[0] for _ in range(50)]))
+                self.assertFalse(self.player.busy)
+                self.assertNotIn('line', [e[0] for e in self.events])
+                n.close()
+
+    def test_a_stop_in_the_very_last_moment_counts(self):
+        """The passage is finished, but it was not handed to the player yet."""
+        make = self.engine.make
+        for lead in (0, 3):                 # Made live, and made ahead of time.
+            with self.subTest(lead=lead):
+                self.player, self.engine.made[:] = Player(None), []
+                n = self.narrator()
+                self.player.add(Clip(bytes(48000*lead)))
+                def late(*what):
+                    pcm = make(*what)
+                    n.stop()
+                    return pcm
+                with patch.object(self.engine, 'make', late):
+                    n.say(Request('The gate is open.'), 'queue')
+                    self.assertTrue(wait(lambda: self.engine.made and not n.working))
+                self.assertFalse(self.clips())
+                n.close()
+
+    @unittest.skipUnless(np, 'Run with the app dependencies')
     def test_highlight_follows_the_text_and_keeps_its_spelling(self):
         n = self.narrator()
         n.rules = {'Aelwyn': 'Ayl win'}
-        text = 'Find Aelwyn. She waits by the old mill.'
+        text = LONG.replace('by the fire', 'by  the fire, Aelwyn')      # And a gap that was misread.
         played = []
         n.say(Request(text, on_play=lambda: played.append(1)))
-        self.assertTrue(wait(lambda: len(self.clips()) == 2))
+        self.assertTrue(wait(lambda: len(self.clips()) == 3))
         self.assertIn('Ayl win', self.engine.made[0])
         play(self.player)
-        spans = [e[1][1] for e in self.events if e[0] == 'line']
-        self.assertEqual([text[a:b] for a, b in spans], ['Find Aelwyn.', 'She waits by the old mill.'])
+        first, second, third = self.spans(text)
+        self.assertTrue(text.startswith(first) and 'Aelwyn' in first)
+        self.assertEqual((second, third), (MIDDLE, END))
         self.assertEqual(played, [1])
 
-    def test_standard_voice_covers_for_the_gpu(self):
-        role = dict(actor='Ryan', role='Any', mode='Follow dialogue', note='', colour='Original')
-        loading = Mock(ready=False, shelved=lambda _: None)
-        self.narrator(loading).say(Request('The road is clear.', role=role))
-        self.assertTrue(wait(lambda: self.engine.made == ['The road is clear.']))
-        loading.make.assert_not_called()
+    def test_names_sound_right_and_the_own_spelling_comes_first(self):
+        n = self.narrator()
+        with patch.object(names, 'book', lambda: {'mirdain': 'meerdine'}):
+            n.say(Request('Mirdain’s gate is open.'))
+            self.quiet(n)
+            n.rules = {'Mirdain': 'Mur dane'}
+            n.say(Request('Mirdain’s gate is open.'))
+            self.quiet(n)
+        self.assertEqual(self.engine.made, ["Meerdine's gate is open.", "Mur dane's gate is open."])
 
-        def broken(job, cancelled, live, shape):
-            raise RuntimeError('GPU memory')
-        self.player.stop()
-        failing = Mock(ready=True, shelved=lambda _: None, make=broken)
-        self.narrator(failing).say(Request('Run! Get to the bridge.', role=role))
-        self.assertTrue(wait(lambda: len(self.engine.made) > 1))
-        self.assertIn(('studio_error', 'GPU memory'), self.events)
-        self.assertIn('bridge', ' '.join(self.engine.made[1:]))
-
-    def test_a_piece_that_cannot_be_spoken_costs_only_itself(self):
-        text = 'The gate is open. Hmph, 1. Come inside. Mind the step.'
-        pieces = [l.text for l in direct(text)]
+    @unittest.skipUnless(np, 'Run with the app dependencies')
+    def test_a_passage_that_cannot_be_spoken_costs_only_itself(self):
+        pieces = [OPENING, MIDDLE, END]
         for handed in (False, True):
-            for bad in (pieces[:1], pieces[1:2], pieces[-1:], pieces[:2], [pieces[0], *pieces[2:]]):
+            for bad in (pieces[:1], pieces[1:2], pieces[2:], pieces[:2], [OPENING, END]):
                 with self.subTest(bad=bad, handed=handed):
                     self.player, self.events[:] = Player(None), []
                     self.engine.bad = {speakable(t) for t in bad}
                     self.engine.ready_lines = {speakable(t) for t in pieces if t not in bad} if handed else set()
                     self.engine.made.clear()
                     n = self.narrator()
-                    n.say(Request(text))
-                    self.assertTrue(wait(lambda: not (n.jobs or n.working)))
+                    n.say(Request(LONG))
+                    self.quiet(n)
                     play(self.player)
-                    spans = [e[1][1] for e in self.events if e[0] == 'line']
-                    self.assertEqual([text[a:b] for a, b in spans], [t for t in pieces if t not in bad])
+                    self.assertEqual(self.spans(LONG), [t for t in pieces if t not in bad])
                     self.assertNotIn('error', [e[0] for e in self.events])
 
     def test_a_voice_that_says_nothing_at_all_is_reported_once(self):
-        text = ' '.join(f'Sentence number {i} is here.' for i in range(9))
-        pieces = [speakable(l.text) for l in direct(text)]
-        for count, closed in ((2, False), (9, False), (9, True)):       # A short text, a dumb voice, a model that will not open.
-            with self.subTest(count=count, closed=closed):
+        for times, closed in ((1, False), (4, False), (4, True)):       # A short text, a dumb voice, a model that will not open.
+            with self.subTest(times=times, closed=closed):
+                text = '\n\n'.join([MIDDLE]*times)
                 self.events.clear(), self.engine.tried.clear()
-                self.engine.bad = set(pieces)
-                with patch.object(self.engine, 'ready', lambda sid=0: not closed):
+                self.engine.bad = {speakable(l.text) for l in perform(text)[0]}
+                with patch.object(self.engine, 'ready', lambda: not closed):
                     n = self.narrator()
-                    n.say(Request(' '.join(pieces[:count])))
+                    n.say(Request(text))
                     self.assertTrue(wait(lambda: 'rendered' in [e[0] for e in self.events]))
                 self.assertEqual([e for e in self.events if e[0] == 'error'], [('error', 'Speech too short.')])
                 self.assertLessEqual(len(self.engine.tried), 1 if closed else 3)
         # It is not stuck after that.
         self.engine.bad = set()
         n.say(Request('The gate is open.'))
-        self.assertTrue(wait(lambda: self.clips()))
+        self.assertTrue(wait(self.clips))
 
-    def test_working_ahead_steps_over_a_piece_that_cannot_be_spoken(self):
-        self.engine.bad = {'The gate is open.'}
-        text = 'The gate is open. Come inside. Mind the step.'
-        for ask in (lambda n: n.prepare(Request(text)), lambda n: n.foresee([Request(text)])):
-            self.engine.made.clear()
-            ask(self.narrator())
-            self.assertTrue(wait(lambda: 'Come inside.' in self.engine.made))
-        self.assertFalse(self.events)
-
-    def test_the_deepest_and_highest_voices_speak_every_line(self):
-        """The depth of a character and that of a sentence can add up to more than the voice takes."""
-        real = self.engine = voice.Engine(self.engine.folder)
-        real.tts = Mock(generate=lambda text, sid, speed: Mock(samples=np.ones(9000)*.1, sample_rate=RATE))
+    def test_a_fault_of_a_line_that_was_stopped_is_nobodys_business(self):
         n = self.narrator()
-        for pitch in (-4., 4.):
-            with patch.object(n, 'plan', lambda *_: iter([Line('The gate is open.', 1., d, 0., 300, 'Natural') for d in (0., 3., -3.)])):
-                n.say(Request('The gate is open.', pitch=pitch), 'queue')
-                self.assertTrue(wait(lambda: not (n.jobs or n.working)))
-        self.assertEqual(len(self.clips()), 6)
-        real.shelf.flush()          # Before the folder goes.
+        self.engine.bad = {'The gate is open.'}
+        self.engine.hold.clear()
+        n.say(Request('The gate is open.'))
+        self.assertTrue(wait(lambda: n.working))
+        n.stop()
+        self.engine.hold.set()
+        self.quiet(n)
+        self.assertNotIn('error', [e[0] for e in self.events])
 
     def test_what_is_still_promised(self):
         n = self.narrator()
@@ -598,80 +704,107 @@ class NarratorTests(unittest.TestCase):
         self.assertEqual(n.promised, [third])
         n.stop()
         self.assertEqual(n.promised, [])                # Though the engine is still at it.
-        self.engine.hold.set()
 
-    def test_opening_is_ready_before_confirmation(self):
-        n = self.narrator()
-        n.prepare(Request('The gate is open. Come inside.'))
-        self.assertTrue(wait(lambda: self.engine.made == ['The gate is open.']))
-        self.assertFalse(self.player.busy)
-
-    def test_predicted_lines_are_made_in_quiet_moments_only(self):
-        n = self.narrator()
-        ahead = 'The pass is open again after the long winter storms. You may cross it now.'
-        n.say(Request('One moment.'))
-        self.assertTrue(wait(lambda: self.clips()))
-        n.foresee([Request(ahead)])
-        time.sleep(.4)
-        self.assertEqual(self.engine.made, ['One moment.'])     # Something is waiting to be heard.
-        self.player.stop()
-        self.assertTrue(wait(lambda: len(self.engine.made) > 1))
-        time.sleep(.1)
-        self.assertEqual(' '.join(self.engine.made[1:]), ahead)
-        self.assertFalse(self.player.busy)
-        # A line that is really needed goes first.
-        self.engine.hold.clear()
-        n.foresee([Request(f'Guess number {i} is a fairly long sentence.') for i in range(5)])
-        self.assertTrue(wait(lambda: len(n.later) == 4))
-        n.say(Request('Now!'))
-        self.engine.hold.set()
-        self.assertTrue(wait(lambda: 'Now!' in self.engine.made))
-        self.assertLessEqual(self.engine.made.index('Now!'), 4)     # After one guess that was under way.
-
-    def test_prepared_speech_does_not_wait_for_a_busy_engine(self):
+    @unittest.skipUnless(np, 'Run with the app dependencies')
+    def test_finished_speech_does_not_wait_for_a_busy_engine(self):
         n = self.narrator()
         self.engine.hold.clear()
         n.say(Request('An old line that takes long.'))
         self.assertTrue(wait(lambda: n.working))
-        self.engine.ready_lines = {'The gate is open.'}
-        n.say(Request('The gate is open. Come inside.'))
+        self.engine.ready_lines = {OPENING}
+        n.say(Request(LONG))
         self.assertEqual(len(self.clips()), 1)          # At once, in the very same moment.
         self.engine.hold.set()
-        self.assertTrue(wait(lambda: len(self.clips()) == 2))
-        self.assertEqual(self.engine.made[-1], 'Come inside.')
+        self.assertTrue(wait(lambda: len(self.clips()) == 3))
+        self.assertEqual(self.engine.made[-2:], [MIDDLE, END])
         play(self.player)
-        text = 'The gate is open. Come inside.'
-        spans = [e[1][1] for e in self.events if e[0] == 'line']
-        self.assertEqual([text[a:b] for a, b in spans], ['The gate is open.', 'Come inside.'])
+        self.assertEqual(self.spans(LONG), [OPENING, MIDDLE, END])
+
+    def test_no_more_is_made_ahead_than_needed(self):
+        """A new quest must not wait for the end of an old one."""
+        n = self.narrator()
+        n.say(Request('\n\n'.join([LONG]*9)))
+        self.assertTrue(wait(lambda: self.player.ahead > 9))
+        time.sleep(.2)
+        self.assertLess(self.player.ahead, 9+.02*len(MIDDLE))
+        self.assertLess(len(self.engine.made), 9)
+        n.say(Request('Turn back now.'))
+        self.assertTrue(wait(lambda: self.engine.made[-1] == 'Turn back now.'))
+
+    def test_the_opening_is_at_hand_before_it_is_wanted(self):
+        n = self.narrator()
+        request = Request(LONG, sid=3)
+        n.prepare(request)
+        self.assertTrue(wait(lambda: self.engine.openings))
+        self.assertFalse(self.player.busy or self.engine.made or self.events)      # Nobody hears or sees anything of it.
+        n.say(request)
+        self.assertTrue(wait(lambda: self.engine.asked))
+        self.assertEqual(self.engine.asked[0], self.engine.openings[0])     # The very same is then asked for.
+        # Also while there is plenty to hear.
+        self.quiet(n)
+        self.player.add(Clip(bytes(48000*12)))
+        n.say(Request('The gate is open.'), 'queue')
+        self.assertTrue(wait(lambda: n.working))
+        n.prepare(Request('Come inside.'))
+        self.assertTrue(wait(lambda: self.engine.openings[-1][0] == 'Come inside.'))
+        self.assertNotIn('The gate is open.', self.engine.made)
 
     def test_a_wrong_guess_never_holds_up_a_real_line(self):
-        helper = Engine(self.engine.folder)
-        helper.hold.clear()         # It is busy with something long.
-        self.engine.understudy = lambda: helper
-        n = self.narrator()
-        n.foresee([Request('The pass is open again after the long winter storms.'), Request('Then we can go.')])
-        self.assertTrue(wait(lambda: n.guessing))
-        started = time.monotonic()
-        n.say(Request('Something else entirely.'))
-        self.assertTrue(wait(lambda: self.clips()))
-        self.assertLess(time.monotonic()-started, .3)
-        self.assertEqual(self.engine.made, ['Something else entirely.'])
-        helper.hold.set()
-        self.assertTrue(wait(lambda: len(helper.made) == 2 and not n.guessing))
-
-    def test_the_helper_waits_for_the_line_being_said(self):
-        helper = Engine(self.engine.folder)
-        calls = []
-        self.engine.understudy = lambda: (calls.append(1), helper)[1]
         n = self.narrator()
         self.engine.hold.clear()
-        n.say(Request('The first line of a new quest.'))
-        self.assertTrue(wait(lambda: n.working))
-        n.foresee([Request('Then we can go.')])
-        time.sleep(.3)
-        self.assertFalse(calls)             # Not even loaded, while the processor is needed.
+        n.prepare(Request('Something that nobody will want.'))
+        self.assertTrue(wait(lambda: n.soon is None))
+        n.say(Request('The gate is open.'))
+        self.assertTrue(wait(lambda: n.working))        # It gave way at once, and not only when it was done.
         self.engine.hold.set()
-        self.assertTrue(wait(lambda: helper.made == ['Then we can go.']))
+        self.assertTrue(wait(self.clips))
+        self.assertFalse(self.engine.openings)
+
+    def test_a_fault_while_preparing_is_silent(self):
+        n = self.narrator()
+        with patch.object(self.engine, 'prepare', Mock(side_effect=ValueError('No usable speech'))) as prepare:
+            n.prepare(Request('Hmph, 1.'))
+            self.assertTrue(wait(lambda: prepare.called))
+        n.say(Request('The gate is open.'))
+        self.assertTrue(wait(self.clips))
+        self.assertNotIn('error', [e[0] for e in self.events])
+
+    def test_nothing_is_prepared_for_a_line_that_was_said_already(self):
+        """The guess and the line itself often come within a few milliseconds."""
+        n, request, busy = self.narrator(), Request('The gate is open.'), threading.Event()
+        n.call(lambda: busy.wait(3))
+        n.prepare(request)
+        n.say(request)
+        busy.set()
+        self.assertTrue(wait(self.clips))
+        n.stop()
+        self.quiet(n)
+        time.sleep(.1)
+        self.assertFalse(self.engine.openings)
+
+    def test_a_guess_without_any_word_is_nothing_to_complain_about(self):
+        n = self.narrator()
+        for text in ('', '...'):
+            n.prepare(Request(text))
+            self.assertTrue(wait(lambda: n.soon is None))
+        n.say(Request('The gate is open.'))
+        self.assertTrue(wait(self.clips))
+        self.assertEqual([e for e in self.events if e[0] == 'error'], [])
+
+    def test_opening_the_model_comes_before_everything_that_waits(self):
+        n, order = self.narrator(), []
+        self.engine.hold.clear()
+        n.say(Request('The first road is long.'))
+        self.assertTrue(wait(lambda: n.working))
+        n.say(Request('The second road is longer.'), 'queue')
+        n.call(lambda: order.extend(self.engine.made))
+        self.engine.hold.set()
+        self.assertTrue(wait(lambda: len(self.engine.made) == 2))
+        self.assertEqual(order, ['The first road is long.'])
+        n.call(lambda: 1/0)         # Its failure is told, and the thread lives on.
+        self.assertTrue(wait(lambda: ('error', 'division by zero') in self.events))
+        n.say(Request('The gate is open.'), 'queue')
+        self.assertTrue(wait(lambda: len(self.engine.made) == 3))
 
     def test_an_exception_in_a_listener_is_survived(self):
         n = Narrator(self.engine, self.player, Mock(side_effect=RuntimeError('window is gone')))
@@ -711,20 +844,6 @@ class DepthTests(unittest.TestCase):
         parts = [shape.push(raw[i:i+999]) for i in range(0, len(raw), 999)]
         self.assertTrue(any(parts[:12]))            # It does not wait for the end.
         self.assertEqual(b''.join(parts)+shape.finish(), shifted(raw, -3))
-
-    def test_the_expressive_voice_follows_the_slider(self):
-        raw = self.voice()
-        role = dict(actor='Ryan', role='Any', mode='Follow dialogue', note='', colour='Original')
-        heard = {}
-        for semitones in (-4, 4):
-            player = Player(None)
-            with tempfile.TemporaryDirectory() as tmp:
-                n = Narrator(Engine(Path(tmp)), player, lambda *e: None, Mock(ready=True, shelved=lambda _: raw))
-                n.say(Request('The road is clear.', pitch=semitones, role=role))
-                self.assertTrue(wait(lambda: player.clips))
-                heard[semitones] = bytes(player.clips[0].data)
-                n.close()
-        self.assertGreater(self.pitch(heard[4]), 1.4*self.pitch(heard[-4]))
 
 
 class ShelfTests(unittest.TestCase):
@@ -785,130 +904,6 @@ class DownloadTests(unittest.TestCase):
                 voice.download('https://example.invalid', target, 10**7, lambda _: None)
             self.assertEqual(target.read_bytes(), data)
         self.assertEqual(asked, [0, 900_000, 1_800_000])
-
-
-class Delivery(unittest.TestCase):
-    TEXT = ('The wolves came down from the hills three nights ago. They were not hunting for food. '
-            'My brother went out to find the flock. He took the old road by the river. He has not come home.')
-
-    def test_neighbouring_sentences_differ(self):
-        lines = list(direct(self.TEXT))
-        self.assertGreater(max(l.level for l in lines)-min(l.level for l in lines), 1.2)
-        self.assertGreater(lines[0].pitch-lines[-1].pitch, .5)
-        self.assertGreater(len({l.pause for l in lines}), 3)
-        self.assertEqual(lines, list(direct(self.TEXT)))
-
-    def test_whisper_stays_below_a_shout(self):
-        hush, run = next(direct('Keep your voice down.')), next(direct('Sound the alarm!'))
-        self.assertLess(hush.level, run.level-4)
-        self.assertLess(hush.tempo, run.tempo)
-
-    def test_quick_opening_breaks_at_a_breath(self):
-        text = ('When the last of the winter snows had melted from the high passes, and the river ran loud '
-                'again beneath the bridge, we sent three riders north to look for your people.')
-        lines = list(direct(text))
-        self.assertTrue(lines[0].text.endswith(','))
-        self.assertLess(len(lines[0].text), 75)
-        self.assertEqual(' '.join(l.text for l in lines), text)
-
-    def test_lone_words_lean_on_the_next(self):
-        line = next(direct('Hush! They are listening.'))
-        self.assertEqual(line.text, 'Hush! They are listening.')
-        self.assertEqual(speakable(line.text), 'Hush, They are listening.')
-        self.assertEqual(speakable('The road is clear'), 'The road is clear.')
-        self.assertEqual(speakable('The road,'), 'The road,')
-
-    def test_spelling_of_marks_changes_nothing(self):
-        curly, plain = '‘Don’t go…’', "'Don't go...'"
-        self.assertEqual(speakable(curly), speakable(plain))
-        self.assertEqual(speakable(plain), "Don't go...")
-        self.assertEqual(speakable("'Tis late."), "'Tis late.")
-        a, b = (next(direct(t+' And then we left.')) for t in (curly, plain))
-        self.assertEqual(a[1:], b[1:])
-
-
-WORKER = '''
-    import sys, types, time
-    sys.path.insert(0, {here!r})
-    import acting_worker as w
-    class Actor:
-        speakers = ['ryan']
-        def __init__(self, *_):
-            time.sleep(.2)
-        def render(self, job, target, send=None, stopped=lambda: False):
-            # Loading a library while the parent is silent must not wait for its next word.
-            try:
-                import numpy, sqlite3
-            except ImportError:
-                pass
-            if job['text'] == 'bad':
-                raise ValueError('unusable')
-            for _ in range(40):
-                if stopped():
-                    raise w.Stopped()
-                if send:
-                    send(bytes(960))
-                    time.sleep(.01)
-            if target:
-                import wave
-                with wave.open(str(target), 'wb') as f:
-                    f.setparams((1, 2, 24000, 0, 'NONE', ''))
-                    f.writeframes(bytes(9600))
-            return dict(seconds=1, render=1, first=.1)
-    w.Actor = Actor
-    w.main()
-'''
-
-
-class WorkerTests(unittest.TestCase):
-    """A real child process speaking the real protocol, with a stand-in for the model."""
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
-        (root/'audio').mkdir()
-        script = root/'worker.py'
-        script.write_text(textwrap.dedent(WORKER).format(here=str(Path(__file__).resolve().parent)))
-        self.spawned = []
-        popen = studio.subprocess.Popen
-        def spawn(command, **options):
-            self.spawned.append(command)
-            return popen([sys.executable, '-u', str(script), 'model', '--fast'], **options)
-        engine = type('Engine', (), dict(root=root, cache=root/'audio', shelf=Shelf(root/'audio')))()
-        for target, value in (('accelerated', lambda _: True), ('studio_python', lambda _: sys.executable)):
-            p = patch.object(studio, target, value)
-            p.start()
-            self.addCleanup(p.stop)
-        p = patch.object(studio.subprocess, 'Popen', spawn)
-        p.start()
-        self.addCleanup(p.stop)
-        self.studio = studio.Studio(engine, lambda _: None)
-        self.addCleanup(self.studio.unload)
-
-    def job(self, text='Stay close.'):
-        return dict(text=text, actor='Ryan', mood='Natural', engine='Live')
-
-    def test_stop_keeps_the_model_loaded(self):
-        ready = threading.Event()
-        self.studio.start(done=lambda ok: ready.set())
-        self.assertFalse(self.studio.ready)
-        self.assertTrue(ready.wait(10))
-        self.assertTrue(self.studio.ready)
-        blocks = []
-        with self.assertRaises(InterruptedError):
-            self.studio.make(self.job(), lambda: len(blocks) > 3, lambda s: blocks.extend([1]*5))
-        self.assertTrue(self.studio.ready)
-        streams = []
-        self.assertIsNone(self.studio.make(self.job('Run!'), lambda: False, streams.append))
-        received = b''.join(iter(streams[0].blocks.get_nowait, None))
-        self.assertEqual(len(received), 40*960)     # Nothing left over from the stopped take
-        self.assertEqual(len(self.spawned), 1)
-
-    def test_a_bad_line_does_not_end_the_session(self):
-        with self.assertRaisesRegex(RuntimeError, 'unusable'):
-            self.studio.make(self.job('bad'), lambda: False, lambda _: None)
-        self.studio.make(self.job(), lambda: False, lambda _: None)
-        self.assertEqual(len(self.spawned), 1)
 
 
 if __name__ == '__main__':

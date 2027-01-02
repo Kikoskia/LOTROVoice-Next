@@ -114,19 +114,6 @@ class Settings(QWidget):
                     button('Test sound', self.core.test_sound), gap=12)
         sound.setStretch(0, 1)
 
-        self.expressive_text = label(kind='muted', wrap=True)
-        self.expressive = Switch('Expressive voice', prefs['quality'] == 'Automatic',
-                                 lambda on: put('quality', 'Automatic' if on else 'Standard'))
-        self.expressive_install = button('Install', self.core.install_expressive)
-        expressive = row(column(label('Expressive voice'), self.expressive_text, gap=2),
-                         self.expressive_install, self.expressive, gap=24)
-        expressive.setStretch(0, 1)
-
-        self.ahead_text = label(kind='muted', wrap=True)
-        ahead = row(column(label('Prepare quests near you'), self.ahead_text, gap=2),
-                    Switch('Prepare quests near you', prefs['prepare'], lambda on: put('prepare', on)), gap=24)
-        ahead.setStretch(0, 1)
-
         self.word, self.sound = QLineEdit(), QLineEdit()
         self.word.setPlaceholderText('Written, such as Eärendil')
         self.sound.setPlaceholderText('Spoken, such as Eh-aren-dil')
@@ -181,7 +168,7 @@ class Settings(QWidget):
                     sound,
                     line('Pace', '', self.wrap(pace, self.pace_text)),
                     line('Expression', 'How much mood changes the delivery.', self.wrap(drama, self.depth_text)),
-                    expressive, ahead, words),
+                    words),
             section('Shortcuts', keys),
             section('Reading the game', self.scan(), area, learn, plug),
             section('About', line(f'LOTRO Voice Next {host.version}', 'Free and open source. Nothing you read or hear leaves this computer.',
@@ -225,21 +212,6 @@ class Settings(QWidget):
                                'Starts and stops the reading of the quest it sits on.')
         core = self.core
         self.sound_text.setText(self.sound_state())
-        state = core.studio_state()
-        self.expressive_text.setText({
-            'unsupported': 'A voice model that acts out each line. It needs an NVIDIA graphics card with 8 GB of memory.',
-            'available': f'Your {core.gpu[0] if core.gpu else "graphics card"} can run a voice model that acts out each line. '
-                         'One download of about 8 GB, with 25 GB of free disk space.',
-            'installing': core.studio_text or 'Installing. You can keep playing.',
-            'loading': 'Loading on your graphics card. The standard voice fills in until it is ready.',
-            'ready': 'Ready on your graphics card.'+(' While you play, the game leaves it too little time, so there are pauses between '
-                     'phrases. Limiting the frame rate of the game helps.' if (core.studio.pace or 2) < .95 else ''),
-            'failed': 'It could not start, so the standard voice is used. '+core.studio.problem,
-            'off': 'Off. The standard voice is used.' if core.prefs['quality'] == 'Standard' else
-                   'Resting. It loads again with the next quest.'}[state])
-        self.expressive_install.setVisible(state in ('available', 'failed'))
-        self.expressive_install.setText('Install' if state == 'available' else 'Repair')
-        self.expressive.setVisible(state not in ('available', 'unsupported', 'installing'))
         region = core.prefs.get('region')
         self.area_text.setText('Quests are found anywhere on screen without this. Use it only if your interface confuses detection.'
                                if not region else 'Only the marked text is read.' if core.prefs['use_region'] else
@@ -258,7 +230,6 @@ class Settings(QWidget):
                 'Connected. It last reported '+('a moment ago.' if heard < 90 else f'{heard//60} minutes ago.' if heard < 7200 else
                                                  'some time ago. Load VoiceNext in the plugin manager if it is not running.'))
         self.scan_text.setText(watcher.problem or watcher.detail)
-        self.ahead_text.setText(self.core.stock.describe())
         count = len(watcher.memory.items) if watcher.memory else 0
         self.learn_text.setText('It learns what your quest windows look like, as plain outlines without text. '
                                 f'{count or "None"} saved.')

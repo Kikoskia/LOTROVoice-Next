@@ -1,7 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import dataclasses
+from ensemble import GROUPS
+from peoples import FOLK, LAND, LANDS, people
 import quest_index
 from vision import Heard, Memory, detect
 
@@ -129,39 +132,39 @@ class Tests(unittest.TestCase):
         for line in (raw,more):
             line = line.replace('${PLAYER}','Brandorin')
             self.assertEqual(library.match(line)[:2],(line,'Hare'))
-        # Two readings agree on the name, so lines to come can be completed.
-        self.assertEqual(library.ahead(2),[(last.replace('${PLAYER}','Brandorin'),'Hare')])
+        self.assertEqual(library.fill(last),last.replace('${PLAYER}','Brandorin'))      # Two readings agree on the name.
 
-    def test_what_comes_next(self):
-        say = 'This is line number {} of a story about a mill and its keeper.'.format
-        library = self.library([
-            (10,[(say(1),'A'),(say(2),'B'),(say(3),'A')],[11],[]),
-            (11,[(say(4),'C'),(say(5),'C')],[],[]),
-            (12,[(say(6),'D')],[],[10])])
-        number = library.match(say(1)).line
-        self.assertEqual([t for t,_ in library.ahead(number)],[say(2),say(3),say(4),say(6)])
-        self.assertEqual(library.ahead(99),[])
-
-    def test_quests_nearby(self):
+    def test_where_people_are_met(self):
         say = 'This is the opening of a quest about {} and it is long enough.'.format
         library = self.library([
-            (1,[(say('a mill'),'A')],[],[],20,{7}),
-            (2,[(say('a bridge'),'B')],[],[],22,{7,8}),
-            (3,[(say('a tower'),'C')],[],[],21,{9}),
-            (4,[(say('a cave'),'D')],[],[],60,{7}),
-            (5,[(say('a feast'),'E'),(say('its guests'),'E')],[],[],-1,{7}),
-            (6,[(say('a ship'),'F')],[],[],23,{7}),
-            (7,[(say('${PLAYER}'),'G')],[],[],20,{7})])
-        number = library.match(say('a mill')).line
-        self.assertEqual(library.quests(number),[1])
-        library.known = {'PLAYER':'Brandorin'}
-        level,rows = library.around([1,2])
-        self.assertEqual(level,22)
-        # The same places first, then the same level elsewhere. Never what was done, what is far off, or later lines.
-        self.assertEqual([q for q,_,_ in rows],[6,7,5,3])
-        self.assertIn('Brandorin',rows[1][1])
-        self.assertEqual(library.around([]),(0,[]))
-        self.assertEqual(len(library.around([1,2],2)[1]),2)
+            (1,[(say('a mill'),'Ada'),(say('its wheel'),'Ada')],[],[],20,{7}),
+            (2,[(say('a bridge'),'Ada'),(say('a boat'),'Bram')],[],[],22,{7,8}),
+            (3,[(say('a tower'),'Cora')],[],[],21,{9}),
+            (4,[(say('a cave'),'')],[],[],60,{7})])
+        self.assertEqual(library.haunts('Ada'),{7:2,8:1})
+        self.assertEqual(library.haunts('Nobody'),{})
+        with patch.object(library,'ask',wraps=library.ask) as ask:
+            library.look_up(['Ada','Bram','Cora','Dora',*(f'Visitor {n}' for n in range(400))])
+            self.assertEqual(ask.call_count,1)          # However many they are.
+            for name,places in (('Bram',{7:1,8:1}),('Cora',{9:1}),('Dora',{}),('Ada',{7:2,8:1})):
+                self.assertEqual(library.haunts(name),places)
+            self.assertEqual(ask.call_count,1)
+            library.look_up([f'Another {n}' for n in range(1200)])
+            self.assertLess(ask.call_count,6)           # There is a limit to one question.
+
+    def test_peoples(self):
+        shire,bree,rivendell,thorin,rohan = 268437678,268437653,268437713,268437722,268447051
+        for name,places,folk in (
+                ('Rosie Cotton',{bree:5},'Hobbit'),('Rollo Boffin',{},'Hobbit'),('Mirabel Reed',{shire:3},'Hobbit'),
+                ('Calenglad',{bree:4},'Ranger'),('Saeradan',{bree:2,1:9},'Ranger'),('Tom Reed',{bree:2},'Human'),
+                ('Lindir',{rivendell:2},'Elf'),('Gathrin Ironfoot',{thorin:3,rivendell:1},'Dwarf'),('Gathrin',{thorin:1,rivendell:3},'Elf'),
+                ('Léodra',{rohan:1},'Rider'),('Calenglad',{123:4},'Any'),('Tom Reed',{},'Any'),('',{},'Any')):
+            self.assertEqual(people(name,places),folk,(name,places))
+        self.assertEqual(people('Cálenglad',{bree:1}),'Ranger')
+        for pair in FOLK.values():
+            self.assertTrue(set(pair)<=set(GROUPS))
+        self.assertEqual(set(FOLK),set(LANDS))
+        self.assertEqual(sum(map(len,LANDS.values())),len(LAND))        # No map belongs to two lands.
 
     def test_an_older_library_serves_until_the_new_one_is_there(self):
         import sqlite3
@@ -173,14 +176,14 @@ class Tests(unittest.TestCase):
         self.addCleanup(library.close)
         self.assertTrue(library.ready and not library.complete)
         self.assertEqual(library.match(line).npc,'A')
-        self.assertEqual(library.around([1]),(0,[]))
+        self.assertEqual(library.haunts('A'),{})        # It does not say where.
         def install(where,*_):
             quest_index.build(where/quest_index.NAME,[(1,[(line,'B')],[],[],5,{1})])
-        from unittest.mock import patch
         with patch.object(quest_index,'install',install):
             library.install()
         self.assertTrue(library.complete)
         self.assertEqual(library.match(line).npc,'B')
+        self.assertEqual(library.haunts('B'),{1:1})
         self.assertFalse((folder/quest_index.OLDER).exists())
 
     def test_download_integrity(self):

@@ -15,7 +15,8 @@ try:
 except ImportError:
     numpy = None
 import core
-from ensemble import FEMALE, NAMES
+from ensemble import FEMALE, NAMES, NARRATOR, valid
+from performance import perform
 import quest_index
 import screen
 from test_audio import Engine, wait
@@ -64,16 +65,13 @@ class Base(unittest.TestCase):
         self.sounds = self.root/'sounds'
         self.sounds.mkdir()
         self.voice = Engine(self.sounds)
-        self.voice.warm = lambda wanted=(): None
-        self.voice.exercise = lambda: None
-        self.voice.root, self.voice.cache = self.root, self.sounds
+        self.voice.root, self.voice.cache, self.voice.troupe = self.root, self.sounds, voice.troupe.Troupe(self.root)
         self.events = []
         self.installed = True
         self.window, self.boxes, self.seen = WINDOW, [], []
         for target, name, value in (
                 (core.voice, 'Engine', lambda root: self.voice),
                 (core.voice, 'installed', lambda root: self.installed),
-                (core, 'graphics', lambda: None),
                 (quest_index.Library, 'install', lambda *_: None),
                 (quest_index.Library, 'ready', True),
                 (screen, 'game', lambda: self.window),
@@ -133,7 +131,7 @@ class Startup(Base):
 
     def test_a_quest_open_before_the_app_is_still_read(self):
         opened = threading.Event()
-        self.voice.warm = lambda wanted=(): opened.wait(5)
+        self.voice.warm = lambda sid: opened.wait(5)
         self.boxes = panel()
         app = self.app()
         app.start()
@@ -146,7 +144,7 @@ class Startup(Base):
     def test_stop_and_listening_off_count_during_startup(self):
         for act, heard in ((lambda a: a.stop(), False), (lambda a: a.listen(False), False), (lambda a: None, True)):
             opened = threading.Event()
-            self.voice.warm = lambda wanted=(): opened.wait(5)
+            self.voice.warm = lambda sid: opened.wait(5)
             self.boxes, self.events = panel(), []
             app = self.app()
             app.start()
@@ -167,15 +165,15 @@ class Startup(Base):
 
     def test_closed_files_are_repaired_with_one_press(self):
         closed = [True]
-        def warm(wanted=()):
+        def warm(sid):
             if closed[0]:
-                raise PermissionError(13, 'Access is denied', 'model.onnx')
+                raise PermissionError(13, 'Access is denied', 'model.q8.gguf')
         self.voice.warm = warm
         app = self.app()
         app.prepare()
         self.assertTrue(app.locked)
         self.assertIn('administrator', app.status()[2])
-        self.assertNotIn('model.onnx', app.status()[2])
+        self.assertNotIn('model.q8.gguf', app.status()[2])
         with patch.object(core.access, 'repair', lambda root, named: False):
             app.unlock()
             self.assertTrue(wait(lambda: self.count('note')))       # Declined, or still in use.
@@ -198,8 +196,8 @@ class Startup(Base):
         self.assertEqual(app.status()[0], 'off')
 
     def test_bad_settings_are_repaired_and_backed_up(self):
-        app = self.app(quality='Loud', listen='yes', volume=40, narrator_pitch=99)
-        self.assertEqual((app.prefs['quality'], app.prefs['listen'], app.prefs['volume']), ('Automatic', True, 40))
+        app = self.app(policy='Loud', listen='yes', volume=40, narrator_pitch=99)
+        self.assertEqual((app.prefs['policy'], app.prefs['listen'], app.prefs['volume']), ('switch', True, 40))
         app.save()
         self.assertTrue(list(self.root.glob('settings-recovery-*')))
 
@@ -239,10 +237,17 @@ class Listening(Base):
         self.assertTrue(wait(lambda: len(self.live.history) == 2))
         self.assertIn('letters', self.spoken()[0])
 
-    def test_opening_was_prepared_before_confirmation(self):
-        self.live.event('sighted', ('The gate stands open tonight.', 'Mirabel'))
-        self.assertTrue(wait(lambda: 'The gate stands open tonight.' in self.voice.made))
+    def test_the_opening_is_prepared_before_confirmation(self):
+        self.live.event('sighted', ('The gate stands open tonight.', 'Aldith Greenway'))
+        self.assertTrue(wait(lambda: self.voice.openings and self.voice.openings[-1][0] == 'The gate stands open tonight.'))
         self.assertEqual(len(self.spoken()), 1)
+        self.assertEqual([c['name'] for c in self.live.characters()], ['Mirabel'])      # Nobody was met by this.
+        self.live.event('dialogue', ('The gate stands open tonight.', 'Aldith Greenway', False, time.monotonic(), 0))
+        self.assertTrue(wait(lambda: self.voice.asked[-1] == self.voice.openings[-1]))  # So it was not in vain.
+        count = len(self.voice.openings)
+        self.live.event('sighted', ('The gate stands open tonight.', 'Aldith Greenway'))
+        time.sleep(.1)
+        self.assertEqual(len(self.voice.openings), count)       # It is being read already.
 
     def test_layouts_are_learned_without_words(self):
         self.assertTrue(wait(lambda: self.live.watcher.path.exists()))
@@ -256,129 +261,6 @@ class Listening(Base):
         self.boxes = [(t.replace('long road', 'short path'), *b) for t, *b in panel()]
         time.sleep(1)
         self.assertEqual(len(self.spoken()), 1)
-
-
-class Foresight(Base):
-    def setUp(self):
-        super().setUp()
-        self.live = self.app()
-        self.live.start()
-        self.assertTrue(wait(lambda: self.live.voices_ready))
-        self.next = [('The mill is quiet today, and the wheel has not turned.', 'Aldith Greenway'),
-                     ('You again? Then it must be important.', 'Bram Oakley'),
-                     ('Hail, ${PLAYER}! This one cannot be known in advance.', 'Bram Oakley')]
-        self.live.library.ahead = lambda line: self.next if line == 5 else []
-
-    def test_the_next_lines_are_waiting(self):
-        self.live.dialogue('Go and see Aldith.', 'Tom Reed', False, time.monotonic(), 5)
-        self.assertTrue(wait(lambda: 'Then it must be important.' in ' '.join(self.voice.made)))
-        self.assertNotIn('PLAYER', ' '.join(self.voice.made))
-        self.assertEqual([c['name'] for c in self.live.characters()], ['Tom Reed'])     # Nobody was met yet.
-        guessed = self.voice.voices[self.voice.made.index(self.next[0][0])]
-        # Others are cast in between. She still gets the voice that is waiting for her.
-        for i in range(12):
-            self.live.request('Good day.', f'Passer By {i}')
-        self.assertEqual(self.live.request(*self.next[0]).sid, guessed)
-
-    def test_an_unknown_line_predicts_nothing(self):
-        self.live.dialogue('Go and see Aldith.', 'Tom Reed', False, time.monotonic())
-        self.assertFalse(self.live.narrator.later)
-
-
-class Nearby(Base):
-    """The real preparation, with a small library and an engine that answers at once."""
-    LINES = {n: (f'Quest number {n} begins like this. Then it goes on for a while longer.', f'Giver {n}') for n in range(1, 31)}
-
-    def setUp(self):
-        super().setUp()
-        self.lib = patch.object(quest_index.Library, 'around', lambda _, quests, limit=0: (
-            20, [(n, *self.LINES[n]) for n in self.LINES if n not in quests][:limit]))
-        self.lib.start()
-        self.addCleanup(self.lib.stop)
-        for name, value in (('quests', lambda _, line: [line]), ('complete', True)):
-            p = patch.object(quest_index.Library, name, value, create=True)
-            p.start()
-            self.addCleanup(p.stop)
-
-    def app(self, **prefs):
-        app = super().app(**prefs)
-        del app.library.complete        # The class says it is complete.
-        return app
-
-    def openings(self, made):
-        return [t for t in made if t.startswith('Quest number')]
-
-    def test_quests_around_are_made_and_voices_stay(self):
-        self.window = None
-        app = self.app()
-        app.start()
-        self.assertTrue(wait(lambda: app.voices_ready))
-        time.sleep(.2)
-        self.assertFalse(app.stock.allowed())                   # Nobody knows yet where the player is.
-        app.follow(5)
-        self.assertTrue(wait(lambda: len(self.openings(self.voice.made)) == 29))
-        self.assertEqual(app.stock.ready, 29)
-        self.assertIn('29 quests around level 20 are ready', app.stock.describe())
-        self.assertFalse(app.characters())                      # Nobody was met by this.
-        self.assertGreater(len(set(app.stock.planned.values())), 15)    # Not everyone sounds the same.
-        chosen = dict(app.stock.planned)
-        app.close()
-        again = self.app(trail=[5])
-        self.assertEqual(again.stock.planned, chosen)
-        # On meeting one of them it is that voice, even after many others.
-        for i in range(20):
-            again.request('Good day.', f'Passer By {i}')
-        self.assertEqual(again.request(*self.LINES[9]).sid, chosen['giver 9'])
-
-    def test_it_gives_way(self):
-        self.window = None
-        app = self.app(trail=[5])
-        app.start(audio=False)
-        self.voice.hold.clear()
-        self.assertTrue(wait(lambda: app.narrator.guessing))
-        self.assertTrue(app.stock.allowed())
-        app.narrator.working = app.request('Something real.')
-        self.assertFalse(app.stock.allowed())
-        app.narrator.working = None
-        app.player.ready = True                                 # The game is in front.
-        self.assertTrue(app.stock.allowed())
-        self.assertFalse(app.stock.allowed(alone=True))         # Without an engine to spare.
-        with patch.object(core.studio, 'accelerated', lambda _: True), patch.object(app, 'studio') as gpu:
-            gpu.ready = True
-            self.assertFalse(app.stock.allowed())               # The graphics card is busy with the game.
-            app.player.ready = False
-            self.assertTrue(app.stock.allowed())
-        app.set('prepare', False)
-        self.assertFalse(app.stock.allowed())
-        self.assertIn('Off', app.stock.describe())
-        self.voice.hold.set()
-
-    def test_the_expressive_voice_prepares_as_well(self):
-        self.window = None
-        takes = []
-        with patch.object(core.studio, 'accelerated', lambda _: True):
-            app = self.app(trail=[5])
-            gpu = patch.object(app.narrator, 'studio').start()
-            self.addCleanup(patch.stopall)
-            app.studio = gpu
-            gpu.ready, gpu.state = True, 'ready'
-            gpu.cached = lambda job: job['text'] in takes
-            gpu.make = lambda job, cancelled: takes.append(job['text'])
-            app.start(audio=False)
-            self.assertTrue(wait(lambda: len(takes) == 29))
-            self.assertFalse(self.openings(self.voice.made))
-            actor = app.roles['giver 9']['actor']
-            self.assertEqual(app.request(*self.LINES[9]).role['actor'], actor)
-
-    def test_a_change_of_pace_starts_over(self):
-        self.window = None
-        app = self.app(trail=[5])
-        app.start(audio=False)
-        self.assertTrue(wait(lambda: len(self.openings(self.voice.made)) == 29))
-        count = len(self.voice.made)
-        with patch.object(self.voice, 'prepared', lambda *_: False):
-            app.set('speed', 1.1)
-            self.assertTrue(wait(lambda: len(self.voice.made) >= count+29))
 
 
 class Moment(Base):
@@ -398,9 +280,10 @@ class Moment(Base):
         app = self.start(wait=.5)
         began = time.monotonic()
         self.quest(app)
-        self.assertTrue(wait(lambda: 'The gate is open.' in self.voice.made, .4))     # Its voice is made meanwhile.
+        self.assertTrue(wait(lambda: self.voice.openings, .4))      # How it begins is settled meanwhile.
         self.assertFalse(app.history)
         self.assertTrue(wait(lambda: self.count('line')))
+        self.assertEqual(self.voice.asked[0], self.voice.openings[0])
         self.assertGreater(time.monotonic()-began, .45)
 
     def test_a_forgotten_pause_does_not_silence_later_quests(self):
@@ -485,8 +368,10 @@ class Moment(Base):
 
 class Leafing(Base):
     """Going through the quests of a bulletin board faster than they can be read."""
-    FIRST = 'The old mill is quiet today. Nobody has seen the miller. Bring him this letter.'
-    SECOND = 'Wolves came down from the hills. They took nine of our sheep. Drive them off.'
+    FIRST = ('The old mill is quiet today, and nobody has seen the miller since the storm. Bring him this letter. His sister wrote '
+             'it three weeks ago, and she has waited for an answer ever since. Do not let the rain get at it, and do not read it either.')
+    SECOND = ('Wolves came down from the hills last night. They took nine of our sheep, and two of the dogs. Drive them off before they '
+              'come back for the rest! You will find their den beyond the old bridge, where the river bends.')
 
     def start(self, **prefs):
         app = self.app(**prefs)
@@ -529,7 +414,7 @@ class Leafing(Base):
     def test_a_quest_that_was_read_is_read_again_behind_another(self):
         app = self.start(policy='queue')
         self.quest(app, self.FIRST)
-        self.assertTrue(wait(lambda: len(self.spoken()) == 3 and not app.narrator.busy))
+        self.assertTrue(wait(lambda: len(self.spoken()) == len(perform(self.FIRST)[0]) and not app.narrator.busy))
         self.assertTrue(app.current)            # It was over this very moment.
         self.quest(app, self.SECOND)
         self.quest(app, self.FIRST)
@@ -594,12 +479,12 @@ class Leafing(Base):
         words = 'miller road bridge river lantern wolf letter mountain shadow cave iron axe bread horse gate tower'.split()
         pool = [' '.join(f'{luck.choice(words).capitalize()} {k} {i} {" ".join(luck.choices(words, k=luck.randint(2, 9)))}.'
                          for i in range(luck.randint(1, 6))) for k in range(4)]
-        speech = self.voice.speech
-        def slow(text, *args, **options):
+        make = self.voice.make
+        def slow(*what):
             time.sleep(luck.random()*.006)
-            return speech(text, *args, **options)[:960*12]
+            return make(*what)[:960*12]
         for policy, prefs in (('switch', {}), ('queue', {}), ('switch', dict(wait=.02))):
-            self.voice.speech = slow
+            self.voice.make = slow
             app = self.start(policy=policy, **prefs)
             text = None
             for _ in range(25):
@@ -734,32 +619,6 @@ class Reliability(Base):
         app.listen(False)
         self.assertFalse(app.player.ready)
 
-    def test_the_expressive_voice_comes_back(self):
-        app = self.app()
-        app.voices_ready, app.listening, app.watcher.state = True, True, 'watching'
-        clock = [1000.]
-        with patch.object(core.studio, 'accelerated', lambda _: True), patch.object(app, 'studio') as gpu, \
-                patch.object(core.time, 'monotonic', lambda: clock[0]), patch.object(app.watcher, 'check'):
-            gpu.ready, gpu.state = False, 'failed'
-            for _ in range(2000):       # It never recovers. Attempts become rare and then stop.
-                clock[0] += 3
-                app.tend()
-            self.assertEqual(gpu.start.call_count, 6)
-            gpu.ready, gpu.state = True, 'ready'
-            app.tend()
-            app.watcher.state = 'waiting'
-            for _ in range(500):
-                clock[0] += 3
-                app.tend()
-            gpu.unload.assert_not_called()      # A break of 25 minutes.
-            for _ in range(200):
-                clock[0] += 3
-                app.tend()
-            gpu.unload.assert_called()
-            gpu.ready, gpu.state, app.watcher.state = False, 'off', 'watching'
-            app.tend()
-            self.assertEqual(gpu.start.call_count, 7)
-
     def test_settings_are_written_in_the_background(self):
         app = self.app()
         app.start(audio=False)
@@ -777,14 +636,17 @@ class Reliability(Base):
         (self.root/'unfinished-abc').mkdir()
         (self.root/'unfinished-abc'/'voices').write_bytes(b'x'*100)
         (self.root/'my folder').mkdir()
+        blend = self.root/core.voice.troupe.FOLDER/'unfinished-def'      # Where characters are blended.
+        blend.mkdir(parents=True)
         app = self.app()
         app.start(audio=False)
         self.assertFalse((self.root/'unfinished-abc').exists())
+        self.assertFalse(blend.exists())
         self.assertTrue((self.root/'my folder').exists())
 
     def test_asking_for_setup_twice_runs_it_once(self):
         opened, calls = threading.Event(), []
-        self.voice.warm = lambda wanted=(): (calls.append(1), opened.wait(2))
+        self.voice.warm = lambda sid: (calls.append(1), opened.wait(2))
         app = self.app()
         for _ in range(4):
             app.retry()
@@ -796,9 +658,11 @@ class Reliability(Base):
 
 
 class Characters(Base):
+    MAN = NAMES.index('Bramwell')
+
     def setUp(self):
         super().setUp()
-        self.live = self.app(assignments={'ruby hollowbanks': NAMES.index('George')},
+        self.live = self.app(cast=core.CAST, assignments={'ruby hollowbanks': self.MAN},
                              cast_notes={'ruby hollowbanks': dict(name='Ruby Hollowbanks', manual=False)})
         self.live.library.folk = dict(quest_index.people(
             b'<NPCs><NPC name="Ruby Hollowbanks" gender="FEMALE"/>'
@@ -813,10 +677,9 @@ class Characters(Base):
         self.assertIsNone(self.live.library.gender('Sam Guard'))
 
     def test_a_chosen_voice_is_never_overruled(self):
-        george = NAMES.index('George')
-        self.live.assign('Ruby Hollowbanks', george, -1.)
+        self.live.assign('Ruby Hollowbanks', self.MAN, -1.)
         request = self.live.request('Good day.', 'Ruby Hollowbanks')
-        self.assertEqual((request.sid, request.pitch), (george, -1.))
+        self.assertEqual((request.sid, request.pitch), (self.MAN, -1.))
         self.live.release('Ruby Hollowbanks')
         self.assertIn(self.live.request('Good day.', 'Ruby Hollowbanks').sid, FEMALE)
 
@@ -825,28 +688,218 @@ class Characters(Base):
         request = self.live.request('The road goes on.')
         self.assertEqual((request.sid, request.pitch), (3, .5))
         self.live.release('')
-        self.assertEqual(self.live.request('The road goes on.').sid, 26)
+        self.assertEqual(self.live.request('The road goes on.').sid, NARRATOR)
 
     def test_previews_sound_as_in_the_game(self):
-        with patch.object(core.studio, 'accelerated', lambda _: True):
-            app, said = self.live, []
-            app.voices_ready = True
-            app.assign('Tom Reed', pitch=-2.)
-            first = app.character('Tom Reed')['actor']
-            with patch.object(app, 'speak', lambda request, **_: said.append(request)):
-                app.preview('Tom Reed')
-                app.preview('Tom Reed', standard=True)
-                app.another('Tom Reed')
-                app.preview('Tom Reed')
-        self.assertEqual([bool(r.role) for r in said], [True, False, True])
-        self.assertEqual([r.pitch for r in said], [-2.]*3)
-        self.assertNotEqual(said[2].role['actor'], first or said[0].role['actor'])
+        app, said = self.live, []
+        app.voices_ready = True
+        app.assign('Tom Reed', pitch=-2.)
+        met = app.request('The road is long.', 'Tom Reed', save=False)
+        with patch.object(app, 'speak', lambda request, **_: said.append(request)):
+            app.preview('Tom Reed')
+            app.preview('Tom Reed', 'A line of my own.')
+            app.another('Tom Reed')
+            app.preview('Tom Reed')
+        for request in said:
+            self.assertTrue(request.sample)
+            self.assertEqual((request.pitch, request.temper, request.mode), (-2., met.temper, met.mode))
+        self.assertEqual([r.sid == met.sid for r in said], [True, True, False])
+        self.assertEqual([r.text for r in said], [core.GREETING, 'A line of my own.', core.GREETING])
+
+    def test_trying_others_offers_someone_new_each_time(self):
+        for name, female in (('Ruby Hollowbanks', True), ('Tom Reed', False), ('', False)):
+            seen = [self.live.character(name)['sid']]
+            for _ in range(4):
+                seen.append(self.live.another(name))
+                self.assertEqual(self.live.character(name)['sid'], seen[-1])
+            self.assertEqual(len(set(seen)), 5, name)
+            if name:
+                self.assertEqual({sid in FEMALE for sid in seen[1:]}, {female}, name)
+        boy = self.live.character('Farm boy')['sid']        # Few voices suit a child, but there is more than one.
+        self.assertNotEqual(self.live.another('Farm boy'), boy)
+
+    def test_boards_are_read_by_the_narrator(self):
+        self.live.assign('', 5)
+        request = self.live.request('Wanted: Lanterns.', 'Tasks Bulletin Board')
+        self.assertEqual(request.sid, 5)
+        self.assertNotIn('Tasks Bulletin Board', [c['name'] for c in self.live.characters()])
 
     def test_looking_does_not_cast(self):
         before = json.dumps(self.live.prefs, sort_keys=True)
         self.live.character('Nobody Yet')
         self.live.request('Good day.', 'Nobody Yet', save=False)
         self.assertEqual(json.dumps(self.live.prefs, sort_keys=True), before)
+
+
+class Moods(Base):
+    """What somebody felt goes on when they speak again soon."""
+    WORRIED = 'They are coming! Run, run for your life, the gate is down and we are trapped!'
+
+    def setUp(self):
+        super().setUp()
+        self.live = self.app()
+        self.live.voices_ready = True
+
+    def say(self, name, text=WORRIED):
+        request = self.live.request(text, name)
+        self.live.speak(request)
+        return request
+
+    def test_it_goes_on_for_a_while(self):
+        first = self.say('Tom Reed')
+        self.assertGreater(first.feeling.tension, .3)
+        self.assertIsNone(first.before)
+        self.assertIsNone(self.say('Mirabel').before)           # Someone else feels nothing of it.
+        self.assertIsNone(self.say('').before)
+        second = self.say('Tom Reed', 'The mill stands by the river.')
+        self.assertEqual(second.before, first.feeling)
+        self.assertEqual(self.say('Tom Reed', second.text).before, first.feeling)       # The same words again sound the same again.
+        request, at = self.live.moods['tom reed']
+        self.live.moods['tom reed'] = request, at-core.LINGERS-1
+        self.assertIsNone(self.say('Tom Reed').before)
+
+    def test_a_sample_leaves_no_mood_behind(self):
+        first = self.say('Tom Reed')
+        self.live.preview('Tom Reed', 'A happy day! We did it, we have won!')
+        self.assertEqual(self.say('Tom Reed', 'The mill stands by the river.').before, first.feeling)
+
+    def test_a_quest_that_was_not_read_changes_no_mood(self):
+        first = self.say('Tom Reed')
+        self.live.set('ask', True)
+        self.live.dialogue('The mill stands by the river.', 'Tom Reed', False, time.monotonic())
+        self.assertTrue(self.live.pending)
+        self.live.event('quest', None)                          # Closed without having been read.
+        self.assertEqual(self.say('Tom Reed').before, first.feeling)
+
+
+class Upgrade(Base):
+    """Settings and files of versions that had other voices."""
+    OLD = dict(quality='Automatic', prepare=True, trail=[5], narrator=150, narrator_pitch=-1., speed=1.1, words={'Bree': 'Bri'},
+               assignments={'tom reed': 200, 'gimli': 17, 'ruby hollowbanks': 3, 'farm boy': 9}, recent=[200, 17, 3],
+               studio_cast={'gimli': dict(actor='Ryan')}, recent_actors=['Ryan'],
+               cast_notes={'tom reed': dict(name='Tom Reed', group='Human', style='Male', register='Grave', mode='Hushed', manual=True, pitch=-1.6),
+                           'gimli': dict(name='Gimli', group='Dwarf', style='Male', register='Grave', mode='Follow dialogue', manual=False, pitch=-2.1),
+                           'ruby hollowbanks': dict(name='Ruby Hollowbanks', group='Hobbit', style='Female', register='Bright'),
+                           'farm boy': dict(name='Farm Boy')})
+
+    def test_everybody_met_gets_a_new_voice_and_stays_who_they_are(self):
+        app = self.app(**self.OLD)
+        self.assertEqual([c['name'] for c in app.characters()], ['Farm Boy', 'Gimli', 'Ruby Hollowbanks', 'Tom Reed'])
+        for key, old in self.OLD['cast_notes'].items():
+            note, sid = app.prefs['cast_notes'][key], app.prefs['assignments'][key]
+            self.assertTrue(valid(sid))
+            for part in ('name', 'group', 'style', 'register', 'mode'):
+                self.assertEqual(note[part], old.get(part, note[part]), (key, part))
+            self.assertEqual(sid in FEMALE, note['style'] == 'Female')
+            if 'group' in old:
+                self.assertIn(old['group'], core.ensemble.ROLES[sid].peoples)
+            self.assertLess(abs(note['pitch']), 2)
+        self.assertEqual(app.request('Good day.', 'Tom Reed').mode, 'Hushed')
+        self.assertEqual((app.prefs['narrator'], app.prefs['cast']), (NARRATOR, core.CAST))
+        self.assertEqual((app.prefs['speed'], app.prefs['words']), (1.1, {'Bree': 'Bri'}))
+        self.assertFalse({'quality', 'prepare', 'trail', 'studio_cast', 'recent_actors', 'narrator_pitch'} & set(app.prefs))
+
+    def test_it_happens_once(self):
+        app = self.app(**self.OLD)
+        given = dict(app.prefs['assignments'])
+        app.assign('Gimli', 40, 1.5)
+        app.assign('', 12)
+        app.close()
+        again = core.Companion(self.root, lambda *_: None, Silent)
+        self.addCleanup(again.close)
+        self.assertEqual(again.prefs['assignments'], {**given, 'gimli': 40})
+        self.assertEqual((again.character('Gimli')['pitch'], again.prefs['narrator']), (1.5, 12))
+
+    def test_people_get_the_voices_of_their_people(self):
+        """The quest library knows where they are met."""
+        say = 'This is line number {} of a long story about a mill and its keeper.'.format
+        quest_index.build(self.root/quest_index.NAME, [(1, [(say(1), 'Mirabel Reed'), (say(2), 'Gathrin')], [], [], 20, {268437678}),
+                                                       (2, [(say(3), 'Gathrin')], [], [], 20, {268437722})])
+        notes = {name.casefold(): dict(name=name, group=group, style='Male', register='Balanced')
+                 for name, group in (('Mirabel Reed', 'Any'), ('Gathrin', 'Elf'), ('Somebody Else', 'Any'))}
+        with patch.object(quest_index.Library, 'ask', autospec=True, side_effect=quest_index.Library.ask) as ask:
+            app = self.app(cast_notes=notes, assignments={key: 5 for key in notes})
+            self.assertEqual(ask.call_count, 1)         # Once for everybody.
+        self.assertEqual({c['name']: c['group'] for c in app.characters()}, {'Mirabel Reed': 'Hobbit', 'Gathrin': 'Elf', 'Somebody Else': 'Any'})
+        self.assertIn('Hobbit', core.ensemble.ROLES[app.character('Mirabel Reed')['sid']].peoples)
+        # Those who are met from now on as well, unless that is switched off.
+        self.assertEqual(app.hints('Mirabel Reed')[0], 'Hobbit')
+        app.set('lore', False)
+        self.assertEqual(app.hints('Mirabel Reed')[0], 'Any')
+
+    def test_nobody_is_forgotten(self):
+        """Very early versions kept no notes, and knew a people called British."""
+        app = self.app(assignments={'tom reed': 3, 'aldith greenway': 7},
+                       cast_notes={'aldith greenway': dict(name='Aldith Greenway', group='British', style='Female', register='Gentle')})
+        self.assertEqual([c['name'].casefold() for c in app.characters()], ['aldith greenway', 'tom reed'])
+
+    def test_broken_settings_are_no_obstacle(self):
+        for broken in (dict(cast_notes='lost'), dict(cast_notes={'a': 5, 'b': {'name': 7}, 'd': None}), dict(assignments=[1]),
+                       dict(cast='new', narrator='George', recent='all'), dict(cast_notes={'board': dict(name='Bulletin Board')}), {}):
+            good = dict(name='Tom Reed', group='Human', style='Male', register='Grave')
+            if isinstance(broken.get('cast_notes', {}), dict):
+                broken['cast_notes'] = {**broken.get('cast_notes', {}), 'tom reed': good}
+            with self.subTest(broken=broken):
+                app = self.app(**broken)
+                self.assertTrue(all(valid(sid) for sid in app.prefs.get('assignments', {}).values()))
+                self.assertEqual((app.prefs['narrator'], app.prefs['cast']), (NARRATOR, core.CAST))
+                self.assertEqual([c['name'] for c in app.characters()], ['Tom Reed'] if broken['cast_notes'] != 'lost' else [])
+                app.close()
+
+    def files(self):
+        return {p.relative_to(self.root).as_posix() for p in self.root.rglob('*') if p.is_file()}
+
+    def test_the_old_voices_go_when_asked_and_nothing_else(self):
+        kept = ['tools/uv.exe', 'python/3.12/python.exe', 'runtime-020/ready.txt', 'quests-3.db', 'troupe-1/model.q8.gguf',
+                'troupe-1/sources/Aldric.safetensors', 'speech/a.wav', 'learning/layouts.json', 'reports/mine.zip', 'my audio/song.wav', 'hub.txt']
+        gone = ['kokoro-multi-lang-v1_0/model.onnx', 'studio-040/Lib/a/b.py', 'studio-model/model.bin', 'hub/x/y', 'numba/z', 'audio/old.wav',
+                'voices.part', 'planned.json', 'Studio-setup.log', 'damaged-model-1700000000/model.onnx', 'download-cache/a/b']
+        self.assertLessEqual(set(core.LEFTOVERS), {name.split('/')[0] for name in gone})
+        for name in kept+gone:
+            path = self.root/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x'*1000)
+        app = self.app()
+        app.start(audio=False)
+        self.assertTrue(wait(lambda: app.leftovers))
+        self.assertEqual(app.leftovers, 1000*len(gone))
+        self.assertLessEqual({*kept, *gone}, self.files())      # Only when somebody asks for it.
+        app.clear_leftovers()
+        self.assertTrue(wait(lambda: not app.leftovers))
+        self.assertLessEqual({*kept, 'settings.json'}, self.files())
+        self.assertFalse(set(gone) & self.files())
+        self.assertFalse([name for name in core.LEFTOVERS if (self.root/name).exists()])
+        app.clear_leftovers()       # Nothing is there any more.
+        time.sleep(.05)
+        self.assertLessEqual(set(kept), self.files())
+
+
+    def test_downloads_that_are_still_in_use_stay(self):
+        """The setup of this app keeps its downloads in the same folder. Without the expressive voice there is nothing else in it."""
+        for name in ('download-cache/a', 'audio/old.wav'):
+            (self.root/name).parent.mkdir()
+            (self.root/name).write_bytes(b'x'*1000)
+        app = self.app()
+        self.assertEqual(app.weigh(), 1000)
+        app.clear_leftovers()
+        self.assertTrue(wait(lambda: not (self.root/'audio').exists()))
+        time.sleep(.05)
+        self.assertTrue((self.root/'download-cache'/'a').exists())
+
+    def test_only_space_that_becomes_free_is_counted(self):
+        """Installers link one file to several places instead of copying it."""
+        app = self.app()
+        for folder in ('studio-040', 'download-cache', 'python'):
+            (self.root/folder).mkdir()
+        (self.root/'studio-040'/'a').write_bytes(b'x'*1000)
+        (self.root/'download-cache'/'a').hardlink_to(self.root/'studio-040'/'a')
+        self.assertEqual(app.weigh(), 1000)
+        (self.root/'python'/'b').write_bytes(b'x'*500)
+        (self.root/'studio-040'/'b').hardlink_to(self.root/'python'/'b')
+        self.assertEqual(app.weigh(), 1000)         # The other one stays, so nothing is gained.
+        app.clear_leftovers()
+        self.assertTrue(wait(lambda: not (self.root/'studio-040').exists() and not app.weigh()))
+        self.assertEqual((self.root/'python'/'b').read_bytes(), b'x'*500)
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 """Makes finished speech deeper or lighter without changing its pace.
 
-The expressive voice cannot be told how deep to speak. So its sound is stretched
+The voices cannot be told how deep to speak. So their sound is stretched
 first and then played back faster or slower by the same amount. Both steps work on
 a stream, piece by piece, while the rest is still being generated.
 """

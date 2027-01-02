@@ -1,43 +1,54 @@
-Version 0.9.2 reads quests that used to stay silent or stop after the first sentence, above all on bulletin boards, and repairs the installer, which could not open the app on current versions of Windows.
+Version 0.9.3 has new voices for everybody. It also reads quests that used to stay silent or stop after the first sentence, above all on bulletin boards.
+
+**Expect everyone to sound different from before.** Each character you have met gets one of the new voices, once. They keep their name, people and mood. If you had picked a voice or a depth by hand, also for the narrator, pick it again in Characters.
 
 ### Install
 
 Run **LOTROVoice-Next-Setup.exe** on 64-bit Windows 10 or 11 and open LOTRO Voice Next. Prefer no installer? Extract **LOTROVoice-Next-Windows.zip** and open **Start LOTRO Voice.cmd**. Installing needs no administrator rights.
 
-The app is not signed, so Windows may ask whether you trust it. Compare the download with `SHA256SUMS.txt` first. Coming from an earlier version? Quit it with a right-click on its icon near the clock, then run the installer. Your cast, settings and voices are kept.
+Coming from an earlier version? Quit it with a right-click on its icon near the clock, then run the installer over it. Your settings and cast are kept, and the new voices are downloaded, 72 MB. The app is not signed, so Windows may ask whether you trust it. Compare the download with `SHA256SUMS.txt` first.
 
-### Fixed
+The voices need a processor with AVX2. Nearly all computers made since about 2015 have it, and the app tells you if yours does not.
 
-- "uv trampoline failed to spawn Python child process" when the installer opened the app. The installer passed on a restriction that kept the app from its own Python. Shortcuts were not affected.
-- Quests stayed silent when names from the world shone through the quest window, above all near bulletin boards. Only the quest's own bright letters are read now.
-- Going back to a quest you had just left was silent, or stopped after one sentence, because the app believed it was still being read
-- Quests that differ in a single word, as on boards, were taken for each other
-- A piece of text that cannot be spoken no longer ends the whole quest
-- Wide quest windows were often not recognised at 2560 by 1600 and some other sizes
-- The expressive voice broke up when the game kept the graphics card busy. It now asks Windows for priority, and when that is not enough it pauses between phrases instead of within words.
-- The expressive voice changed between the parts of a quest. There are fewer parts now, and each character starts them all the same way.
-- Watching the screen while a quest is open takes half as much of the processor
-- The button on quest windows could stay invisible. It is now bright gold, a plain window without transparency, and comes back when the game moves in front of it.
-- A quest that is closed and opened again is read again. Trying several times used to keep it silent.
-- Speech that was paused and forgotten kept later quests silent, and so could a voice sample paused in Characters. A new quest is now always read.
-- A quest was skipped while a sample in Characters was using its words
-- The app could not be set up from a folder with brackets or an ampersand in its name
-- **Copy report** kept saying "Copied"
-- When that Python is missing or out of reach, the app now sets it up again instead of showing an error
+### New voices
 
-### New
+- **51 characters** for dwarves, elves, hobbits, humans, rangers, riders of Rohan, wizards, orcs, ents and children
+- **Voices that fit the place.** The app works out somebody's people from where they are met and how their name sounds. So someone in the Shire gets a hobbit's voice and someone in Thorin's Gate a dwarf's. That covers about 7 in 10 quest lines. Everybody else gets one of the human voices, and you can change any choice in Characters.
+- **The same for everybody.** They run on the processor and need no graphics card. The separate Expressive voice for NVIDIA cards, with its download of 8 GB, is gone.
+- **Temperament.** Each character has their own way of showing feelings, their own pace and their own rests, and keeps them.
+- **Feelings that last.** They build up, linger and fade across a quest. When the same person speaks again within three minutes, they go on from there.
+- **Fewer jumps in pitch.** Several takes are made of each passage, and the one that follows on best is kept.
+- **Names.** Hundreds of names, such as Aughaire, Forochel and Celeborn, are spoken closer to how they should sound. Your own pronunciations still come first.
+- **The narrator** reads boards, letters and signs
+- **No preparing.** Speech begins while the rest is still being made, so "Prepare quests near you" is gone.
+- The first page offers to delete the old voices, which nothing uses any more. They stay until you click.
 
-- **Copy report** includes the last few decisions, without any words of the game, and what became of the button
+### Also new since 0.9.1
+
 - **Save details** in Settings makes a file with pictures and the text of the last few quests, for when one stays silent. It stays on your computer until you send it.
 - **The version** stands at the bottom left of the window
-- **The installer notices when the app is still open**, so that the old version does not simply go on running
+- **The app opens as administrator.** Windows asks at each start. If you decline, it works as well, and Settings turns the question off.
+- **Repair access** opens the app's own files again when Windows has closed them
+- **The installer notices when the app is still open**, from this version on. Version 0.9.1 and older have to be quit by hand first.
 
-Everything from [0.9.1](https://github.com/Kikoskia/LOTROVoice-Next/releases/tag/v0.9.1-preview.1) is included: the button on quest windows, quests near you prepared in advance, and many fixes.
+### Fixed since 0.9.1
+
+- Quests stayed silent when names from the world shone through the quest window, above all near bulletin boards
+- Quests that differ in a single word, as on boards, were taken for each other
+- Going back to a quest you had just left was silent, or stopped after one sentence
+- A quest that is closed and opened again is read again
+- Wide quest windows were often not recognised at 2560 by 1600 and some other sizes
+- The button on quest windows could stay invisible. It is now bright gold and comes back when the game moves in front of it.
+- Speech that was paused and forgotten, or a sample playing in Characters, kept new quests silent
+- A piece of text that cannot be spoken no longer ends the whole quest
+- "uv trampoline failed to spawn Python child process" when the installer opened the app
+- The app could not be set up from a folder with brackets or an ampersand in its name
 
 ### Good to know
 
-- This is a preview. It is tested next to a stand-in for the game, so the real one can still surprise it.
-- With the expressive voice, quests near you are prepared only while the game is not in front.
-- It uses about 1.3 GB of memory while you play, less on computers with little to spare.
+- This is a preview. It is tested next to a stand-in for the game. The new voices have not been tried in the real game yet, so please tell how they sound there.
+- Moods are taken from the words. The app does not understand the story and can misread a line.
+
+The voices are made by [Gradium](https://gradium.ai/phonon): [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) with its [voices](https://huggingface.co/gradium/phonon-voices), both under Apache-2.0.
 
 [Guide](https://github.com/Kikoskia/LOTROVoice-Next/blob/main/companion/README.md)

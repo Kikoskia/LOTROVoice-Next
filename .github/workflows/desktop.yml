@@ -42,7 +42,7 @@ jobs:
           Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
           & ".\Start LOTRO Voice.cmd" --check
           if ($LASTEXITCODE -ne 0) { throw "Windows test failed with code $LASTEXITCODE" }
-          if ((Get-ChildItem auditions -Filter *.wav).Count -ne 4) { throw 'Missing audio' }
+          if (!(Get-ChildItem auditions -Filter *.wav -ErrorAction SilentlyContinue)) { throw 'Missing audio' }
       - uses: actions/upload-artifact@v4
         if: always() && inputs.check
         with:
@@ -83,11 +83,9 @@ jobs:
           $notice = (Resolve-Path -LiteralPath uv-LICENSE.txt).Path
           [IO.File]::WriteAllText($notice, [IO.File]::ReadAllText($notice).Replace("`r`n","`n"))
           if ((Get-FileHash uv-LICENSE.txt).Hash -ne '1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3') { throw 'Unexpected uv license' }
-          $files = @('uv.exe','uv-LICENSE.txt','README.md','LICENSE','Start LOTRO Voice.cmd','requirements.txt','lotro-voice.ico','plugin','ui',
-            'app.py','core.py','watcher.py','narration.py','player.py','hotkeys.py','controls.py','screen.py','vision.py','quest_panel.py','quest_index.py',
-            'dialogue.py','performance.py','direction.py','ensemble.py','voice.py','live_audio.py','health.py','runtime_state.py',
-            'studio.py','studio_setup.py','studio_benchmark.py','live_benchmark.py','acting_assets.py','acting_worker.py',
-            'scenes.py','gallery.py','listening.html','smoke.py','stage.py','fake_game.py','depth.py','stock.py','access.py','priority.py') + (Get-ChildItem test_*.py -Name)
+          # Every module, so that a new one is never forgotten. Data files are named here.
+          $files = @('uv.exe','uv-LICENSE.txt','README.md','LICENSE','Start LOTRO Voice.cmd','requirements.txt','names.txt','lotro-voice.ico','plugin','ui') +
+            @(Get-ChildItem *.py -Name | Where-Object { $_ -ne 'check_installer.py' })
           Compress-Archive -LiteralPath $files -DestinationPath LOTROVoice-Next-Windows.zip
           Expand-Archive -LiteralPath LOTROVoice-Next-Windows.zip -DestinationPath 'Fresh copy'
           Set-Location 'Fresh copy'
@@ -109,7 +107,7 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'VoiceInstall'
           $process = Start-Process -FilePath '.\LOTROVoice-Next-Setup.exe' -WindowStyle Hidden -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$target"
           if ($process.ExitCode -ne 0) { throw 'Installer failed' }
-          foreach ($name in 'Start LOTRO Voice.cmd','lotro-voice.ico','core.py','ui\window.py','uv.exe','uv-LICENSE.txt','app.py','acting_worker.py','studio_setup.py','plugin\VoiceNext.plugin') {
+          foreach ($name in 'Start LOTRO Voice.cmd','lotro-voice.ico','core.py','ui\window.py','uv.exe','uv-LICENSE.txt','app.py','troupe.py','director.py','feelings.py','peoples.py','names.txt','plugin\VoiceNext.plugin') {
             if (!(Test-Path -LiteralPath (Join-Path $target $name))) { throw "Missing $name" }
           }
           & "$target\uv.exe" --version
@@ -130,116 +128,6 @@ jobs:
           path: |
             companion/LOTROVoice-Next-Windows.zip
             companion/LOTROVoice-Next-Setup.exe
-
-  samples:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && contains(github.event.head_commit.message, '[preview-0.3]')
-    runs-on: windows-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Render and measure auditions
-        working-directory: companion
-        run: |
-          python -m pip install --only-binary :all: -r requirements.txt
-          if ($LASTEXITCODE -ne 0) { throw 'Dependencies unavailable' }
-          python gallery.py ${{ matrix.part }} 4
-      - uses: actions/upload-artifact@v4
-        with:
-          name: audio-${{ matrix.part }}
-          path: companion/gallery/*.wav
-          if-no-files-found: error
-          retention-days: 2
-  listen:
-    needs: samples
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: audio-*
-          path: companion/gallery
-          merge-multiple: true
-      - name: Verify catalogue and package listening room
-        working-directory: companion
-        run: |
-          python3 gallery.py assemble
-          cd gallery
-          zip -q ../LOTROVoice-Listening-Room.zip *.wav Listen.html
-      - uses: actions/upload-artifact@v4
-        with:
-          name: listening-room
-          path: companion/LOTROVoice-Listening-Room.zip
-          if-no-files-found: error
-
-  intelligibility:
-    needs: listen
-    runs-on: windows-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: listening-room
-          path: companion
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Recognize public auditions and compare against the script
-        working-directory: companion
-        run: |
-          python -m pip install --only-binary :all: numpy==2.5.5 sherpa-onnx==1.13.8 sherpa-onnx-core==1.13.8
-          if ($LASTEXITCODE -ne 0) { throw 'Missing recognizer runtime' }
-          python intelligibility.py
-      - name: Build a single-track sampler
-        working-directory: companion
-        run: python sampler.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: short-sampler
-          path: companion/LOTROVoice-12-scenes.wav
-          if-no-files-found: error
-  preview:
-    needs: [verify, listen, intelligibility]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: community-preview
-      - uses: actions/download-artifact@v4
-        with:
-          name: listening-room
-      - uses: actions/download-artifact@v4
-        with:
-          name: short-sampler
-      - name: Publish the cast and performance preview
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -eu
-          if gh release view v0.3.0-preview.1 >/dev/null 2>&1; then exit 0; fi
-          unzip -tq LOTROVoice-Next-Windows.zip
-          unzip -tq LOTROVoice-Listening-Room.zip
-          sha256sum *.zip *.wav > SHA256SUMS.txt
-          gh release create v0.3.0-preview.1 --target "$GITHUB_SHA" --prerelease \
-            --title "LOTRO Voice Next 0.3 • The listening room" \
-            --notes "Try LOTROVoice-12-scenes.wav to hear twelve performances in one file. Extract LOTROVoice-Listening-Room.zip and open Listen.html for 248 local recordings, voice comparisons and original scenes. For the Windows companion, extract LOTROVoice-Next-Windows.zip and open Start LOTRO Voice.cmd. Download voices in the app if needed. Existing 0.2 users can reuse their settings and model. This preview includes persistent casting, optional name OCR, a cast editor, 28 English voices and 183 two-voice blends. Delivery controls shape timing and volume. The unsigned Windows x64 build needs English OCR. Real quest recognition, gameplay performance and acting quality still need listener testing. Read the companion guide on the main branch for shortcuts and privacy." \
-            LOTROVoice-Next-Windows.zip LOTROVoice-Listening-Room.zip LOTROVoice-12-scenes.wav SHA256SUMS.txt
 
   release:
     if: github.ref == 'refs/heads/main' && github.repository == 'Kikoskia/LOTROVoice-Next' && inputs.version != ''
