@@ -115,6 +115,8 @@ class Interface(unittest.TestCase):
         self.assertFalse(home.outputs.isVisible())
         settings.copy_report()
         self.assertIn('version: ', self.qt.clipboard().text())
+        from PySide6.QtWidgets import QLabel
+        self.assertIn(f'Version {self.window.version}', [item.text() for item in self.window.findChildren(QLabel)])
 
     def test_a_voice_change_is_kept_and_heard(self):
         self.core.assign('Broin')

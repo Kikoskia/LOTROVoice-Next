@@ -15,7 +15,7 @@ import core
 import screen
 from hotkeys import Hotkeys
 
-VERSION = '0.9.1 preview'
+VERSION = '0.9.2 preview'
 IDENTITY = 'Kikoskia.LOTROVoiceNext'
 
 
@@ -51,6 +51,24 @@ def already_running():
     socket.write(b'show')
     socket.waitForBytesWritten(300)
     return True
+
+
+def announce():
+    """Let the installer see that the app is open, even when the app has more rights than the installer."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [('size', w.DWORD), ('descriptor', ctypes.c_void_p), ('inherit', w.BOOL)]
+    kernel, security = ctypes.WinDLL('kernel32'), ctypes.WinDLL('advapi32')
+    descriptor = ctypes.create_string_buffer(64)
+    security.InitializeSecurityDescriptor(descriptor, 1)
+    security.SetSecurityDescriptorDacl(descriptor, True, None, False)      # Anyone may see it. There is nothing to change.
+    kernel.CreateMutexW.restype = w.HANDLE
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
+    # It is gone when the program ends.
+    return kernel.CreateMutexW(ctypes.byref(Attributes(ctypes.sizeof(Attributes), ctypes.addressof(descriptor), False)),
+                               False, IDENTITY)
 
 
 def build(root, sink=None, begin=lambda companion: None):
@@ -96,6 +114,8 @@ def main():
         return 0
     if screen.WINDOWS and access.wanted(core.data_folder()) and access.limited() and access.restart():
         return 0        # The copy with more rights takes over.
+    if screen.WINDOWS:
+        announce()
     from PySide6.QtNetwork import QLocalServer
     QLocalServer.removeServer(IDENTITY)
     server = QLocalServer()

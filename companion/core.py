@@ -704,7 +704,7 @@ class Companion:
                  'quest window found at': watcher.spot and [round(v, 3) for v in watcher.spot], 'fixed area': bool(watcher.region),
                  'last line': self.stage or 'none', 'sound': self.silent or 'no complaint', 'sound test': self.testing or 'not run',
                  'sound outputs': ask(live_audio.devices), 'chosen output': self.prefs.get('studio_device') or 'Windows default',
-                 'add-on': ask(screen.addon), 'quest library': self.library.ready, 'expressive voice': self.studio_state(),
+                 'add-on': ask(lambda: f'wrote {heard} s ago' if isinstance(heard := screen.addon(), int) else heard), 'quest library': self.library.ready, 'expressive voice': self.studio_state(),
                  'cause': self.cause or 'none', 'closed files': ask(lambda: [p.name for p in access.locked(self.root)]),
                  'processor threads': os.cpu_count(), 'free memory': f'{voice.free_memory()/1e9:.1f} GB', **ask(screen.facts)}
         return '\n'.join(f'{k}: {v}' for k, v in facts.items())

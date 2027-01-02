@@ -1,4 +1,4 @@
-# LOTRO Voice Next 0.9.1 preview
+# LOTRO Voice Next 0.9.2 preview
 
 Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice of their own and keeps it. Everything runs on your computer. There is no account, subscription or cloud speech service.
 
@@ -79,6 +79,8 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 - **Cannot read the game.** Windows needs English (United States) with its text recognition feature, under language settings. Run the game and this app with the same user and the same privileges.
 - **Wrong speaker.** Change or forget the character in Characters. Two people with identical names share a voice.
 - **No sound.** The first page says so when Windows does not take the sound. **Settings → Test sound** plays two notes and tells whether they went through. The app follows when you plug in headphones, and uses another output when the Windows default does not work.
+- **Which version is this?** It stands at the bottom left of the window. To update, run the new installer. It keeps everything and tells you when the old version is still open.
+- **"uv trampoline failed to spawn Python child process".** The installers of 0.9.0 and 0.9.1 could show this when they opened the app. The app was installed all the same and opens from its shortcut.
 - **Windows denies access to the voices.** That happens when a copy of the app was once started as administrator. Press **Repair access** and confirm once. It can also come from a security program, which then has to allow this app.
 - **Waiting for the game.** Quests are read only while LOTRO is the window in front. When the game runs behind other windows, the app says that LOTRO is running.
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.

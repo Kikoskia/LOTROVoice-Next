@@ -97,6 +97,13 @@ class Access(unittest.TestCase):
     def test_who_is_asked(self):
         self.assertFalse(access.limited() and access.administrator())
 
+    @unittest.skipUnless(WINDOWS and access.administrator(), 'Windows would ask somebody')
+    def test_starting_again_with_more_rights(self):
+        proof = self.root/'a proof'
+        code = 'import sys; open(sys.argv[1], "w").write("started")'
+        self.assertTrue(access.elevated(sys.executable, subprocess.list2cmdline(['-c', code, str(proof)]), wait=True))
+        self.assertEqual(proof.read_text(), 'started')
+
     @unittest.skipUnless(WINDOWS and access.administrator(), 'Needs the rights it takes away')
     def test_a_normal_start_reads_what_an_administrator_unpacked(self):
         with workspace(self.root) as folder:

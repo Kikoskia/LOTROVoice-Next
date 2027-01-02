@@ -8,7 +8,10 @@ set "UV_PYTHON_INSTALL_DIR=%BASE%\python"
 set "UV_CACHE_DIR=%BASE%\download-cache"
 if not exist "%VENV%\Scripts\pythonw.exe" goto first
 rem The marker is a copy of the requirements, so an update installs what it adds.
-fc /b "%VENV%\ready.txt" requirements.txt >nul 2>&1 && goto launch
+fc /b "%VENV%\ready.txt" requirements.txt >nul 2>&1 || goto first
+rem Its Python may have been removed, or be out of reach for whatever opened this.
+"%VENV%\Scripts\python.exe" -I -S -c "" >nul 2>&1
+if "%errorlevel%"=="0" goto launch
 :first
 if /i "%~1"=="--check" goto prepare
 rem Shortcuts start minimised. Setup deserves a visible window.
@@ -19,7 +22,7 @@ if not defined LVN_VISIBLE (
 )
 echo.
 echo   LOTRO Voice Next
-echo   Getting ready for the first start. This takes a minute or two.
+echo   Getting ready. This takes a minute or two and is rarely needed again.
 echo   The app opens by itself when it is done.
 echo.
 echo   Python and the audio, text and window libraries are downloaded from
@@ -35,10 +38,14 @@ if not exist "%BASE%\tools" mkdir "%BASE%\tools"
 powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$hash='4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f';$zip=Join-Path $env:BASE 'tools\uv.zip';$ProgressPreference='SilentlyContinue';Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip' -OutFile $zip;$sha=[Security.Cryptography.SHA256]::Create();$actual=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($zip))).Replace('-','');if($actual -ne $hash){throw 'Invalid uv archive checksum'};Add-Type -AssemblyName System.IO.Compression.FileSystem;$a=[IO.Compression.ZipFile]::OpenRead($zip);try{[IO.Compression.ZipFileExtensions]::ExtractToFile($a.GetEntry('uv.exe'),$env:UV,$true)}finally{$a.Dispose()}"
 if errorlevel 1 goto fail
 :runtime
-if not exist "%VENV%\Scripts\python.exe" (
-  "%UV%" --no-config venv --managed-python --python 3.12 "%VENV%"
-  if errorlevel 1 goto fail
-)
+if not exist "%VENV%\Scripts\python.exe" goto python
+"%VENV%\Scripts\python.exe" -I -S -c "" >nul 2>&1
+if "%errorlevel%"=="0" goto packages
+:python
+rem An exact version, because uv reaches a general one through a folder link, which Windows may refuse to follow.
+"%UV%" --no-config venv --clear --managed-python --python 3.12.16 "%VENV%"
+if errorlevel 1 goto fail
+:packages
 "%UV%" --no-config pip install --only-binary :all: --python "%VENV%\Scripts\python.exe" -r requirements.txt
 if errorlevel 1 goto fail
 "%VENV%\Scripts\python.exe" -I -c "import sherpa_onnx, PIL, PySide6.QtWidgets, PySide6.QtSvg, PySide6.QtNetwork, winrt.windows.media.ocr"

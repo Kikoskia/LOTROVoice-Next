@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-latest
-    timeout-minutes: 22
+    timeout-minutes: 28
     defaults:
       run:
         working-directory: companion
@@ -97,11 +97,16 @@ jobs:
             if (!(Test-Path -LiteralPath (Join-Path $target $name))) { throw "Missing $name" }
           }
           Push-Location $target
-          & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -m unittest test_panels test_ui
+          & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -m unittest test_panels test_ui test_access
           if ($LASTEXITCODE -ne 0) { throw 'Installed copy failed its tests' }
           Pop-Location
           & "$target\uv.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'Bundled uv is unavailable' }
+          # The same installer, except that it opens the app without a click.
+          & $compiler /Qp /DCheck /FCheck-Setup setup.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compile failed' }
+          python -u check_installer.py "$PWD\Check-Setup.exe" "$env:RUNNER_TEMP\VoiceCheck"
+          if ($LASTEXITCODE -ne 0) { throw 'The installer did not open the app properly' }
       - uses: actions/upload-artifact@v4
         with:
           name: community-preview

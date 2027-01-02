@@ -106,8 +106,9 @@ class Window(QWidget):
         tabs[0].setChecked(True)
         self.dot, self.state = Dot(), label(kind='muted', wrap=True)
         side.setLayout(column(row(mark, label('LOTRO Voice', 'brand'), None, margins=(6, 0, 0, 14)), *tabs, None,
-                              row(self.dot, self.state, gap=6, margins=(6, 0, 0, 0)), gap=5, margins=(14, 22, 14, 18)))
-        side.layout().itemAt(side.layout().count()-1).layout().setStretch(1, 1)
+                              row(self.dot, self.state, gap=6, margins=(6, 0, 0, 0)),
+                              row(label(f'Version {version}', 'small'), margins=(6, 4, 0, 0)), gap=5, margins=(14, 22, 14, 14)))
+        side.layout().itemAt(side.layout().count()-2).layout().setStretch(1, 1)
 
         self.home, self.cast, self.settings = Home(self), Cast(self), Settings(self)
         self.pages = QStackedWidget()
