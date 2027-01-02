@@ -39,6 +39,7 @@ class Request:
     on_play: object = None
     sample: bool = False    # Played from the app to hear a voice, not read from the game.
     line: int = 0           # Its place in the quest library, when that is certain.
+    more: bool = False      # It goes on from the one before.
     epoch: int = None       # Which one it was given in, see Narrator.epoch.
     id: int = field(default_factory=lambda: next(ids))
 

@@ -14,6 +14,7 @@ from zlib import crc32
 
 from dialogue import clean, speaker_name
 from health import Monitor
+import quest_index
 import quest_panel
 import screen
 import vision
@@ -37,6 +38,15 @@ class Reading:
     place: tuple        # The quest window inside the game window, or None when none was found.
     size: tuple         # Of the game window.
     picture: object     # The pane in colour, or the whole window in grey, or None.
+
+
+@dataclass(eq=False)
+class Told:
+    """What the quest window that is open now has said."""
+    title: object       # A picture of its title, see quest_panel.heading.
+    letters: float
+    text: str
+    words: set
 
 
 class Watcher:
@@ -83,6 +93,7 @@ class Watcher:
         self.motion = vision.Motion()
         self.page = self.read = None    # The quest page seen last, and the one read last.
         self.quest = None               # What that page said.
+        self.told = None                # Of the window that is open: its title, the height of its letters, and the text so far.
         self.glance = self.last = None  # The last look, and the last reading outside of quest windows.
         self.open = False               # A quest window is in view now.
         self.visible = 0.               # When one was last in view.
@@ -280,7 +291,7 @@ class Watcher:
             self.glance, self.open = mark, bool(panel)
             if panel:
                 self.panel(window, panel.moved(left, top), view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]],
-                           kind, now)
+                           kind, now, quest_panel.heading(view, panel))
             else:
                 self.gone_missing(now, True)
             return
@@ -291,7 +302,8 @@ class Watcher:
         self.open = bool(panel)
         if panel:
             self.glance = None
-            self.panel(window, panel, view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]], kind, now)
+            self.panel(window, panel, view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]], kind, now,
+                       quest_panel.heading(view, panel))
             return
         l, t, r, b = spot[4:] if spot else (0, 0, 0, 0)
         self.gone_missing(now, r > l and quest_panel.capped(view[t:max(t+1, b), l:r]) or self.footed(view, 0, 0))
@@ -302,11 +314,13 @@ class Watcher:
         return (lambda text: self.library.match(text)._replace(mixed=False)) if kind else self.library.match
 
     # The standard quest window.
-    def panel(self, window, panel, body, kind, now):
+    def panel(self, window, panel, body, kind, now, title=None):
         _, x, y, width, height = window
         if now-self.visible > .6:
             self.page = self.read = None    # It was closed in the meantime.
             self.opened = True              # Until it has been read.
+            if not self.back:
+                self.told = None
         if self.back:       # Drawing everything again took the game a while.
             self.heard.rest(now-self.back)
         self.visible, self.back = now, 0.
@@ -333,8 +347,28 @@ class Watcher:
         if self.gone(window):
             self.page = None
             return
-        boxes = [page.box(panel.body, word) for word in words]
-        scene, reason = quest_panel.extract(boxes, (width, height), panel, screen.npc(), self.lookup(kind))
+        def understand():
+            return quest_panel.extract([page.box(panel.body, word) for word in words], (width, height), panel, screen.npc(), self.lookup(kind))
+        scene, reason = understand()
+        if scene and not scene.line and any(vision.odd(word[0], self.library.knows) for word in words):
+            # Nothing can put misread words right here. So read it once more in another size, and take what makes more sense.
+            factor = 1.35 if page.scale < 2 else .75
+            words = vision.mend(words, self.mine.reader.words(quest_panel.bigger(page.pixels, factor), 1+page.lines//6), factor, self.library.knows)
+            scene, reason = understand()
+        told = self.told if self.told and quest_panel.alike(title, self.told.title) else None
+        whole = scene.text if scene else ''
+        if told and not kind and page.letters and told.letters:
+            # The same quest is still open. How well its letters can be read must not matter here.
+            new = self.news(scene, told, page.letters/told.letters)
+            if new == '':
+                resized = abs(page.letters/told.letters-1) > .08
+                told.letters, self.read = page.letters, page
+                self.detail = 'Only the size of the letters changed' if resized else f'{reason} · {len(words)} words · Already read'
+                self.keep(seen, words, scene, (width, height), panel.outer)
+                self.heard.still(now)
+                return
+            if new:
+                scene.more, scene.text = new != whole, new
         if panel.covered and not kind and not (scene and scene.line):
             # Something blue seems to lie over it. Only words that the library knows are certain to be the quest's own.
             self.detail = 'Another window covers the quest. Close it to continue.'
@@ -360,12 +394,43 @@ class Watcher:
         self.keep(seen, words, scene, (width, height), panel.outer)
         if good:
             self.read, self.quest, self.opened = page, scene, False
+            if scene and scene.text:
+                known = told.words if told else set()
+                self.told = Told(title, page.letters, whole, known | set(quest_index.words(whole)))
             self.reopened = self.reopened and not (scene and scene.text)    # The text may come a moment after the window.
             if self.detail.endswith('Already read'):
                 self.delay = .2         # The picture changes, but not the words. No need to hurry.
         else:
             self.page = None
             self.delay = 0
+
+    def sensible(self, text):
+        """Real words, and not what becomes of letters that are too small to read."""
+        bag = [w for w in quest_index.words(text) if len(w) > 3]
+        return sum(map(self.library.knows, bag)) > .6*len(bag)
+
+    def news(self, scene, told, size):
+        """What a page under the same title has to say that was not in view before.
+
+        size: of the letters, compared with the last time. Returns '' when there is nothing new, which is so in most
+        cases, and None when only a comparison of the words can tell.
+        """
+        same = abs(size-1) <= .08
+        if not scene or not scene.text:
+            return None if same else ''
+        if scene.line and self.quest and self.quest.line and scene.line != self.quest.line:
+            return scene.text if vision.overlap(scene.text, told.words) < .3 else None if same else ''
+        if vision.overlap(scene.text, told.words) < .3 and self.sensible(scene.text):
+            return None         # Something else altogether.
+        if size > 1.08:         # Larger letters cannot bring anything into view.
+            return ''
+        rest = vision.continuation(told.text, scene.text)
+        if rest == scene.text:
+            return None if same and vision.overlap(scene.text, told.words) < .75 else ''
+        if same:
+            return None if rest else ''
+        # Smaller ones can: the rest of a long text.
+        return rest if len(rest.split()) > 3 and vision.overlap(rest, told.words) < .7 else ''
 
     # Everything else that may hold dialogue.
     def search(self, window, view, kind, now):
@@ -468,7 +533,8 @@ class Watcher:
                 text = scene.text
             if text:
                 self.monitor.counts['queued'] += 1
-                self.notify('dialogue', (text, scene.npc, manual, started, scene.line))
+                more = not manual and (scene.more or text != scene.text)
+                self.notify('dialogue', (text, scene.npc, manual, started, scene.line)+(True,)*more)
         # Remembering the layout can wait until the dialogue is on its way.
         if self.learning and not label and self.memory and (not known or now-self.last_save > 30):
             self.learn(scene, None)

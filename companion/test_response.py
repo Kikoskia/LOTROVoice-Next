@@ -63,6 +63,28 @@ class ResponseTests(TestCase):
         changed = longer.replace("need", "need not")
         self.assertIsNone(heard.find(changed, 3))
 
+    def test_misread_words_are_put_right(self):
+        import vision
+        known = {"still", "trying", "gather", "ferryman", "the", "there", "something", "with"}
+        knows = lambda word: word.strip(".,!?").casefold() in known
+        place = lambda words, k=1: [(w, 60*i*k, 0, (60*i+50)*k, 20*k) for i, w in enumerate(words)]
+        read = lambda first, second: [w[0] for w in vision.mend(place(first), place(second, 1.35), 1.35, knows)]
+        # A name that no quest holds comes from the cleaner of two readings.
+        self.assertEqual(read(["7awulf", "trying"], ["Vawulf", "trying"]), ["Vawulf", "trying"])
+        self.assertEqual(read(["7wulf"], ["Vawulf,"]), ["Vawulf,"])
+        self.assertEqual(read(["7awulf"], ["7awulf"]), ["Vawulf"])
+        self.assertEqual(read(["stili", "sti1l", "s0mething"], ["stili", "sti1l", "s0mething"]), ["still", "still", "something"])
+        # What is right, or cannot be known, stays as it is.
+        for word in ("2nd", "12", "1420s", "Mirabel", "Ghash-hai", "ferryman"):
+            self.assertEqual(read([word], ["Something"]), [word])
+
+    def test_the_library_puts_words_right(self):
+        from quest_index import repaired
+        line = "Have you seen Vawulf, ${PLAYER}? He went to the Ghâsh-hai camp, and he has not come back. I fear the worst."
+        seen = "Have you seen 7awulf, Felipa? He went to Ghash-ha1 carnp, and he has not corne back."
+        self.assertEqual(repaired(seen, line), "Have you seen Vawulf, Felipa? He went to the Ghâsh-hai camp, and he has not come back.")
+        self.assertEqual(repaired("went to the Ghash-ha: camp, and he has n0t come", line), "went to the Ghâsh-hai camp, and he has not come")
+
     def test_the_same_page_in_another_size(self):
         """Less of it is in view, and the reader drops and misreads other words of it."""
         page = ("The ferryman has not been seen since the great storm, and his boat lies empty among the reeds. Would you ask "

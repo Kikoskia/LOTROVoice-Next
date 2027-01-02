@@ -346,7 +346,8 @@ class Companion:
         return any(not r.sample and not (line and r.line and line != r.line) and vision.echoes(text, r.text)
                    and not vision.another(name, r.name) for r in self.narrator.promised)
 
-    def dialogue(self, text, name, manual, started, line=0):
+    def dialogue(self, text, name, manual, started, line=0, more=False):
+        """more: it goes on from what was given before, after scrolling for example."""
         with self.lock:
             if not self.voices_ready:
                 self.early = text, name, manual, started, line      # Open before the voices were.
@@ -363,7 +364,7 @@ class Companion:
                 monitor.counts['played'] += 1
                 monitor.observed_latency.append(round(1000*(time.monotonic()-started)))
         request = self.request(text, name)
-        request.on_play, request.line = heard, line
+        request.on_play, request.line, request.more = heard, line, more
         with self.lock:
             self.pending = None
         if manual or not (self.prefs['ask'] or self.prefs['wait']):
@@ -385,7 +386,8 @@ class Companion:
         # Neither something paused earlier nor a sample of a voice may keep a new quest waiting.
         sample = self.latest and self.latest.sample
         # The rest of a long text, after scrolling, comes after its beginning and not instead of it.
-        rest = line and any(r.line == line and vision.shared(request.text, r.text) < .3 for r in self.narrator.promised)
+        rest = request.more and self.narrator.promised or line and any(
+            r.line == line and vision.shared(request.text, r.text) < .3 for r in self.narrator.promised)
         self.speak(request, 'now' if manual or sample or self.player.paused else 'queue' if rest else self.prefs['policy'])
 
     def let_go(self, request=None, last=False):

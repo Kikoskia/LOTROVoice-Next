@@ -39,6 +39,7 @@ class Scene:
     source: str = ''
     line: int = 0       # Its place in the quest library, or 0.
     named: bool = False # The name stood in the window or comes from the library.
+    more: bool = False  # It goes on from what was read before.
 
 
 def rows(boxes):
@@ -335,6 +336,62 @@ def near(a,b):
             return False
         changes += 1
     return changes<=max(1,len(a)//10)
+
+
+# What a digit inside a word may have been, the likeliest first.
+LOOKS = {'0': 'oO', '1': 'il', '2': 'zZ', '3': 'sE', '4': 'A', '5': 'sS', '6': 'bG', '7': 'VTY', '8': 'Bg', '9': 'g'}
+
+
+def mixed(word):
+    """Letters and digits in one word, other than 2nd or 20s."""
+    bare = re.sub(r"[^\w'’-]|_", '', word)
+    return bool(re.search(r'\d', bare) and re.search(r'[^\W\d_]', bare) and not re.fullmatch(r"\d+(?:st|nd|rd|th|x)|\d\d+s", bare, re.I))
+
+
+def odd(word, knows):
+    """Probably misread: no quest and no name holds such a word."""
+    bare = re.sub(r'\W|_', '', word)
+    return mixed(word) or len(bare) > 3 and bare.isalpha() and not knows(word)
+
+
+def unlike(word, knows):
+    """A word that nobody knows, with one letter put right that looks much like another. Names are left alone."""
+    for group in ('iltfj', 'ceo', 'vyu', 'nhr', 'sz', 'gq'):
+        for n, letter in enumerate(word):
+            if letter in group:
+                for other in group:
+                    if other != letter and knows(word[:n]+other+word[n+1:]):
+                        return word[:n]+other+word[n+1:]
+    return word
+
+
+def mend(first, second, factor, knows):
+    """Words of a page, with the odd ones taken from a second reading at another size when that makes more sense.
+
+    first and second are (word, left, top, right, bottom), the second in pixels that are factor times as many.
+    """
+    result = []
+    for word, x, y, r, b in first:
+        if odd(word, knows):
+            cx, cy = (x+r)/2*factor, (y+b)/2*factor
+            other = next((w for w, l, t, e, u in second if l <= cx <= e and t <= cy <= u), '')
+            if other and not mixed(other) and (mixed(word) or not odd(other, knows)) and SequenceMatcher(
+                    None, word.casefold(), other.casefold(), autojunk=False).ratio() >= .5:
+                word = other
+            if mixed(word):
+                def swap(match):
+                    return next((c for c in LOOKS[match[0]] if knows(word[:match.start()]+c+word[match.end():])), LOOKS[match[0]][0])
+                word = re.sub(r'(?<=[^\W\d_])\d|\d(?=[^\W\d_])', swap, word)
+            elif word[:1].islower() and odd(word, knows):
+                word = unlike(word, knows)
+        result.append((word, x, y, r, b))
+    return result
+
+
+def overlap(text, known):
+    """How many of the words are also in the known ones, whatever their order, from 0 to 1. Short words say nothing."""
+    bag = [w for w in quest_index.words(text) if len(w) > 3]
+    return sum(w in known for w in bag)/len(bag) if bag else 1.
 
 
 def part(a, b):

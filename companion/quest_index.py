@@ -99,6 +99,29 @@ def excerpt(line, first, last):
     return line[start:end].strip()
 
 
+def repaired(visible, line):
+    """What was seen of a line of the library, in the words of the library. What it does not know is kept, such as a name."""
+    seen, own = visible.split(), line.split()
+    bare = [[''.join(words(w)) for w in part] for part in (seen, own)]
+    steps = SequenceMatcher(None, *bare, autojunk=False).get_opcodes()
+    out = []
+    for n, (kind, i, j, k, l) in enumerate(steps):
+        mine, theirs = seen[i:j], own[k:l]
+        open_ = any('{' in w or '$' in w for w in theirs)
+        edge = n in (0, len(steps)-1)
+        if kind == 'equal' or kind == 'replace' and j-i == l-k:
+            out += [w if '{' in known or '$' in known else known for w, known in zip(mine, theirs)]
+        elif kind == 'replace' and edge and not open_:      # Only part of the page is in view.
+            out += theirs[k-l+j-i:] if n == 0 and l-k > j-i else theirs[:j-i] if l-k > j-i else theirs
+        elif kind == 'insert' and not edge and not open_ and l-k < 4:
+            out += theirs       # Words that the reader has missed.
+        elif kind == 'replace' and not open_ and abs((l-k)-(j-i)) < 3:
+            out += theirs       # One word read as two, or the other way round.
+        else:
+            out += mine
+    return ' '.join(out)
+
+
 def people(data):
     """Names with one unambiguous gender in the published character list."""
     found = {}
@@ -196,7 +219,7 @@ class Library:
         self.lock = threading.Lock()
         self.db = None
         self.complete = False   # False with the library of an earlier version, which lacks levels and places.
-        self.folk = {}
+        self.folk, self.names = {}, set()
         self.known = {}         # The player's own name and the like. Never written to disk.
         self.votes = {}
         self.met = {}           # Where the people asked about so far are met.
@@ -218,6 +241,8 @@ class Library:
                     raise sqlite3.DatabaseError('another layout')
                 db.execute('PRAGMA mmap_size=67108864')
                 self.folk = dict(db.execute('SELECT name,gender FROM people'))
+                db.execute("CREATE VIRTUAL TABLE temp.terms USING fts5vocab('main','pages','row')")
+                self.names = {part for name in self.folk for part in name.split()}
                 self.db, self.complete = db, name == NAME
             except sqlite3.Error:
                 if db:
@@ -247,6 +272,13 @@ class Library:
                 return self.db.execute(query, values).fetchall()
             except sqlite3.Error:
                 return []
+
+    def knows(self, word):
+        """Whether it stands in any quest or is part of a name. Without the library nothing can be called unknown."""
+        if not self.ready:
+            return True
+        word = ''.join(words(word))
+        return word in self.names or bool(self.ask('SELECT 1 FROM temp.terms WHERE term=?', (word,)))
 
     def gender(self, name):
         return self.folk.get(' '.join(words(name))) if name else None
@@ -319,7 +351,11 @@ class Library:
                 continue
             span = blocks[-1].b+blocks[-1].size-blocks[0].b
             same = sum(b.size for b in blocks)
-            score = same/max(len(query), span)
+            # A word with a letter misread counts nearly as much. With tiny or huge letters there are many of them.
+            alike = sum(SequenceMatcher(None, a, b, autojunk=False).ratio() >= .6 for kind, i, j, k, l in
+                        SequenceMatcher(None, query, ref, autojunk=False).get_opcodes() if kind == 'replace' and j-i == l-k
+                        for a, b in zip(query[i:j], ref[k:l]) if len(a) > 2)
+            score = (same+.8*alike)/max(len(query), span)
             # Most of a known line with a whole piece of something else in it: a window lies over the quest.
             covered = covered or same >= .6*len(query) and any(b-a >= RUN for a, b in strangers(query, ref, (1,)))
             if score >= .82:
@@ -354,5 +390,5 @@ class Library:
         if (not re.search(r'[{}\[\]<>|$@\\]', line) and len(ref) == len(query) and score >= .92
                 and SequenceMatcher(None, ' '.join(query), ' '.join(ref), autojunk=False).ratio() >= .975):
             return Hit(line, npc, number, True)
-        return Hit(visible, npc, number, True)
+        return Hit(repaired(visible, line), npc, number, True)
 

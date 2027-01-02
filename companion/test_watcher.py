@@ -426,6 +426,34 @@ class Endurance(Base):
                 self.expect(2)
         self.assertEqual(self.said, [FIRST, SECOND])
 
+    def test_letters_of_another_size_repeat_nothing(self):
+        """However badly they can be read. The title tells that it is the same quest."""
+        clean, turn = Reader.words, [0]
+
+        def smudged(reader, page, parts=1):
+            turn[0] += 1                            # Other words are wrong each time.
+            return [(w[:1]+'7'+w[2:] if (i+turn[0]) % 4 == 0 else w, *box) for i, (w, *box) in enumerate(clean(reader, page, parts))]
+        self.view.quest(LONG)
+        self.expect(1)
+        with patch.object(Reader, 'words', smudged):
+            for size in (25, 30, 36, 30, 25, 21, 18, 15, 21):
+                self.view.quest(LONG, size=size)
+                time.sleep(.3)
+                self.assertEqual(len(self.said), 1, (size, self.said, self.watcher.detail))
+        self.view.quest(SECOND, title='Letters to the Miller')      # Another quest is read as ever.
+        self.expect(2)
+
+    def test_smaller_letters_bring_the_rest(self):
+        self.view.quest(LONG, size=34, rows=5)
+        self.expect(1)
+        begun = self.said[0]
+        self.assertTrue(LONG.startswith(begun))
+        self.view.quest(LONG, size=20)
+        self.expect(2)
+        self.assertEqual(begun+' '+self.said[1], LONG)
+        more = [value[5:] for kind, value in self.events if kind == 'dialogue']
+        self.assertEqual(more, [(), (True,)])
+
     def test_coming_back_to_the_game_repeats_nothing(self):
         self.view.quest(FIRST)
         self.expect(1)

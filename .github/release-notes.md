@@ -1,12 +1,18 @@
-Version 0.9.5 makes the gold button and the reading behave better in the real game.
+Version 0.9.6 repairs what 0.9.5 had not: changing the text size could still start a quest again, and words were misread in very small or very large letters.
+
+- **Changing the text size does not start the quest again.** The app now goes by the title of the quest window, which stays the same whatever the size. If smaller letters bring more of a long text into view, only that part is read, after what is being said.
+- **Fewer misread words.** Quests from the library are spoken in the words of the library, even when the letters on screen are hard to read. Other quests are read twice when a word looks odd, such as a name that begins with a 7.
+- **Very large letters** are made smaller before they are read.
+
+Quit the app and run the installer over it. From 0.9.3 on nothing new is downloaded, and your characters keep their voices.
+
+## What 0.9.5 brought
 
 - **A shortcut that does the same as the gold button.** It reads the open quest, or stops. It works in every screen mode, also in plain Full Screen, where the button cannot be shown. It is **Ctrl+Alt+Shift+Q**. Under Settings → Shortcuts you can change it, also to button 4 or 5 of your mouse. Those work only while LOTRO is in front, and the game gets the click as well.
-- **Quests are no longer read again** when you change the text size, or when you come back to the game after Alt+Tab.
+- **Quests are no longer read again** when you come back to the game after Alt+Tab.
 - **The button is always there in a window.** In 0.9.4 it could switch itself off for good.
 
 For the button, play in **Full Screen (Windowed)**. It fills the screen like Full Screen and can be chosen in the graphics options of LOTRO.
-
-Already on 0.9.3 or 0.9.4? Quit the app and run the installer over it. Nothing new is downloaded, and your characters keep their voices.
 
 ## What 0.9.4 brought
 

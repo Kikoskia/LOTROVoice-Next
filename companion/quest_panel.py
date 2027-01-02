@@ -35,6 +35,7 @@ class Page:
     origin: tuple       # Of the pixels, inside the body.
     scale: float
     lines: int
+    letters: float = 0.     # Their height in the game, which changes when somebody picks another size. 0 with a single line.
 
     def box(self, body, word):
         """A word found on this page, in the coordinates of the body's owner."""
@@ -226,12 +227,19 @@ def prepare(body):
     if not rows.size:
         return Page(None, ink, (0, 0), 1., 0)
     columns = np.flatnonzero(ink.any(axis=0))
-    heights = [e-a for a, e in runs(ink.any(axis=1)) if e-a > 4] or [HEIGHT]
-    height = sorted(heights)[len(heights)//2]
-    scale = min(3., max(1., HEIGHT/height)) if height < 45 else 1.5     # Taller means that lines run together.
+    bands = [(a, e) for a, e in runs(ink.any(axis=1)) if e-a > 4] or [(0, HEIGHT)]
+    height = sorted(e-a for a, e in bands)[len(bands)//2]
+    # Lines that stand apart can simply be measured. Three are needed, because there may be an empty one between two.
+    gaps = sorted(b[0]-a[0] for a, b in zip(bands, bands[1:]))
+    apart = gaps[len(gaps)//2] if len(gaps) > 1 and height < gaps[len(gaps)//2] else pitch(ink)
+    if apart:           # Better than the letters themselves, which are taller with a g or an l among them, or run together.
+        height = .74*apart
+    count = max(len(bands), round((rows[-1]-rows[0])/apart) if apart else 0)
+    # The reader is best at letters of a middling size.
+    scale = min(3., HEIGHT/height) if height < HEIGHT else 1. if height <= 40 else max(.3, 32/height)
     top, left = max(0, rows[0]-3), max(0, columns[0]-3)
     page = page[top:rows[-1]+4, left:columns[-1]+4]
-    if scale > 1.04:
+    if abs(scale-1) > .04:
         from PIL import Image
         size = round(page.shape[1]*scale), round(page.shape[0]*scale)
         page = np.asarray(Image.fromarray(page).resize(size, Image.Resampling.BICUBIC))
@@ -239,7 +247,47 @@ def prepare(body):
         scale = 1.
     edge = 12       # The reader misses letters that touch the rim.
     page = np.pad(page, edge, constant_values=255)
-    return Page(page, ink, (left-edge/scale, top-edge/scale), scale, max(len(heights), ink.shape[0]//60 if height >= 45 else 0))
+    return Page(page, ink, (left-edge/scale, top-edge/scale), scale, count, .74*apart)
+
+
+def pitch(ink):
+    """Pixels from one line of text to the next, or 0 when there are too few lines to tell."""
+    dark = ink.sum(axis=1).astype(float)
+    dark = dark[np.flatnonzero(dark)[0]:np.flatnonzero(dark)[-1]+1]
+    if len(dark) < 30:
+        return 0
+    dark -= dark.mean()
+    size = 1 << (2*len(dark)-1).bit_length()
+    same = np.fft.irfft(np.abs(np.fft.rfft(dark, size))**2)[:len(dark)//2]
+    peaks = np.flatnonzero((same[1:-1] >= same[:-2]) & (same[1:-1] > same[2:]) & (same[1:-1] > .25*same[0]))+1
+    peaks = peaks[peaks > 9]
+    return int(peaks[0]) if peaks.size else 0
+
+
+def bigger(page, factor):
+    """The same page for a second reading."""
+    from PIL import Image
+    return np.asarray(Image.fromarray(page).resize((round(page.shape[1]*factor), round(page.shape[0]*factor)), Image.Resampling.BICUBIC))
+
+
+def heading(view, panel):
+    """The name of the quest in the title bar as a small picture, or None when there is none to be seen.
+
+    It tells two quests apart without reading anything, and it stays as it is when the text below changes its size.
+    """
+    left, top, right, _ = panel.cap
+    strip = view[top:top+max(8, round(.055*(right-left))), left:right, :3].min(axis=2) > 95
+    if strip.size < 400 or strip.sum() < 20:
+        return None
+    grid = np.zeros((8, 120))
+    rows, columns = np.nonzero(strip)
+    np.add.at(grid, (rows*8//strip.shape[0], columns*120//strip.shape[1]), 1)
+    return grid/(strip.size/grid.size)
+
+
+def alike(one, other):
+    """Two headings are the same."""
+    return one is not None and other is not None and abs(one-other).sum() < .35*max(one.sum(), other.sum())
 
 
 def resembles(word, *others):

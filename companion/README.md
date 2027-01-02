@@ -1,4 +1,4 @@
-# LOTRO Voice Next 0.9.5 preview
+# LOTRO Voice Next 0.9.6 preview
 
 Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice and a temperament of their own and keeps them. Everything runs on your computer. There is no account, subscription or cloud speech service.
 
@@ -71,7 +71,9 @@ Nothing has to be prepared in advance, so the option to prepare quests near you 
 
 While LOTRO is in front, the app looks at the visible game window in memory, many times a second. Most looks cover only a sliver of the screen where quest windows open, so they cost next to nothing. When a quest window appears, its text goes to the text reader that is built into Windows, and a second picture makes sure that the text had settled. Windows without the usual frame are found by the words beside their quest buttons. Chat in its default corner is masked there, and windows with private text are skipped. If another window lies over a quest that the library knows, only the quest's own words are read, or nothing at all. Press **Read the screen now** when the app holds back a quest that you want to hear. Nothing is captured while another program is in front.
 
-The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names and corrects reading mistakes.
+The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names and corrects reading mistakes: what the library knows is spoken in its words, even if the letters on screen are tiny. A quest that it does not know is read twice when a word looks odd, and the reading that makes more sense is taken.
+
+The title bar tells the app which quest is open. So changing the text size does not start it again. If smaller letters bring more of a long text into view, only that part is read.
 
 It can still miss custom skins, partly covered windows and very short pages. Books, cinematics and speech bubbles are not supported. If your interface confuses it:
 

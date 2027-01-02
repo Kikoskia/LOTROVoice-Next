@@ -300,6 +300,18 @@ class Moment(Base):
                     self.assertTrue(wait(lambda: app.current and app.current.text.strip() == text.strip() and not app.player.paused))
                     app.close()
 
+    def test_the_rest_of_a_text_does_not_interrupt_its_beginning(self):
+        """Smaller letters or scrolling bring it into view while the first part is still being spoken."""
+        app = self.start(policy='switch')
+        self.quest(app, 'One sentence here is long enough. '*12)
+        self.assertTrue(wait(lambda: app.current))
+        with patch.object(app.narrator, 'say', wraps=app.narrator.say) as say:
+            app.dialogue('And this is what came after all of that.', '', False, time.monotonic(), 0, True)
+            self.assertEqual(say.call_args.args[1], 'queue')
+            app.dialogue('Another quest entirely, and it should be heard.', '', False, time.monotonic())
+            self.assertEqual(say.call_args.args[1], 'switch')
+        app.close()
+
     def test_the_button_reads_on_after_a_pause(self):
         app = self.start()
         self.quest(app, 'One sentence here is long enough. '*12)
