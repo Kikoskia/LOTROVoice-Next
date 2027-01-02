@@ -3,6 +3,7 @@ import base64
 from contextlib import suppress
 import hashlib
 from live_audio import Stream
+from health import workspace
 from voice import cached_pcm
 import json
 import os
@@ -10,7 +11,6 @@ from pathlib import Path
 import queue
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from acting_assets import REVISION
@@ -219,8 +219,8 @@ class Studio:
         if cached_pcm(path,1001):
             self.last_stats = {'cached':True}
             return path
-        with tempfile.TemporaryDirectory(dir=self.engine.cache) as tmp:
-            target = Path(tmp)/'take.wav'
+        with workspace(self.engine.cache) as tmp:
+            target = tmp/'take.wav'
             announced = False
             if publish is not None and job.get('engine')=='Live':
                 live = Stream()

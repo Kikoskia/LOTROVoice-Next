@@ -162,6 +162,26 @@ class Startup(Base):
         app.prepare()
         self.assertFalse(app.history)
 
+    def test_closed_files_are_repaired_with_one_press(self):
+        closed = [True]
+        def warm(wanted=()):
+            if closed[0]:
+                raise PermissionError(13, 'Access is denied', 'model.onnx')
+        self.voice.warm = warm
+        app = self.app()
+        app.prepare()
+        self.assertTrue(app.locked)
+        self.assertIn('administrator', app.status()[2])
+        self.assertNotIn('model.onnx', app.status()[2])
+        with patch.object(core.access, 'repair', lambda root: False):
+            app.unlock()
+            self.assertTrue(wait(lambda: self.count('note')))       # Declined, or still in use.
+        self.assertFalse(app.voices_ready)
+        with patch.object(core.access, 'repair', lambda root: closed.pop() and closed.append(False) is None):
+            app.unlock()
+            self.assertTrue(wait(lambda: app.voices_ready))
+        self.assertFalse(app.problem or app.locked)
+
     def test_listening_can_start_switched_off(self):
         app = self.app(listen=False)
         app.start(audio=False)

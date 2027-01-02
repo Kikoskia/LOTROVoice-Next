@@ -19,6 +19,7 @@ The app is not signed, so Windows may ask whether you trust it. Compare the down
 
 - Version 0.9.0 did not recognise the usual quest window and fell back to a slow search that missed many quests, such as those of bulletin boards
 - No sound at all on computers whose Windows default output is broken. Another output is used now.
+- After one start as administrator, a normal start was denied access to the voices. New files no longer have this fault, and **Repair access** mends the old ones
 - Chat lying over a quest could be read aloud. Only the quest's own words are spoken, or nothing.
 - Names with accents, such as Ânghumu-ru, kept a quest from being recognised
 - "Speaking" was shown although Windows refused the sound

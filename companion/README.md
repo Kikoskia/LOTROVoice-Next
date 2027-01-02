@@ -78,6 +78,7 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 - **Cannot read the game.** Windows needs English (United States) with its text recognition feature, under language settings. Run the game and this app with the same user and the same privileges.
 - **Wrong speaker.** Change or forget the character in Characters. Two people with identical names share a voice.
 - **No sound.** The first page says so when Windows does not take the sound. **Settings → Test sound** plays two notes and tells whether they went through. The app follows when you plug in headphones, and uses another output when the Windows default does not work.
+- **Windows denies access to the voices.** That happens when a copy of the app was once started as administrator. Press **Repair access** and confirm once. The app does not need administrator rights. If you prefer them, switch on **Start as administrator** in Settings, and Windows asks every time.
 - **Waiting for the game.** Quests are read only while LOTRO is the window in front. When the game runs behind other windows, the app says that LOTRO is running.
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
 - **Expressive does not install.** Close the game and other programs that use the graphics card, update the driver and try again. Details are in `Studio-setup.log` in the data folder.
@@ -99,6 +100,7 @@ To remove the app use Windows Installed apps or delete the extracted folder, the
 | `narration.py`, `performance.py`, `direction.py` | Turns text into directed sentences |
 | `voice.py`, `studio.py`, `acting_worker.py`, `depth.py` | The two voices, and how deep they sound |
 | `stock.py` | Prepares the quests around the player |
+| `access.py` | Windows permissions, and starting as administrator |
 | `player.py`, `live_audio.py` | One continuous audio output |
 | `stage.py`, `fake_game.py`, `smoke.py` | The stand-in game and the full check |
 

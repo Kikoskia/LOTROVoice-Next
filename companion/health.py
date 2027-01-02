@@ -1,11 +1,30 @@
 """Aggregate counters only. No OCR text, names, pixels, coordinates or exception strings."""
+import contextlib
 import json
 import os
+import shutil
 import tempfile
 import time
+import uuid
 from collections import Counter, deque
 from pathlib import Path
 from statistics import median
+
+
+@contextlib.contextmanager
+def workspace(folder, prefix='unfinished-'):
+    """A folder for unfinished work, removed afterwards.
+
+    Not from tempfile: on Windows that closes the folder to everyone but its maker, and files
+    keep such a lock when they move to their final place. Made by a copy that runs as
+    administrator, they would be out of reach for every normal start.
+    """
+    path = Path(folder)/(prefix+uuid.uuid4().hex[:12])
+    path.mkdir()
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def replace_json(path, obj, verify=False):

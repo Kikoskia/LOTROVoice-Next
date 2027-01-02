@@ -87,7 +87,6 @@ class Panels(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             quest_index.build(Path(tmp)/quest_index.NAME,[(1,[(line,'Finch'),(named,'Finch')],[],[])])
             library = quest_index.Library(Path(tmp))
-            self.addCleanup(library.close)
             def read(text,chat,at,cover=False):
                 rows = [text[i:i+50] for i in range(0,len(text),50)]
                 rows[at:at+bool(cover)] = [chat]
@@ -108,6 +107,7 @@ class Panels(unittest.TestCase):
             self.assertTrue(quest_panel.extract([box(r,110,110+24*i) for i,r in enumerate(rows)],self.size,self.panel,'',asked)[0])
             rows[-1] = 'You tell Anna: see you at seven'
             self.assertIsNone(quest_panel.extract([box(r,110,110+24*i) for i,r in enumerate(rows)],self.size,self.panel,'',asked)[0])
+            library.close()
 
     def test_new_layout_confirm(self):
         q = [box("'We should meet in the",200,100),box("shelter before dawn.'",200,124)]

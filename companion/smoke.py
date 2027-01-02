@@ -255,6 +255,44 @@ class Play:
         patch.stopall()
 
 
+def press_button(play):
+    """The button on the quest window: at its place, works with the mouse, and the game keeps the keyboard."""
+    core, button = play.core, play.window.overlay
+    play.silence()
+    play.game.quest(QUESTS[0][1])           # Read a moment ago, so it stays silent by itself.
+    play.pump(button.isVisible, 5, 'the button')
+    play.rest(.6)
+    left, top, right, bottom = core.quest
+    if screen.WINDOWS:
+        rect = (ctypes.c_long*4)()
+        assert screen.user.GetWindowRect(ctypes.c_void_p(int(button.winId())), ctypes.byref(rect))
+        place = tuple(rect)
+    else:
+        place = button.x(), button.y(), button.x()+button.width(), button.y()+button.height()
+    assert left < place[0] and place[2] < left+.1*(right-left) and top < place[1] < place[3] < bottom, (place, core.quest)
+    game = screen.game()
+    assert game, 'The button took the game from the front'
+
+    def click():
+        if screen.WINDOWS:
+            screen.user.SetCursorPos((place[0]+place[2])//2, (place[1]+place[3])//2)
+            play.rest(.15)
+            screen.user.mouse_event(2, 0, 0, 0, 0)
+            screen.user.mouse_event(4, 0, 0, 0, 0)
+        else:
+            button.press()
+    click()
+    play.pump(lambda: core.current, 15, 'speech after the button')
+    assert core.current.text[:30] == QUESTS[0][1][:30], core.current
+    play.rest(.4)
+    click()
+    play.pump(lambda: not core.current and not core.narrator.busy, 5, 'quiet after the button')
+    assert screen.game() == game, 'The button took the game from the front'
+    play.game.clear()
+    play.pump(lambda: not button.isVisible(), 5, 'the button to leave')
+    print('Button on the quest window passed')
+
+
 def check():
     for leftover in ('audio', 'settings.json', 'planned.json', 'learning'):
         path = ROOT/leftover
@@ -306,6 +344,7 @@ def check():
         assert max(gaps) < 2
         play.game.clear()
         play.rest(.8)
+    press_button(play)
     # Lines of a real quest, one after the other, as in play.
     play.game.npc = ''
     for seed in (5, 6):

@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 
+import access
 import controls
 import direction
 import ensemble
@@ -31,7 +32,7 @@ from watcher import Watcher
 
 DEFAULTS = dict(volume=85, speed=1., intensity=85, quality='Automatic', policy='switch', listen=True,
                 learning=True, tray=True, use_region=False, lore=True, narrator=26, prepare=True,
-                wait=0., ask=False, button=True)
+                wait=0., ask=False, button=True, admin=False)
 REST = 1800     # Seconds without the game after which the GPU voice is unloaded.
 GREETING = 'Well met, traveller. The road is long, but you need not walk it in silence.'
 
@@ -104,6 +105,7 @@ class Companion:
         self.quest = None                   # Where a quest window stands on screen.
         self.step = None                    # (text, fraction) while something is being prepared
         self.problem = ''
+        self.locked = False                 # Windows denies us our own files.
         self.silent = ''                    # Why no sound comes out, in the words of Windows.
         self.stage = ''                     # How far the last line has come: read, made or played.
         self.testing = ''                   # The sound test: running, passed or failed.
@@ -119,7 +121,7 @@ class Companion:
 
     # ---- starting up -------------------------------------------------------
     def start(self, audio=True):
-        for left in self.root.glob('unfinished-*'):     # From a start that was cut short.
+        for left in [*self.root.glob('unfinished-*'), *self.engine.cache.glob('unfinished-*')]:     # From a start that was cut short.
             shutil.rmtree(left, ignore_errors=True)
         if audio:
             self.player.start()
@@ -128,6 +130,16 @@ class Companion:
         if self.prefs['listen']:
             self.listen(True)
         self.retry()
+
+    def unlock(self):
+        """Get access to our own files back, then carry on."""
+        def work():
+            if access.repair(self.root):
+                self.retry()
+            else:
+                self.tell('note', 'The files are still closed. If another copy of this app is open, quit it from its tray '
+                                  'icon. Otherwise restart Windows and try again.')
+        threading.Thread(target=work, name='repair', daemon=True).start()
 
     def retry(self):
         threading.Thread(target=self.prepare, name='setup', daemon=True).start()
@@ -145,7 +157,7 @@ class Companion:
                 self.preparing.release()
 
     def prepare_all(self):
-        self.problem = ''
+        self.problem, self.locked = '', False
         self.progress('Starting')
         try:
             if not voice.installed(self.root):
@@ -176,6 +188,7 @@ class Companion:
                 self.dialogue(*early)
         except Exception as exc:
             self.step = None
+            self.locked = access.denied(exc)
             self.problem = self.explain(exc)
             self.tell('state')
             return
@@ -194,6 +207,9 @@ class Companion:
     @staticmethod
     def explain(exc):
         text = str(exc)
+        if access.denied(exc):
+            return ('Windows does not let this app read its own voices. That happens when it was once started as '
+                    'administrator. Repairing it takes one confirmation by Windows.')
         if isinstance(exc, OSError) and ('urlopen' in text or 'timed out' in text or 'getaddrinfo' in text):
             return 'The download needs an internet connection. Check it, then try again.'
         if getattr(exc, 'errno', None) == 28:
@@ -682,6 +698,7 @@ class Companion:
                  'last line': self.stage or 'none', 'sound': self.silent or 'no complaint', 'sound test': self.testing or 'not run',
                  'sound outputs': ask(live_audio.devices), 'chosen output': self.prefs.get('studio_device') or 'Windows default',
                  'add-on': ask(screen.addon), 'quest library': self.library.ready, 'expressive voice': self.studio_state(),
+                 'closed files': ask(lambda: [p.name for p in access.locked(self.root)]),
                  'processor threads': os.cpu_count(), 'free memory': f'{voice.free_memory()/1e9:.1f} GB', **ask(screen.facts)}
         return '\n'.join(f'{k}: {v}' for k, v in facts.items())
 

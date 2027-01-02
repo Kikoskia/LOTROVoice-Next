@@ -10,6 +10,7 @@ import traceback
 # crashes when that copy is already loaded.
 import PySide6.QtCore  # noqa: F401
 
+import access
 import core
 import screen
 from hotkeys import Hotkeys
@@ -93,9 +94,12 @@ def main():
     app = application(sys.argv)
     if already_running():
         return 0
+    if screen.WINDOWS and access.wanted(core.data_folder()) and not access.administrator() and access.restart():
+        return 0        # The copy with more rights takes over.
     from PySide6.QtNetwork import QLocalServer
     QLocalServer.removeServer(IDENTITY)
     server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.WorldAccessOption)    # So that a normal start finds it, too.
     server.listen(IDENTITY)
     def begin(companion):
         record(companion.root)

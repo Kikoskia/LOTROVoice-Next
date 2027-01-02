@@ -15,6 +15,7 @@ import urllib.request
 import wave
 
 from ensemble import NAMES, PAIRS, HOUSE
+from health import workspace
 
 PACK = 'kokoro-multi-lang-v1_0'
 URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/' + PACK + '.tar.bz2'
@@ -161,8 +162,7 @@ def install(root, report=lambda text, fraction=None: None):
     if digest != DIGEST:
         archive.unlink()
         raise ValueError('Model checksum mismatch. Check for a newer release.')
-    with tempfile.TemporaryDirectory(dir=root, prefix='unfinished-', ignore_cleanup_errors=True) as d:
-        tmp = Path(d)
+    with workspace(root) as tmp:
         with tarfile.open(archive) as tar:
             for m in tar:
                 if m.isfile() and m.name.startswith(PACK + '/'):
@@ -170,7 +170,7 @@ def install(root, report=lambda text, fraction=None: None):
         if not installed(tmp):
             raise RuntimeError('Incomplete speech model')
         if (root / PACK).exists():
-            (root / PACK).rename(Path(tempfile.mkdtemp(dir=root, prefix='damaged-model-')) / PACK)
+            (root / PACK).rename(root / f'damaged-model-{round(time())}')
         (tmp / PACK).rename(root / PACK)
     archive.unlink(missing_ok=True)
 
@@ -354,6 +354,9 @@ class Engine:
         def path(name):
             return str(folder / name)
         wanted = [sid]+self.wanted if sid >= BASE else self.wanted
+        for name in REQUIRED:       # The library ends the whole program when it may not read one of these.
+            with (folder/name).open('rb'):
+                pass
         blends = choose_blends(wanted, table_rows(folder)-BASE)
         self.tts = None
         model = so.OfflineTtsKokoroModelConfig(

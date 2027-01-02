@@ -99,6 +99,7 @@ def read_settings(path):
         "wait",
         "ask",
         "button",
+        "admin",
     ):
         if key not in data:
             continue
@@ -107,7 +108,7 @@ def read_settings(path):
             good = number(value) and (
                 0.75 <= value <= 1.3 if key == "speed" else 0 <= value <= 100
             )
-        elif key in ("listen", "learning", "tray", "use_region", "lore", "prepare", "ask", "button"):
+        elif key in ("listen", "learning", "tray", "use_region", "lore", "prepare", "ask", "button", "admin"):
             good = isinstance(value, bool)
         elif key == "wait":
             good = number(value) and 0 <= value <= 10

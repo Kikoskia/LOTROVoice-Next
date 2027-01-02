@@ -10,12 +10,13 @@ import hashlib
 from pathlib import Path
 import re
 import sqlite3
-import tempfile
 import threading
 from typing import NamedTuple
 import unicodedata
 import urllib.request
 import xml.etree.ElementTree as ET
+
+from health import workspace
 
 SOURCE = 'https://raw.githubusercontent.com/LotroCompanion/lotro-data/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore/'
 FILES = [('quests.xml', 35055123, 'd546c429c2cea2483053a824d2d07ca5f798a5abe060bab758310358235a3b81'),
@@ -170,7 +171,7 @@ def install(folder, notify=lambda text, fraction=None: None, local=None):
     """Download, check and build the library. An older one is removed afterwards."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=folder, prefix='unfinished-', ignore_cleanup_errors=True) as tmp:
+    with workspace(folder) as tmp:
         total, done, files = sum(size for _, size, _ in FILES), 0, []
         for i, entry in enumerate(FILES):
             def report(fraction, done=done, size=entry[1]):

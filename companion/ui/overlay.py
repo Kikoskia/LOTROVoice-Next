@@ -6,7 +6,7 @@ keyboard away from the game, sends nothing to it and is left out of screenshots.
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from ui import theme
@@ -57,7 +57,7 @@ class Overlay(QWidget):
         x, y = left+round(.012*width), top+round(.026*width)
         ratio = self.devicePixelRatioF() or 1.
         self.setFixedSize(round(size/ratio), round(size/ratio))
-        if user:
+        if user and QGuiApplication.platformName() == 'windows':
             if not self.isVisible():
                 float_above(int(self.winId()), x, y)    # First the style, so that even appearing takes no focus.
                 self.show()

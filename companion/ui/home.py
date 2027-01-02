@@ -84,9 +84,10 @@ class Home(QWidget):
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.again = button('Try again', host.retry, 'primary')
+        self.unlock = button('Repair access', self.core.unlock, 'primary')
         self.language = button('Open Windows settings', self.open_language, 'primary')
         self.outputs = button('Open Windows sound settings', self.open_sound, 'primary')
-        self.setup = card(self.step, self.bar, row(self.again, self.language, self.outputs, None), gap=12)
+        self.setup = card(self.step, self.bar, row(self.unlock, self.again, self.language, self.outputs, None), gap=12)
 
         self.offer = card(row(
             column(label('A more expressive voice is available', 'head'),
@@ -135,7 +136,8 @@ class Home(QWidget):
         self.outputs.setVisible(bool(silent))
         self.setup.setVisible(bool(step or self.core.problem or reader or silent))
         self.language.setVisible(reader)
-        self.again.setVisible(bool(self.core.problem))
+        self.again.setVisible(bool(self.core.problem) and not self.core.locked)
+        self.unlock.setVisible(bool(self.core.problem) and self.core.locked)
         self.bar.setVisible(bool(step))
         if step:
             text, fraction = step
