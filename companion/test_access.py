@@ -119,14 +119,17 @@ class Access(unittest.TestCase):
             (Path(folder)/'voices').rename(voices)
         given_to_administrators(voices)
         with ordinary():
-            self.assertEqual(access.locked(self.root), [voices], rights(voices))
+            found = access.locked(self.root)
             with self.assertRaises(PermissionError) as caught:
                 (voices/'words').is_file()
+        self.assertEqual(found, [voices], rights(voices))
         print('A normal start gets:', str(caught.exception).split(':')[0])
         self.assertEqual(access.entry(self.root, caught.exception), voices)
         self.assertTrue(access.repair(self.root, voices))       # Here nothing looks closed, it has to be named.
         with ordinary():
-            self.assertEqual(access.locked(self.root), [], rights(voices))
+            found = access.locked(self.root)
+        self.assertEqual(found, [], rights(voices))
+        with ordinary():
             self.assertEqual((voices/'deep'/'model').read_text(), 'x')
 
 

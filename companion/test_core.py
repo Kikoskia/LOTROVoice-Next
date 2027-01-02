@@ -383,11 +383,12 @@ class Moment(Base):
     def start(self, **prefs):
         app = self.app(**prefs)
         app.start()
-        self.assertTrue(wait(lambda: app.voices_ready))
+        self.assertTrue(wait(lambda: app.voices_ready and app.watcher.state == 'watching'))   # It starts from scratch.
         return app
 
-    def quest(self, app, text='The gate is open. Come inside.'):
-        app.watcher.framed = False
+    def quest(self, app, text='The gate is open. Come inside.', closed=False):
+        """closed: the watcher sees an empty screen, so a window it has read would be gone."""
+        app.watcher.framed = closed
         app.event('dialogue', (text, 'Mirabel', False, time.monotonic(), 0))
 
     def test_waiting_leaves_time_for_a_greeting(self):
@@ -401,8 +402,7 @@ class Moment(Base):
 
     def test_a_quest_closed_while_waiting_is_left_alone(self):
         app = self.start(wait=.3)
-        self.quest(app)
-        app.watcher.framed = True       # The watcher sees an empty screen, so its window has gone.
+        self.quest(app, closed=True)
         time.sleep(.5)
         self.assertFalse(app.history)
         self.quest(app, 'Another quest that is stopped.')
