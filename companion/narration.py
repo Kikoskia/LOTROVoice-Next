@@ -22,6 +22,7 @@ from player import Clip
 from voice import read_pcm
 
 AHEAD = 8       # Seconds of finished speech to keep in hand. A new quest must not wait for the end of an old one.
+TRIES = 3       # Pieces in a row that cannot be spoken. Then it is the voice that fails, and not the text.
 ids = count(1)
 
 
@@ -38,6 +39,8 @@ class Request:
     role: dict = None
     on_play: object = None
     sample: bool = False    # Played from the app to hear a voice, not read from the game.
+    line: int = 0           # Its place in the quest library, when that is certain.
+    epoch: int = None       # Which one it was given in, see Narrator.epoch.
     id: int = field(default_factory=lambda: next(ids))
 
     @property
@@ -87,7 +90,7 @@ class Telling:
         with narrator.wake:         # A stop that arrives now must not be followed by sound.
             if self.cancelled():
                 return
-            narrator.player.add(Clip(source, pause, self.epoch, started))
+            narrator.player.add(Clip(source, pause, request, started))
         if first:
             narrator.tell('made', request)
 
@@ -115,6 +118,14 @@ class Narrator:
     def busy(self):
         return bool(self.jobs) or self.working is not None or self.player.busy
 
+    @property
+    def promised(self):
+        """What is being said or comes later, without anything that had to make way."""
+        with self.wake, self.player.wake:
+            clips = [c for c in (self.player.current, *self.player.clips) if c]
+            told = [*(c.token for c in clips), self.working, *(job.request for job in self.jobs)]
+            return list({r.id: r for r in told if r and r.epoch == self.epoch}.values())
+
     def say(self, request, policy='switch'):
         """policy: 'now' interrupts with a fade, 'switch' fades out between two words first,
         'queue' waits for everything already promised."""
@@ -128,6 +139,7 @@ class Narrator:
                     self.player.finish_line()
             self.hints.clear()
             waiting = policy == 'queue' and (self.jobs or self.working)
+            request.epoch = self.epoch
             telling = Telling(self, self.epoch, request)
             if not waiting:
                 self.hand_over(telling)
@@ -217,8 +229,8 @@ class Narrator:
 
     def words(self, line, request):
         """What the engine is asked for, which is also how it remembers the result."""
-        return (speakable(pronounce(line.text, self.rules)), request.sid, line.tempo, line.level, 0,
-                round(line.pitch+request.pitch, 2))
+        pitch = max(-6., min(6., line.pitch+request.pitch))     # As far as the voice goes.
+        return speakable(pronounce(line.text, self.rules)), request.sid, line.tempo, line.level, 0, round(pitch, 2)
 
     def render(self, line, request):
         return self.engine.speech(*self.words(line, request))
@@ -257,8 +269,10 @@ class Narrator:
                 elif hint and hint.role:
                     self.work_ahead(hint, self.engine)
                 elif hint:
-                    for line in islice(self.plan(hint), 1):
-                        self.render(line, hint)
+                    for line in islice(self.plan(hint), TRIES):
+                        with suppress(ValueError):      # This piece will be left out, so the next one is the opening.
+                            self.render(line, hint)
+                            break
                 elif chore:
                     chore()
                 elif guess:
@@ -360,7 +374,7 @@ class Narrator:
                     except (RuntimeError, TimeoutError):
                         pass
             return
-        seconds = 0
+        seconds = bad = 0
         for line in self.plan(request):
             if engine is not self.engine:
                 self.step_aside()
@@ -369,21 +383,36 @@ class Narrator:
                 return
             if near and needed():
                 return self.stock.back()
-            seconds += len(engine.speech(*words, hold=not near))/48000
+            try:
+                seconds += len(engine.speech(*words, hold=not near))/48000
+            except Exception:       # It will be left out.
+                bad += 1
+                if bad == TRIES:
+                    return
             if seconds > 2.2:
                 return
 
     def perform(self, telling):
         if telling.beats:
             telling.restart(self.act(telling))
+        bad, fault = 0, None
         while telling.line and not telling.cancelled():
             if self.player.ahead > AHEAD:
                 time.sleep(.05)
                 continue
             line = telling.line
-            pcm = self.render(line, telling.request)
-            telling.publish(pcm, line.text, line.pause)
+            try:
+                pcm = self.render(line, telling.request)
+            except Exception as exc:    # It costs only this piece, unless the voice itself has failed.
+                bad, fault = bad+1, exc
+                if bad == TRIES or not self.engine.ready():
+                    raise
+            else:
+                bad = 0
+                telling.publish(pcm, line.text, line.pause)
             telling.advance()
+        if fault and telling.first:     # Nothing of it could be spoken.
+            raise fault
 
     def beats(self, request):
         """The jobs for the GPU voice, each with its words as written."""

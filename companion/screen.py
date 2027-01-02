@@ -190,6 +190,15 @@ def grey(view):
     return np.asarray(image.convert('L'))
 
 
+def smaller(page, width=1600):
+    """A grey picture of the whole window, small enough to be kept for a while."""
+    import numpy as np
+    from PIL import Image
+    if page.shape[1] <= width:
+        return page
+    return np.asarray(Image.fromarray(page).resize((width, round(page.shape[0]*width/page.shape[1])), Image.Resampling.BILINEAR))
+
+
 def contrast(view):
     """Any text on any plain background, as dark letters on white at a good size."""
     import numpy as np

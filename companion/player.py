@@ -346,7 +346,8 @@ class Player:
                     if waiting and now-since > FORGET:      # Nobody wants to hear this minutes later.
                         self.clips.clear()
                         self.unheard.clear()
-                        self.current, self.begun, block = None, None, None
+                        self._discard()
+                        self.begun = block = None
                         since, was_busy = None, False
                         self.call(self.notify, 'silent')
                     if not self.busy and self.begun is None:

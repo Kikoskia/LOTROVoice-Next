@@ -204,6 +204,30 @@ class Panels(unittest.TestCase):
             self.assertIsNotNone(found, zoom)
             self.assertEqual(found.count, 2)
 
+    def test_names_shining_through_the_window_are_not_read(self):
+        """The window is a little transparent. Near a bulletin board its name and others stand faintly behind the quest."""
+        import numpy as np
+        import stage
+        from PIL import ImageDraw
+        text = 'Wanted: Beautiful Sword Sheaths. The dwarves of the mining expedition have requested a collection of them.'
+        clean = stage.scenery((1600, 1100), 'plain')
+        stage.quest(clean, text, (60, 50), 1.3, size=26)
+        view = stage.pixels(clean)
+        left, top, right, bottom = quest_panel.locate(view).body
+        alone = quest_panel.prepare(view[top:bottom, left:right])
+        for strength in (40, 80, 110):
+            pages = []
+            for step in (0, 9, 21):
+                ghost = Image.new('RGB', clean.size)
+                draw = ImageDraw.Draw(ghost)
+                for i, name in enumerate(('Tasks Bulletin Board', 'Task Collection Box 0/33', 'Iron Garrison Guard')):
+                    draw.text((left+90+step, top+190+120*i), name, font=stage.face(27), fill=(strength,)*3)
+                shown = np.clip(np.asarray(clean).astype(int)+np.asarray(ghost), 0, 255).astype(np.uint8)
+                pages.append(quest_panel.prepare(stage.pixels(Image.fromarray(shown))[top:bottom, left:right]))
+            for page in pages:
+                self.assertTrue(page.same(alone), strength)
+                self.assertEqual(page.pixels.shape, alone.pixels.shape)     # Nothing is left of them below the text.
+
     def test_pages_tell_cover_from_change(self):
         import stage
         def page(text,cover=None,**options):

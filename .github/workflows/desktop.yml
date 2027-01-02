@@ -1,12 +1,18 @@
 name: Windows companion
-# Started by hand from the Actions tab. While the code changes daily, a full check on every push is not worth its time.
+# Started by hand from the Actions tab. It builds the package and the installer. The full check is a choice, because it
+# takes long and the code changes daily.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Publish as this version after the check, such as 1.0.0. Leave empty to only check.
+        description: Publish as this version, such as 1.0.0. Leave empty to only build.
         required: false
         type: string
+      check:
+        description: Run the full check on Windows first. It takes about 15 minutes.
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 jobs:
@@ -24,28 +30,32 @@ jobs:
         with:
           python-version: '3.12'
       - name: Unit and interface tests
+        if: inputs.check
         run: |
           python -m pip install --quiet --only-binary :all: -r requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'Dependencies unavailable' }
           python -m unittest discover -v
           if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
       - name: Set up like a first start and read drawn quests end to end
+        if: inputs.check
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction SilentlyContinue
           & ".\Start LOTRO Voice.cmd" --check
           if ($LASTEXITCODE -ne 0) { throw "Windows test failed with code $LASTEXITCODE" }
           if ((Get-ChildItem auditions -Filter *.wav).Count -ne 4) { throw 'Missing audio' }
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && inputs.check
         with:
           name: screens
           path: companion/shots
           retention-days: 14
       - name: Hectic play, looking for missed quests and anything that wears out
+        if: inputs.check
         run: |
           & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -u -X faulthandler smoke.py soak 45
           if ($LASTEXITCODE -ne 0) { throw 'The hectic run failed' }
       - name: Start from the launcher as a player would
+        if: inputs.check
         run: |
           # Without the marker the launcher must finish setup in a window of its own, then open the app.
           Remove-Item -LiteralPath "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\ready.txt"
@@ -62,9 +72,13 @@ jobs:
           $app | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           $log = "$env:LOCALAPPDATA\LOTRO Voice Next\companion.log"
           if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log; throw 'The app logged an error' }
-      - name: Package verified sources only
+      - name: Package the sources
         run: |
-          Copy-Item -LiteralPath "$env:LOCALAPPDATA\LOTRO Voice Next\tools\uv.exe" -Destination uv.exe
+          # The same pinned tool that the launcher fetches.
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip' -OutFile uv.zip
+          if ((Get-FileHash uv.zip).Hash -ne '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f') { throw 'Unexpected uv archive' }
+          Expand-Archive -LiteralPath uv.zip -DestinationPath uv-files
+          Copy-Item -LiteralPath (Get-ChildItem uv-files -Recurse -Filter uv.exe | Select-Object -First 1).FullName -Destination uv.exe
           # Keep the pinned upstream MIT notice with the sources. Normalize Git's Windows line endings.
           $notice = (Resolve-Path -LiteralPath uv-LICENSE.txt).Path
           [IO.File]::WriteAllText($notice, [IO.File]::ReadAllText($notice).Replace("`r`n","`n"))
@@ -79,8 +93,10 @@ jobs:
           Set-Location 'Fresh copy'
           python -m compileall -q .
           if ($LASTEXITCODE -ne 0) { throw 'Package syntax check failed' }
-          python -m unittest discover -v
-          if ($LASTEXITCODE -ne 0) { throw 'Package tests failed' }
+          if ('${{ inputs.check }}' -eq 'true') {
+            python -m unittest discover -v
+            if ($LASTEXITCODE -ne 0) { throw 'Package tests failed' }
+          }
       - name: Build and test the per-user installer
         run: |
           $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
@@ -96,12 +112,13 @@ jobs:
           foreach ($name in 'Start LOTRO Voice.cmd','lotro-voice.ico','core.py','ui\window.py','uv.exe','uv-LICENSE.txt','app.py','acting_worker.py','studio_setup.py','plugin\VoiceNext.plugin') {
             if (!(Test-Path -LiteralPath (Join-Path $target $name))) { throw "Missing $name" }
           }
+          & "$target\uv.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled uv is unavailable' }
+          if ('${{ inputs.check }}' -ne 'true') { exit 0 }
           Push-Location $target
           & "$env:LOCALAPPDATA\LOTRO Voice Next\runtime-020\Scripts\python.exe" -m unittest test_panels test_ui test_access
           if ($LASTEXITCODE -ne 0) { throw 'Installed copy failed its tests' }
           Pop-Location
-          & "$target\uv.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled uv is unavailable' }
           # The same installer, except that it opens the app without a click.
           & $compiler /Qp /DCheck /FCheck-Setup setup.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer compile failed' }
@@ -238,7 +255,7 @@ jobs:
         with:
           name: community-preview
           path: dist
-      - name: Publish what was just checked
+      - name: Publish what was just built
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

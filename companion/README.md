@@ -88,11 +88,12 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
 - **Expressive pauses between phrases.** The game leaves the graphics card too little time. Limit the frame rate in the game, lower its settings or switch Expressive off. As administrator the voice goes before the game.
 - **Expressive does not install.** Close the game and other programs that use the graphics card, update the driver and try again. Details are in `Studio-setup.log` in the data folder.
+- **A quest stays silent or stops early.** Press **Settings → Save details** right after it happened. This makes a zip file in `reports` in the data folder, with pictures of the game and the text of the last few quests. Look through it and send it along with your question.
 - **Anything else.** The data folder (Settings → Open data folder) has `companion.log` and `crash.log` with errors of the program itself. They contain no dialogue. **Settings → Copy report** collects what the app can see of the game and your sound devices, to send along with a question.
 
 ## Privacy and removal
 
-No dialogue, screenshot or name is sent anywhere. The app connects to the internet only for the downloads named above. Your data folder, `%LOCALAPPDATA%\LOTRO Voice Next`, holds the settings with the names of characters you met and the numbers of the last eight quests, the voices chosen for people nearby, spoken audio up to 1 GB, window outlines in `learning/`, and the downloads. The list of earlier lines exists only while the app is open.
+No dialogue, screenshot or name is sent anywhere. The app connects to the internet only for the downloads named above. Your data folder, `%LOCALAPPDATA%\LOTRO Voice Next`, holds the settings with the names of characters you met and the numbers of the last eight quests, the voices chosen for people nearby, spoken audio up to 1 GB, window outlines in `learning/`, the files you made with **Save details** in `reports/`, and the downloads. The list of earlier lines and the last eight readings exist only while the app is open.
 
 To remove the app use Windows Installed apps or delete the extracted folder, then delete the data folder. If you installed the add-on, remove `VoiceNext` from the LOTRO plugins folder in Documents.
 
@@ -113,7 +114,7 @@ To remove the app use Windows Installed apps or delete the extracted folder, the
 
 Run `python -m unittest discover -v` in this folder. With the dependencies installed this also drives the interface without a screen. `Start LOTRO Voice.cmd --check` sets up a clean runtime, starts the real app next to a stand-in for the game with a moving world and drawn quest windows, and reports the time from a window appearing to the first spoken word. It saves pictures of the interface in `shots`. `python smoke.py soak 120` plays hectically for two minutes and watches for missed quests and anything that wears out. `gallery.py`, `sampler.py` and `intelligibility.py` build and check the public voice samples. `studio_benchmark.py` and `live_benchmark.py` need an NVIDIA card.
 
-The Windows check in GitHub's Actions tab starts by hand. With a version number it also publishes what it has checked.
+The workflow in GitHub's Actions tab starts by hand and builds the package and the installer. With a version number it publishes them, and with **check** it runs everything on Windows first.
 
 Automated checks cannot judge a performance or your game. Reports about real play are the most useful contribution. Please use invented dialogue in them, and leave out private chat, logs and quest recordings.
 

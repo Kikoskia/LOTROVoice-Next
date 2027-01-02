@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+import zipfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 HAVE = importlib.util.find_spec('PySide6') is not None
@@ -118,6 +119,19 @@ class Interface(unittest.TestCase):
         self.assertEqual(settings.copy.text(), 'Copied')
         self.pump(3, lambda: settings.copy.text() == 'Copy report')
         self.assertEqual(settings.copy.text(), 'Copy report')
+        with patch('ui.settings.QDesktopServices.openUrl') as opened:
+            settings.details.click()
+        folder = self.core.root/'reports'
+        self.assertEqual(pathlib.Path(opened.call_args.args[0].toLocalFile()), folder)
+        with zipfile.ZipFile(*folder.iterdir()) as pack:
+            self.assertIn('button on the quest: ', pack.read('report.txt').decode())
+        self.assertEqual(settings.details.text(), 'Saved')
+        self.pump(3, lambda: settings.details.text() == 'Save details')
+        self.assertEqual(settings.details.text(), 'Save details')
+        with patch.object(self.core, 'save_report', side_effect=OSError('disk full')):
+            settings.details.click()
+        self.assertIn('disk full', self.window.note.text())
+        self.assertEqual(settings.details.text(), 'Save details')
         from PySide6.QtWidgets import QLabel
         self.assertIn(f'Version {self.window.version}', [item.text() for item in self.window.findChildren(QLabel)])
 

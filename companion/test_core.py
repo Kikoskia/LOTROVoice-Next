@@ -1,14 +1,17 @@
 """The whole companion with a pretend game, a pretend voice and no Windows calls."""
 import json
 from pathlib import Path
+import random
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import patch
+import zipfile
 
 try:
     import numpy
+    from PIL import Image
 except ImportError:
     numpy = None
 import core
@@ -455,6 +458,13 @@ class Moment(Base):
         time.sleep(.5)
         self.assertFalse(app.history)
 
+    def test_a_quest_hidden_for_a_moment_is_still_read(self):
+        app = self.start(wait=.2)
+        self.quest(app, closed=True)            # Something lies over it just when the time has come.
+        time.sleep(.3)
+        app.watcher.framed = False
+        self.assertTrue(wait(lambda: self.count('line')))
+
     def test_reading_only_when_asked(self):
         app = self.start(ask=True)
         self.quest(app)
@@ -471,6 +481,137 @@ class Moment(Base):
         self.quest(app, 'A quest that is closed unread.')
         app.event('quest', None)
         self.assertFalse(app.pending)
+
+
+class Leafing(Base):
+    """Going through the quests of a bulletin board faster than they can be read."""
+    FIRST = 'The old mill is quiet today. Nobody has seen the miller. Bring him this letter.'
+    SECOND = 'Wolves came down from the hills. They took nine of our sheep. Drive them off.'
+
+    def start(self, **prefs):
+        app = self.app(**prefs)
+        self.window = None
+        app.start()
+        app.listening = True
+        self.assertTrue(wait(lambda: app.voices_ready))
+        return app
+
+    def quest(self, app, text, name='', line=0):
+        app.event('dialogue', (text, name, False, time.monotonic(), line))
+
+    def spoken(self):
+        """What was heard, piece after piece."""
+        return [e[1][0].text[slice(*e[1][1])] for e in self.events if e[0] == 'line']
+
+    def quiet(self, app):
+        self.assertTrue(wait(lambda: not app.narrator.busy and not app.pending, 9))
+
+    def test_going_back_to_a_quest_reads_it_again(self):
+        """The one before is still making way, or its voice is still being made. That is not the same as being read."""
+        for loud in (False, True):
+            for policy in ('switch', 'queue'):
+                with self.subTest(policy=policy, loud=loud):
+                    self.events.clear()
+                    app = self.start(policy=policy)
+                    (self.voice.hold.set if loud else self.voice.hold.clear)()
+                    self.quest(app, self.FIRST)
+                    self.assertTrue(wait(lambda: app.current if loud else app.narrator.working))
+                    self.voice.hold.clear()
+                    self.quest(app, self.SECOND)
+                    self.quest(app, self.FIRST)
+                    self.voice.hold.set()
+                    self.quiet(app)
+                    rest = ' '.join(self.spoken())
+                    self.assertIn(self.FIRST, rest)
+                    self.assertEqual(rest.endswith(self.FIRST), policy == 'switch')
+                    app.close()
+
+    def test_a_quest_that_was_read_is_read_again_behind_another(self):
+        app = self.start(policy='queue')
+        self.quest(app, self.FIRST)
+        self.assertTrue(wait(lambda: len(self.spoken()) == 3 and not app.narrator.busy))
+        self.assertTrue(app.current)            # It was over this very moment.
+        self.quest(app, self.SECOND)
+        self.quest(app, self.FIRST)
+        self.quiet(app)
+        self.assertEqual(' '.join(self.spoken()), ' '.join((self.FIRST, self.SECOND, self.FIRST)))
+
+    def test_going_back_forgets_the_quest_that_was_waiting(self):
+        for prefs in (dict(wait=.3), dict(ask=True)):
+            with self.subTest(**prefs):
+                self.events.clear()
+                app = self.start(**prefs)
+                long = ' '.join([self.FIRST]*6)
+                self.quest(app, long)
+                app.let_go()
+                self.assertTrue(wait(lambda: app.current))
+                self.quest(app, self.SECOND)
+                self.quest(app, long)           # It is still being read, and that goes on.
+                self.assertFalse(app.pending)
+                self.quiet(app)
+                self.assertEqual(' '.join(self.spoken()), long)
+                app.close()
+
+    def test_scrolling_on_does_not_cut_off_what_is_being_read(self):
+        for line in (7, 8):
+            with self.subTest(line=line):
+                self.events.clear()
+                app = self.start()
+                self.quest(app, self.FIRST, line=7)
+                self.assertTrue(wait(lambda: app.current))
+                self.quest(app, self.SECOND, line=line)     # The rest of the same text, or another one.
+                self.quiet(app)
+                said = ' '.join(self.spoken())
+                self.assertTrue(said.endswith(self.SECOND))
+                self.assertEqual(said == self.FIRST+' '+self.SECOND, line == 7)
+                app.close()
+
+    def test_tasks_that_differ_in_one_word_are_both_read(self):
+        first, second = (f'Wanted: {kind} Sword Sheaths from the Eastemnet. Collect them to earn a reward suitable for a collector in Rohan.'
+                         for kind in ('Decorative', 'Ornate'))
+        app = self.start(policy='queue')
+        for text, line in ((first, 7), (second, 8), (second.replace('Ornate', 'Omate'), 0)):
+            self.quest(app, text, 'Tasks Bulletin Board', line)     # The last one is only misread.
+        self.quiet(app)
+        self.assertEqual(' '.join(self.spoken()), first+' '+second)
+
+    def test_a_press_after_stop_reads_again(self):
+        """Even while the engine is still busy with what was stopped."""
+        app = self.start()
+        self.voice.hold.clear()
+        self.quest(app, self.FIRST)
+        self.assertTrue(wait(lambda: app.narrator.working))
+        with patch.object(app.watcher, 'ask') as ask:
+            app.press()
+            ask.assert_not_called()
+            app.press()
+            ask.assert_called_once_with('read')
+        self.voice.hold.set()
+
+    def test_the_last_quest_is_always_heard_to_its_end(self):
+        """Many quick changes at random moments."""
+        luck = random.Random(4)
+        words = 'miller road bridge river lantern wolf letter mountain shadow cave iron axe bread horse gate tower'.split()
+        pool = [' '.join(f'{luck.choice(words).capitalize()} {k} {i} {" ".join(luck.choices(words, k=luck.randint(2, 9)))}.'
+                         for i in range(luck.randint(1, 6))) for k in range(4)]
+        speech = self.voice.speech
+        def slow(text, *args, **options):
+            time.sleep(luck.random()*.006)
+            return speech(text, *args, **options)[:960*12]
+        for policy, prefs in (('switch', {}), ('queue', {}), ('switch', dict(wait=.02))):
+            self.voice.speech = slow
+            app = self.start(policy=policy, **prefs)
+            text = None
+            for _ in range(25):
+                self.events.clear()
+                for _ in range(luck.randint(2, 6)):
+                    text = luck.choice([t for t in pool if t != text])
+                    self.quest(app, text)
+                    time.sleep(luck.choice((0, .005, .03))*luck.random())
+                self.quiet(app)
+                said = ' '.join(self.spoken())
+                self.assertTrue(said.endswith(text) if policy == 'switch' else text in said, (policy, prefs, text, said))
+            app.close()
 
 
 class Reliability(Base):
@@ -540,6 +681,47 @@ class Reliability(Base):
         self.assertIn('last look: ', text)
         for private in ('lantern', 'Tom', 'Reed'):
             self.assertNotIn(private, text)
+
+    def test_the_details_are_saved_in_one_file(self):
+        from watcher import Reading
+        app = self.app()
+        app.watcher.detail = r"Scan failed. [Errno 13] Permission denied: 'C:\\Users\\Samwise Gamgee\\AppData\\voices\\a.bin'"
+        app.problem = 'Cannot open '+str(Path.home()/'somewhere'/'b.bin')
+        now = time.monotonic()
+        app.watcher.recent.extend((
+            Reading(now-9, 'Quest buttons · Dialogue', 'The silver lantem', 'The silver lantern', 'Tom Reed', 12,
+                    (1, 2, 3, 4), (1600, 900), numpy.full((30, 40), 255, numpy.uint8)),
+            Reading(now-4, 'No quest on screen', '', '', '', 0, None, (1600, 900), None)))
+        path = app.save_report('0.0', 'button on the quest: shown')
+        self.assertEqual(path.parent, self.root/'reports')
+        self.assertRegex(path.name, r'^LOTRO Voice \d{4}-\d\d-\d\d \d\d-\d\d\.zip$')
+        with zipfile.ZipFile(path) as pack:
+            self.assertEqual(sorted(pack.namelist()), ['reading-2.png', 'readings.txt', 'report.txt'])
+            report, readings = (pack.read(name).decode() for name in ('report.txt', 'readings.txt'))
+            with Image.open(pack.open('reading-2.png')) as picture:
+                self.assertEqual((picture.size, picture.mode), ((40, 30), 'L'))
+        self.assertIn('version: 0.0', report)
+        self.assertTrue(report.endswith('button on the quest: shown'))
+        self.assertIn("denied: 'a.bin'", report)
+        for private in ('Samwise', 'Users', str(Path.home()), str(self.root), 'lantern', 'Reed'):
+            self.assertNotIn(private, report)
+        newest, oldest = readings.split('\n\n')
+        self.assertIn('reading 1, 4 s ago\ndecision: No quest on screen', newest)
+        self.assertIn('quest window: not found', newest)
+        for part in ('9 s ago', 'quest window: 1, 2, 3, 4', '1600 x 900', 'reading-2.png', 'library: 12', 'speaker: Tom Reed',
+                     'read: The silver lantem', 'to be spoken: The silver lantern'):
+            self.assertIn(part, oldest)
+
+    def test_only_the_newest_details_are_kept(self):
+        app = self.app()
+        folder = self.root/'reports'
+        folder.mkdir()
+        for day in range(1, 8):
+            (folder/f'LOTRO Voice 2020-01-0{day} 10-00.zip').write_bytes(b'')
+        (folder/'mine.zip').write_bytes(b'')
+        path = app.save_report('0.0')
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         [*(f'LOTRO Voice 2020-01-0{day} 10-00.zip' for day in range(4, 8)), path.name, 'mine.zip'])
 
     def test_the_device_stays_ready_while_playing(self):
         app = self.app()

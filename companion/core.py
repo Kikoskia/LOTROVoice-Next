@@ -8,10 +8,12 @@ import functools
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import threading
 import time
+import zipfile
 
 import access
 import controls
@@ -34,6 +36,7 @@ DEFAULTS = dict(volume=85, speed=1., intensity=85, quality='Automatic', policy='
                 learning=True, tray=True, use_region=False, lore=True, narrator=26, prepare=True,
                 wait=0., ask=False, button=True, admin=True)
 REST = 1800     # Seconds without the game after which the GPU voice is unloaded.
+FOLDERS = re.compile(r'(?:\b[A-Za-z]:|(?<![\w.\\/]))[\\/]+(?! )(?:[^\\/:*?"<>|\n]+[\\/]+)+')    # Of a path, up to the file name.
 GREETING = 'Well met, traveller. The road is long, but you need not walk it in silence.'
 
 
@@ -313,17 +316,23 @@ class Companion:
             self.narrator.get_help(early=True)
 
     # ---- dialogue ----------------------------------------------------------
-    def repeated(self, text, name=''):
-        """Already being spoken. Slightly different recognition must not restart it."""
-        return self.narrator.busy and any(r and not r.sample and vision.echoes(text, r.text) and not vision.another(name, r.name)
-                                          for r in (self.latest, self.current or self.narrator.working))
+    def repeated(self, text, name='', line=0):
+        """Already being spoken, or about to be. Slightly different recognition must not restart it.
+
+        What makes way for another quest does not count, because whoever goes back to it wants to hear it.
+        The tasks on a board can differ in a single word, but the library tells them apart.
+        """
+        return any(not r.sample and not (line and r.line and line != r.line) and vision.echoes(text, r.text)
+                   and not vision.another(name, r.name) for r in self.narrator.promised)
 
     def dialogue(self, text, name, manual, started, line=0):
         with self.lock:
             if not self.voices_ready:
                 self.early = text, name, manual, started, line      # Open before the voices were.
                 return
-        if not manual and self.repeated(text, name):
+        if not manual and self.repeated(text, name, line):
+            with self.lock:
+                self.pending = None     # Another quest was waiting, but this one is open again.
             if self.player.paused and not self.prefs['ask']:
                 self.hold()     # Opened once more, so it is wanted now.
             return
@@ -333,7 +342,7 @@ class Companion:
                 monitor.counts['played'] += 1
                 monitor.observed_latency.append(round(1000*(time.monotonic()-started)))
         request = self.request(text, name)
-        request.on_play = heard
+        request.on_play, request.line = heard, line
         with self.lock:
             self.pending = None
         if manual or not (self.prefs['ask'] or self.prefs['wait']):
@@ -343,23 +352,31 @@ class Companion:
             self.pending = request, line
         self.narrator.prepare(request)      # It can be made in the meantime.
         if not self.prefs['ask']:
-            timer = threading.Timer(self.prefs['wait'], self.let_go, (request,))
-            timer.daemon = True
-            timer.start()
+            self.remind(request, self.prefs['wait'])
         self.tell('state')
+
+    def remind(self, request, seconds, last=False):
+        timer = threading.Timer(seconds, self.let_go, (request, last))
+        timer.daemon = True
+        timer.start()
 
     def begin(self, request, line, manual=False):
         # Neither something paused earlier nor a sample of a voice may keep a new quest waiting.
         sample = self.latest and self.latest.sample
-        self.speak(request, 'now' if manual or sample or self.player.paused else self.prefs['policy'])
+        # The rest of a long text, after scrolling, comes after its beginning and not instead of it.
+        rest = line and any(r.line == line and vision.shared(request.text, r.text) < .3 for r in self.narrator.promised)
+        self.speak(request, 'now' if manual or sample or self.player.paused else 'queue' if rest else self.prefs['policy'])
         self.foresee(line)
         self.follow(line)
 
-    def let_go(self, request=None):
+    def let_go(self, request=None, last=False):
         """Read the quest that was waiting. From the timer, only if it is still the same one and still open."""
         with self.lock:
             pending = self.pending
             if not pending or request and pending[0] is not request:
+                return False
+            if request and not last and not self.watcher.showing:
+                self.remind(request, .4, True)      # A tooltip may hide it for a moment.
                 return False
             self.pending = None
         if request and not self.watcher.showing:
@@ -372,7 +389,7 @@ class Companion:
         """The button on the quest window: read it, or be quiet."""
         if self.let_go():
             return
-        if self.narrator.busy and not self.player.paused:
+        if self.narrator.promised and not self.player.paused:
             self.stop()
         else:
             self.watcher.ask('read')
@@ -714,6 +731,40 @@ class Companion:
                  'cause': self.cause or 'none', 'closed files': ask(lambda: [p.name for p in access.locked(self.root)]),
                  'processor threads': os.cpu_count(), 'free memory': f'{voice.free_memory()/1e9:.1f} GB', **ask(screen.facts)}
         return '\n'.join(f'{k}: {v}' for k, v in facts.items())
+
+    def save_report(self, version, extra=''):
+        """The report with the last readings and their pictures, as a file the user can send. Returns its path."""
+        from PIL import Image
+        folder = self.root/'reports'
+        folder.mkdir(exist_ok=True)
+        path = folder/time.strftime('LOTRO Voice %Y-%m-%d %H-%M.zip')
+        # Errors may name a file, and the folders around it name the person.
+        facts = FOLDERS.sub('', f'{self.report(version)}\n{extra}'.strip())
+        for name in {os.path.basename(os.path.expanduser('~')), os.environ.get('USERNAME')}:
+            if name:
+                facts = re.sub(rf'(?<!\w){re.escape(name)}(?!\w)', 'user', facts, flags=re.I)
+        now, blocks = time.monotonic(), []
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as pack:
+            pack.writestr('report.txt', facts)
+            for n, r in enumerate(reversed(self.watcher.recent.copy()), 1):
+                picture = 'none'
+                if r.picture is not None:
+                    picture = f'reading-{n}.png'
+                    with pack.open(picture, 'w') as file:
+                        Image.fromarray(r.picture).save(file, 'PNG', compress_level=1)
+                blocks.append('\n'.join((
+                    f'reading {n}, {now-r.at:.0f} s ago', f'decision: {r.what}',
+                    f'quest window: {", ".join(map(str, r.place)) if r.place else "not found"}',
+                    f'game window: {r.size[0]} x {r.size[1]}', f'picture: {picture}',
+                    f'line in the quest library: {r.line or "none"}', f'speaker: {r.npc or "none"}',
+                    f'read: {r.read or "nothing"}', f'to be spoken: {r.text or "nothing"}')))
+            pack.writestr('readings.txt', '\n\n'.join(blocks) or 'Nothing has been read yet.')
+        for old in sorted(folder.glob('LOTRO Voice *.zip'))[:-5]:
+            try:
+                old.unlink()
+            except OSError:
+                pass        # Open in another program. Its turn comes again.
+        return path
 
     def tend(self):
         """Light housekeeping from the interface timer. Everything that can stop is looked after here."""

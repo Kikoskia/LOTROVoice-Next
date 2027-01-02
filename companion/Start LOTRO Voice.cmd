@@ -17,7 +17,7 @@ if /i "%~1"=="--check" goto prepare
 rem Shortcuts start minimised. Setup deserves a visible window.
 if not defined LVN_VISIBLE (
   set "LVN_VISIBLE=1"
-  start "LOTRO Voice Next" cmd /c ""%~f0""
+  start "LOTRO Voice Next" cmd /c call "%~f0"
   exit /b 0
 )
 echo.

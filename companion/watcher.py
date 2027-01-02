@@ -7,6 +7,7 @@ things: a dialogue that looks likely (sighted), a confirmed one (dialogue), and
 its own state for the status line.
 """
 from collections import deque
+from dataclasses import dataclass
 import threading
 import time
 from zlib import crc32
@@ -20,6 +21,21 @@ import vision
 STALL = 12          # Seconds after which a look at the screen counts as stuck.
 AGAIN = 1.5         # Seconds after which a quest window that comes back was opened anew.
 MARGIN = 24         # Pixels around the place where the last quest window was.
+KEPT = 8            # Readings that are remembered for a report.
+
+
+@dataclass(eq=False)
+class Reading:
+    """What was seen at one moment and what came of it. Kept in memory only, unless the user saves it."""
+    at: float
+    what: str           # The decision.
+    read: str           # The words as they were recognised.
+    text: str           # What they mean for the voice, or nothing.
+    npc: str
+    line: int
+    place: tuple        # The quest window inside the game window, or None when none was found.
+    size: tuple         # Of the game window.
+    picture: object     # The pane in colour, or the whole window in grey, or None.
 
 
 class Watcher:
@@ -37,7 +53,7 @@ class Watcher:
         self.window = None
         self.running = False        # LOTRO has a window, though perhaps not in front.
         self.search_next = 0.
-        self.recent = deque(maxlen=6)   # The last decisions, for a report.
+        self.recent = deque(maxlen=KEPT)    # The last readings, for a report.
         self.spot = None            # Where quest windows open and their title bar, as parts of the game window.
         self.asked = deque()
         self.wake = threading.Condition()
@@ -71,6 +87,7 @@ class Watcher:
         self.framed = False             # The last dialogue stood in the usual window, so that closing it is noticed.
         self.shown = None               # Where it stands on screen, as last reported.
         self.missing = 0.               # Since when the game has shown none, while it was in front.
+        self.foot = None                # Where the buttons of the last quest window were, inside the game window.
         self.reopened = False           # It was closed for a moment, so whoever opens it wants to hear it.
         self.opened = False             # It was closed before, so that someone else may be speaking now.
         self.whole = self.reading = 0.  # When the whole window is due for a look, and for reading.
@@ -90,6 +107,9 @@ class Watcher:
             if active and not self.monitor.active and self.memory is not None:
                 self.monitor.start(len(self.memory.items))
             self.wake.notify_all()
+        if not active and self.shown:       # Nobody watches it any more. It is reported anew later.
+            self.shown = None
+            self.notify('quest', None)
 
     def ask(self, kind):
         """kind: 'read' for one immediate pass, or a 'quest' / 'ignore' correction."""
@@ -104,6 +124,7 @@ class Watcher:
             self.start()
 
     def clear(self):
+        self.recent = deque(maxlen=KEPT)
         with self.wake:
             self.monitor.finish()
             for path in (self.path, self.path.with_name('layouts-v1.json'), self.monitor.path):
@@ -209,6 +230,14 @@ class Watcher:
         self.missing = 0. if title else self.missing or now
         self.frame(None, now)
 
+    def footed(self, view, x, y):
+        """The buttons of the last quest window are still there, so its title is only covered."""
+        if not self.foot:
+            return False
+        l, t, r, b = self.foot
+        strip = view[max(0, t-y):max(0, b-y), max(0, l-x):max(0, r-x)]
+        return bool(strip.size and quest_panel.deep_blue(strip).mean() > .25)
+
     def look(self, window, kind):
         """One look: at the place where quests open, or at the whole game window."""
         now = time.monotonic()
@@ -227,7 +256,7 @@ class Watcher:
                 if self.open:
                     self.whole = 0      # Closed or moved? The next look takes in everything.
                 self.glance = None
-                return self.gone_missing(now, False)
+                return self.gone_missing(now, self.footed(view, left, top))
             edge = 2*MARGIN     # Without the world around the window.
             mark = crc32(view[edge:-edge:5, edge:-edge:5].tobytes())
             if mark == self.glance and self.open:
@@ -253,7 +282,7 @@ class Watcher:
             self.panel(window, panel, view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]], kind, now)
             return
         l, t, r, b = spot[4:] if spot else (0, 0, 0, 0)
-        self.gone_missing(now, r > l and quest_panel.capped(view[t:max(t+1, b), l:r]))
+        self.gone_missing(now, r > l and quest_panel.capped(view[t:max(t+1, b), l:r]) or self.footed(view, 0, 0))
         return self.search(window, view, kind, now)
 
     def lookup(self, kind):
@@ -271,6 +300,7 @@ class Watcher:
             self.reopened = True
         self.missing = 0
         self.whole = now+1.
+        self.foot = panel.footer
         l, t, r, b = panel.outer
         self.frame((x+l, y+t, x+r, y+b), now)
         self.spot = [max(0, l-MARGIN)/width, max(0, t-MARGIN)/height,
@@ -288,6 +318,7 @@ class Watcher:
             return
         partly = not kind and page.altered(self.read)
         self.page = page
+        seen = body[:, :, 2::-1].copy()     # As the game shows it, because the next grab overwrites it.
         words = self.mine.reader.words(page.pixels, 1+page.lines//6) if page.pixels is not None else []
         if self.gone(window):
             self.page = None
@@ -297,6 +328,7 @@ class Watcher:
         if partly and self.quest and (not scene or scene.line and scene.line == self.quest.line
                                       or not scene.line and vision.shared(scene.text, self.quest.text) > .4):
             self.detail = 'Something lies over the quest text'
+            self.keep(seen, words, scene, (width, height), panel.outer)
             self.heard.still(now)
             return
 
@@ -304,10 +336,17 @@ class Watcher:
             left, top, right, bottom = panel.body
             return page.same(quest_panel.prepare(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)))
         self.framed = True
-        if self.reopened and scene and scene.text:
+        # Opened once more, or after another quest had its turn. Either way somebody wants to hear it.
+        turned = self.opened and self.quest and scene and scene.text and not vision.echoes(scene.text, self.quest.text)
+        if (self.reopened or turned) and scene and scene.text:
             self.heard.forget(scene.text, now)
-        if self.judge(scene, reason, now, len(words), kind, settled, self.opened):
-            self.read, self.quest, self.opened, self.reopened = page, scene, False, False
+        good = self.decide(scene, reason, now, len(words), kind, settled, self.opened)
+        self.keep(seen, words, scene, (width, height), panel.outer)
+        if good:
+            self.read, self.quest, self.opened = page, scene, False
+            self.reopened = self.reopened and not (scene and scene.text)    # The text may come a moment after the window.
+            if self.detail.endswith('Already read'):
+                self.delay = .2         # The picture changes, but not the words. No need to hurry.
         else:
             self.page = None
             self.delay = 0
@@ -349,25 +388,36 @@ class Watcher:
             again = screen.grey(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)).astype('int16')
             return float((abs(again-page[top:bottom, left:right]) > 40).mean()) < .01
         self.framed = self.framed and not scene
-        if not self.judge(scene, reason, now, len(words), kind, settled, bool(scene and scene.named)):
+        good = self.decide(scene, reason, now, len(words), kind, settled, bool(scene and scene.named))
+        self.keep(page if words else None, words, scene, (width, height))
+        if not good:
             self.last = scene
             self.reading = -1       # Read again at the next look.
         else:
             self.last = None
 
-    def judge(self, scene, reason, started, *rest):
-        """Decide, and remember the last few decisions for a report. They hold no words of the game."""
-        good = self.decide(scene, reason, started, *rest)
+    def keep(self, picture, words, scene, size, place=None):
+        """Remember a reading and the decision about it. Called after the dialogue is on its way."""
+        recent = self.recent    # Clearing puts a new one in its place, from another thread.
         what = ' · '.join(p for p in self.detail.split(' · ') if not p.endswith((' ms', ' words')))
-        if self.recent and self.recent[-1][1] == what:
-            self.recent.pop()
-        self.recent.append((time.monotonic(), what))
-        return good
+        if 'private' in what:       # Chat and the like. That it was there is all a report needs to say.
+            picture, words, scene = None, (), None
+        read = ' '.join(w[0] for w in words)
+        text, npc, line = (scene.text, scene.npc, scene.line) if scene else ('', '', 0)
+        if recent and recent[-1].what == what and (recent[-1].text or recent[-1].read) == (text or read):
+            recent.pop()
+        if not place:
+            # The whole window is read every few seconds. That must not push out the quests.
+            others = [r for r in recent if not r.place]
+            if len(others) >= KEPT//2:
+                recent.remove(others[0])
+            picture = None if picture is None else screen.smaller(picture)
+        recent.append(Reading(time.monotonic(), what, read, text, npc, line, place, size, picture))
 
     def lately(self):
-        """The last decisions, newest first."""
+        """The last decisions, newest first, without any words of the game."""
         now = time.monotonic()
-        return '; '.join(f'{what} ({now-at:.0f} s ago)' for at, what in reversed(self.recent.copy()))
+        return '; '.join(f'{r.what} ({now-r.at:.0f} s ago)' for r in reversed(self.recent.copy()))
 
     def decide(self, scene, reason, started, words, kind, settled, certain):
         """Decide what a reading means. False asks for another look at once.

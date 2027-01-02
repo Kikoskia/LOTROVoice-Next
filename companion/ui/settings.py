@@ -160,11 +160,12 @@ class Settings(QWidget):
         plug = row(column(label('Speaker names from the game'), self.plug_text, gap=2), button('Install', self.plug), gap=24)
         plug.setStretch(0, 1)
 
-        self.copy = button('Copy report', self.copy_report)
-        self.copied = QTimer(self)
-        self.copied.setSingleShot(True)
-        self.copied.setInterval(2000)
-        self.copied.timeout.connect(lambda: self.copy.setText('Copy report'))
+        self.copy, self.details = button('Copy report', self.copy_report), button('Save details', self.save_details)
+        self.copied, self.stored = QTimer(self), QTimer(self)
+        for timer, item in (self.copied, self.copy), (self.stored, self.details):
+            timer.setSingleShot(True)
+            timer.setInterval(2000)
+            timer.timeout.connect(lambda item=item, text=item.text(): item.setText(text))
         body = QWidget()
         body.setLayout(column(
             column(label('Settings', 'title'), label('Changes apply at once.', 'muted'), gap=3),
@@ -185,8 +186,9 @@ class Settings(QWidget):
             section('Reading the game', self.scan(), area, learn, plug),
             section('About', line(f'LOTRO Voice Next {host.version}', 'Free and open source. Nothing you read or hear leaves this computer.',
                                   button('Open data folder', self.folder)),
-                    line('Something does not work?', 'Copies what the app can see of the game and your sound devices, so that you can '
-                         'send it along. It holds no dialogue and no names.', self.copy)),
+                    line('Something does not work?', 'Copy report takes what the app can see of the game and your sound devices, without '
+                         'dialogue and names. Save details makes a file that also holds pictures of the game and the text of the last '
+                         'few quests. It stays on this computer until you send it.', self.wrap(self.copy, self.details))),
             None, gap=24, margins=(32, 28, 32, 28)))
         self.setLayout(column(scroll(body), gap=0))
         self.plugged.connect(self.plug_text.setText)
@@ -288,11 +290,22 @@ class Settings(QWidget):
         self.pace_text.setText(f'{value}%')
         self.core.set('speed', value/100)
 
+    def button_state(self):
+        return 'button on the quest: '+(self.host.overlay.describe() if self.core.prefs['button'] else 'switched off')
+
     def copy_report(self):
-        QApplication.clipboard().setText(self.core.report(self.host.version)+'\nbutton on the quest: '
-                                         + (self.host.overlay.describe() if self.core.prefs['button'] else 'switched off'))
+        QApplication.clipboard().setText(self.core.report(self.host.version)+'\n'+self.button_state())
         self.copy.setText('Copied')
         self.copied.start()
+
+    def save_details(self):
+        try:
+            path = self.core.save_report(self.host.version, self.button_state())
+        except OSError as exc:
+            return self.host.toast('The details could not be saved. '+str(exc))
+        self.folder(path.parent)
+        self.details.setText('Saved')
+        self.stored.start()
 
     def drama(self, value):
         self.depth_text.setText(f'{value}%')
@@ -360,5 +373,5 @@ class Settings(QWidget):
                 self.plugged.emit(str(exc))
         threading.Thread(target=work, daemon=True).start()
 
-    def folder(self):
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.core.root)))
+    def folder(self, path=None):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path or self.core.root)))

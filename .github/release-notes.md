@@ -1,4 +1,4 @@
-Version 0.9.2 repairs the installer, which could not open the app on current versions of Windows, and no longer stays silent after speech was paused.
+Version 0.9.2 reads quests that used to stay silent or stop after the first sentence, above all on bulletin boards, and repairs the installer, which could not open the app on current versions of Windows.
 
 ### Install
 
@@ -9,6 +9,10 @@ The app is not signed, so Windows may ask whether you trust it. Compare the down
 ### Fixed
 
 - "uv trampoline failed to spawn Python child process" when the installer opened the app. The installer passed on a restriction that kept the app from its own Python. Shortcuts were not affected.
+- Quests stayed silent when names from the world shone through the quest window, above all near bulletin boards. Only the quest's own bright letters are read now.
+- Going back to a quest you had just left was silent, or stopped after one sentence, because the app believed it was still being read
+- Quests that differ in a single word, as on boards, were taken for each other
+- A piece of text that cannot be spoken no longer ends the whole quest
 - Wide quest windows were often not recognised at 2560 by 1600 and some other sizes
 - The expressive voice broke up when the game kept the graphics card busy. It now asks Windows for priority, and when that is not enough it pauses between phrases instead of within words.
 - The expressive voice changed between the parts of a quest. There are fewer parts now, and each character starts them all the same way.
@@ -17,12 +21,14 @@ The app is not signed, so Windows may ask whether you trust it. Compare the down
 - A quest that is closed and opened again is read again. Trying several times used to keep it silent.
 - Speech that was paused and forgotten kept later quests silent, and so could a voice sample paused in Characters. A new quest is now always read.
 - A quest was skipped while a sample in Characters was using its words
+- The app could not be set up from a folder with brackets or an ampersand in its name
 - **Copy report** kept saying "Copied"
 - When that Python is missing or out of reach, the app now sets it up again instead of showing an error
 
 ### New
 
-- **Copy report** includes the last few readings, without any of their words, and what became of the button
+- **Copy report** includes the last few decisions, without any words of the game, and what became of the button
+- **Save details** in Settings makes a file with pictures and the text of the last few quests, for when one stays silent. It stays on your computer until you send it.
 - **The version** stands at the bottom left of the window
 - **The installer notices when the app is still open**, so that the old version does not simply go on running
 
@@ -30,7 +36,7 @@ Everything from [0.9.1](https://github.com/Kikoskia/LOTROVoice-Next/releases/tag
 
 ### Good to know
 
-- This is a preview. Automated checks run it on Windows next to a stand-in for the game.
+- This is a preview. It is tested next to a stand-in for the game, so the real one can still surprise it.
 - With the expressive voice, quests near you are prepared only while the game is not in front.
 - It uses about 1.3 GB of memory while you play, less on computers with little to spare.
 

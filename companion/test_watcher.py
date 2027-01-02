@@ -217,6 +217,50 @@ class Quests(Base):
         self.view.window = game
         self.expect(3)
 
+    def test_leafing_back_and_forth_reads_every_quest(self):
+        said = 0
+        for text in (FIRST, SECOND, FIRST, SECOND, SECOND):     # As on a bulletin board, and the last one without closing.
+            if text != (self.said[-1] if self.said else ''):
+                self.view.clear()
+                time.sleep(.9)
+                said += 1
+            self.view.quest(text)
+            self.expect(said)
+        self.assertEqual(self.said, [FIRST, SECOND, FIRST, SECOND])
+
+    def test_text_that_comes_after_its_window(self):
+        self.view.quest(FIRST)
+        self.expect(1)
+        self.view.clear()
+        time.sleep(2)
+        self.view.quest('')
+        time.sleep(.3)
+        self.view.quest(FIRST)
+        self.expect(2)
+
+    def test_a_bag_over_the_title_does_not_repeat_a_quest(self):
+        self.view.quest(FIRST)
+        self.expect(1)
+        self.view.quest(FIRST, cover=(40, 40, 1000, 330))
+        time.sleep(2)
+        self.view.quest(FIRST)
+        time.sleep(.5)
+        self.expect(1)
+
+    def test_listening_off_and_on_reports_the_window_again(self):
+        self.view.quest(FIRST)
+        self.expect(1)
+        places = lambda: [v for k, v in self.events if k == 'quest']
+        self.assertTrue(places()[-1])
+        self.watcher.set_active(False)
+        self.assertIsNone(places()[-1])
+        self.watcher.set_active(True)
+        limit = time.monotonic()+3
+        while not places()[-1] and time.monotonic() < limit:
+            time.sleep(.02)
+        self.assertTrue(places()[-1])
+        self.expect(1)
+
     def test_closing_and_opening_again_much_later(self):
         self.view.quest(FIRST)
         self.expect(1)
@@ -247,6 +291,49 @@ class Quests(Base):
         self.expect(1)
         self.watcher.ask('read')
         self.expect(2)
+
+    def test_the_last_readings_are_kept_for_a_report(self):
+        self.view.quest(FIRST)
+        self.expect(1)
+        kept = list(self.watcher.recent)
+        time.sleep(.3)
+        self.assertEqual(list(self.watcher.recent), kept)       # An open quest adds nothing.
+        self.view.quest(SECOND)
+        self.expect(2)
+        first, second = [r for r in self.watcher.recent if r.what.endswith('Dialogue')]
+        self.assertEqual((first.text, second.text, first.npc), (FIRST, SECOND, 'Mirabel'))
+        self.assertEqual(first.read, FIRST)
+        self.assertEqual(first.size, (1600, 1000))
+        for a, b in zip(first.place, (60, 69, 1060, 791)):
+            self.assertAlmostEqual(a, b, delta=8)
+        self.assertEqual((first.picture.ndim, first.picture.dtype), (3, np.uint8))        # In colour, as the game shows it.
+        self.watcher.detail = 'Blocked private text, chat or overlay · 9 words · 4 ms'
+        self.watcher.keep(first.picture, [('secret', 0, 0, 9, 9)], None, (1600, 900), (0, 0, 9, 9))
+        kept = self.watcher.recent.pop()
+        self.assertEqual((kept.picture, kept.read, kept.text), (None, '', ''))           # That it was there is enough.
+        self.assertIn('Dialogue (', self.watcher.lately())
+        self.assertNotIn('road', self.watcher.lately())
+        self.watcher.clear()
+        self.assertFalse(self.watcher.recent)
+
+    def test_looks_at_the_whole_window_do_not_push_out_the_quests(self):
+        watcher, size = self.watcher, (2560, 1600)
+        watcher.set_active(False)
+        time.sleep(.2)
+        watcher.clear()
+        def keep(detail, words, place=None):
+            watcher.detail = f'{detail} · 3 words · {len(words)} ms'
+            watcher.keep(np.zeros(size[::-1], np.uint8), [(w, 0, 0, 9, 9) for w in words.split()], None, size, place)
+        for n in range(3):
+            keep('No readable dialogue', f'quest {n}', (1, 2, 3, 4))
+        for n in range(20):
+            keep('No quest on screen', f'world {n//2}')
+        self.assertEqual([r.read for r in watcher.recent], [f'quest {n}' for n in range(3)]+[f'world {n}' for n in range(6, 10)])
+        self.assertEqual(watcher.recent[-1].picture.shape, (1000, 1600))
+        for n in range(20):
+            keep('No readable dialogue', f'quest {n}', (1, 2, 3, 4))
+        self.assertEqual([r.read for r in watcher.recent], [f'quest {n}' for n in range(12, 20)])
+        self.assertEqual(watcher.recent[-1].what, 'No readable dialogue')
 
     def test_another_skin_is_found_by_its_words(self):
         image = self.view.stage.scenery(self.view.size)

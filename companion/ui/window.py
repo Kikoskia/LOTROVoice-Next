@@ -181,6 +181,8 @@ class Window(QWidget):
         self.overlay.show_state(bool(self.core.current or self.core.narrator.busy) and not self.core.player.paused)
         if not core_wants(self.core):
             self.overlay.hide()
+        elif self.core.quest and not self.overlay.isVisible():      # Switched on while a quest is open.
+            self.overlay.place(self.core.quest)
         if self.isVisible() or self.fresh:
             self.home.refresh()
             if self.pages.currentIndex() == 2 or self.fresh:

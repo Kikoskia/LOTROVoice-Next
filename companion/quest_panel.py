@@ -46,7 +46,11 @@ class Page:
         """Nothing but noise differs."""
         if other is None or self.ink.shape != other.ink.shape:
             return False
-        return int((self.ink != other.ink).sum()) <= max(12, int(self.ink.sum())//200)
+        few = max(12, int(self.ink.sum())//200)
+        if int((self.ink != other.ink).sum()) <= few:
+            return True
+        # Something that moves behind the window makes the edges of the letters a little thicker or thinner.
+        return int((self.ink & ~grown(other.ink)).sum()+(other.ink & ~grown(self.ink)).sum()) <= few
 
     def altered(self, other):
         """This could be the other page with something lying over it.
@@ -188,6 +192,17 @@ INK = np.clip(255-(np.arange(256)-42)*2, 0, 255).astype(np.uint8)    # Bright ne
 HEIGHT = 26     # Of a line of text. The reader is at its most accurate here, and fast.
 
 
+def grown(mark, by=1):
+    """The marked pixels and those next to them."""
+    out = mark.copy()
+    for _ in range(by):
+        out[:, 1:] |= out[:, :-1].copy()
+        out[:, :-1] |= out[:, 1:].copy()
+        out[1:] |= out[:-1].copy()
+        out[:-1] |= out[1:].copy()
+    return out
+
+
 def prepare(body):
     """Turn the dialogue pane into a clean page. Coloured instruction rows are left out."""
     b, g, r = (body[:, :, i] for i in range(3))
@@ -200,7 +215,12 @@ def prepare(body):
     page = INK[low]
     page[colour] = 255
     page[tint > 58] = 255
+    # The window is a little transparent. Names of things behind it shine through, and the reader is keen on faint
+    # letters. So only what belongs to lettering about as bright as the brightest stays, with its soft edges.
     ink = page < 128
+    if ink.any():
+        ink &= grown(low >= .78*np.percentile(low[ink], 85), 2)
+    page[~grown(ink, 2)] = 255
     rows = np.flatnonzero(ink.any(axis=1))
     if not rows.size:
         return Page(None, ink, (0, 0), 1., 0)

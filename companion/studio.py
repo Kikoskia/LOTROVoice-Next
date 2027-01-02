@@ -197,6 +197,7 @@ class Studio:
                     pace = result['seconds']/result['render']
                     self.pace = pace if self.pace is None else (self.pace+pace)/2
                 return result
+            deadline = max(deadline,time.monotonic()+45)     # It is slow, but it gets on.
             if output:
                 output(base64.b64decode(result['pcm'],validate=True))
 
