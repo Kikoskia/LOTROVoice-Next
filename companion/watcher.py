@@ -306,10 +306,6 @@ class Watcher:
         self.spot = [max(0, l-MARGIN)/width, max(0, t-MARGIN)/height,
                      min(width, r+MARGIN)/width, min(height, b+MARGIN)/height,
                      *(v/n for v, n in zip(panel.cap, (width, height)*2))]
-        if panel.covered:
-            self.detail = 'Another window covers the quest. Close it to continue.'
-            self.heard.still(now)
-            return
         page = quest_panel.prepare(body)
         if not kind and page.same(self.page):
             self.heard.still(now)
@@ -325,6 +321,12 @@ class Watcher:
             return
         boxes = [page.box(panel.body, word) for word in words]
         scene, reason = quest_panel.extract(boxes, (width, height), panel, screen.npc(), self.lookup(kind))
+        if panel.covered and not kind and not (scene and scene.line):
+            # Something blue seems to lie over it. Only words that the library knows are certain to be the quest's own.
+            self.detail = 'Another window covers the quest. Close it to continue.'
+            self.keep(seen, words, None, (width, height), panel.outer)
+            self.heard.still(now)
+            return
         if partly and self.quest and (not scene or scene.line and scene.line == self.quest.line
                                       or not scene.line and vision.shared(scene.text, self.quest.text) > .4):
             self.detail = 'Something lies over the quest text'

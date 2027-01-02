@@ -1,4 +1,8 @@
-Version 0.9.4 repairs one thing: **LOTRO was minimized when a quest was read** if the game ran in plain Full Screen. Everything else is as in 0.9.3.
+Version 0.9.4 repairs two things found in the real game. Everything else is as in 0.9.3.
+
+**Quests with two wide buttons stayed silent**, such as Finish Now and Finish Later, or Accept and Decline. That depended on the size of the quest window. The button on it did nothing either. The app took the wide buttons for another window on top of the quest. Now it reads them, and whoever presses the button always hears the quest.
+
+**LOTRO was minimized when a quest was read** if the game ran in plain Full Screen.
 
 - The gold button on quest windows caused it. Windows puts a game away that has the screen for itself as soon as another window appears. So the button is no longer shown in plain Full Screen. Quests are read all the same, and **Ctrl+Alt+Shift+R** reads the open quest.
 - To have the button, choose **Full Screen (Windowed)** in the graphics options of LOTRO, or press Alt+Enter in the game.

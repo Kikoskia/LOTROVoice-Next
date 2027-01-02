@@ -42,11 +42,12 @@ def wrap(text, font, width):
     return [*lines, line]
 
 
-def quest(image, text, at=(60, 70), zoom=1., size=21, font='arial.ttf', skip=0, rows=99, title='Grim Tidings', buttons=('OK',)):
+def quest(image, text, at=(60, 70), zoom=1., size=21, font='arial.ttf', skip=0, rows=99, title='Grim Tidings', buttons=('OK',), wide=100):
     """The standard quest window, about 1000 by 740 at zoom 1. Returns the lines that show.
 
     Colours and proportions follow the real one: a title bar that fades from blue to
     nearly black with the name of the quest across it, silver lines, and a dark inside.
+    wide: of a button. They keep their size when somebody makes the window smaller.
     """
     draw = ImageDraw.Draw(image)
 
@@ -73,9 +74,9 @@ def quest(image, text, at=(60, 70), zoom=1., size=21, font='arial.ttf', skip=0, 
     box(716, 126, 717, 762, 'line')
     box(728, 126, 729, 762, 'line')
     for i, words in enumerate(buttons):
-        middle = 560+round((i-(len(buttons)-1)/2)*132)
-        box(middle-51, 773, middle+51, 791, '#8a8fa8')
-        bar(middle-50, 774, middle+50, 790, words.upper(), 12)
+        middle, half = 560+round((i-(len(buttons)-1)/2)*(wide+32 if wide == 100 else wide*1.24)), wide//2
+        box(middle-half-1, 773, middle+half+1, 791, '#8a8fa8')
+        bar(middle-half, 774, middle+half, 790, words.upper(), 12)
     letters = face(size, font)
     lines = wrap(text, letters, 560*zoom)[skip:skip+rows]
     for i, line in enumerate(lines):

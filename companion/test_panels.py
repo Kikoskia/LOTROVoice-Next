@@ -148,6 +148,19 @@ class Panels(unittest.TestCase):
             self.assertTrue(quest_panel.locate(pixels(pic)).covered)
 
     @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
+    def test_wide_buttons_are_no_other_window(self):
+        import stage
+        for wide in (100,130,160,186,210):
+            for buttons in (('OK',),('Accept','Decline'),('Finish Now','Finish Later'),('Back','Accept','Decline')):
+                if wide*1.24*len(buttons) > 640:
+                    continue
+                for zoom in (.7,1,1.28):
+                    image = stage.scenery((1900,1200),'moving')
+                    stage.quest(image,'The road is safe.',(120,120),zoom,buttons=buttons,wide=wide)
+                    panel = quest_panel.locate(pixels(image))
+                    self.assertTrue(panel and not panel.covered,(wide,buttons,zoom,panel))
+
+    @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
     def test_color_rows(self):
         img = Image.new('RGBA',(800,700),'#121620')
         draw = ImageDraw.Draw(img)

@@ -1,4 +1,5 @@
 """The watcher in front of a drawn game: what it reads, what it leaves alone and how it recovers."""
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import threading
@@ -386,6 +387,43 @@ class Endurance(Base):
         self.assertEqual(self.watcher.serial, 7)
         self.view.quest(FIRST)
         self.expect(1)
+
+    def test_buttons_of_any_width(self):
+        """They keep their size when somebody makes the window smaller, and then take up a fifth of it."""
+        texts = FIRST, SECOND, LONG[:180]+'.', 'Nobody has seen the ferryman since the storm. His boat lies empty by the reeds.'
+        for n, (wide, buttons) in enumerate(((186, ('Finish Now', 'Finish Later')), (200, ('Accept', 'Decline')), (210, ('OK',)),
+                                             (130, ('Back', 'Accept', 'Decline')))):
+            with self.subTest(wide=wide, buttons=buttons):
+                self.view.quest(texts[n], wide=wide, buttons=buttons)
+                self.expect(n+1)
+                self.view.clear()
+                time.sleep(.5)
+
+    def test_what_seems_covered_is_read_when_it_is_certain(self):
+        import quest_index
+        import quest_panel
+        real = quest_panel.locate
+
+        def covered(view):
+            panel = real(view)
+            return panel and replace(panel, covered=True)
+        with patch.object(quest_panel, 'locate', covered):
+            self.view.quest(FIRST)
+            time.sleep(.5)
+            self.assertEqual(self.said, [])         # It may be the text of another window.
+            self.assertIn('covers', self.watcher.detail)
+            reads = self.view.reads
+            time.sleep(.4)
+            self.assertEqual(self.view.reads, reads)
+            self.watcher.ask('read')                # Whoever presses the button always hears it.
+            self.expect(1)
+            self.view.clear()
+            time.sleep(.6)
+            hit = quest_index.Hit(SECOND, 'Mirabel', 7, True)
+            with patch.object(self.watcher.library, 'match', lambda text: hit):
+                self.view.quest(SECOND)             # The library knows every word of it.
+                self.expect(2)
+        self.assertEqual(self.said, [FIRST, SECOND])
 
     def test_errors_pass(self):
         with patch.object(screen, 'mask', side_effect=OSError('driver restarted')):

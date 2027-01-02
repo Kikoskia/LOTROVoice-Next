@@ -177,7 +177,8 @@ def locate(view):
             # A second blue title (e.g. Help) covers the quest. Fail closed.
             inside = blue[body[1]//step:body[3]//step, x0:x1]
             spread = last_button-first_button
-            covered = spread > .30*width or bool((inside.sum(axis=1) > .115*width/step).any())
+            # Buttons can be a fifth of the window wide, and there may be several. One blue piece wider than that is a title bar.
+            covered = max(e-a for a, e in buttons) > .30*width/step or bool((inside.sum(axis=1) > .115*width/step).any())
             return Panel(body, (first_button, upper, last_button, lower), 1 if spread < .14*width else 2, covered,
                          (left, top, right, lower), (start, top, end, top+step))
     return None
