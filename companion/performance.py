@@ -14,7 +14,7 @@ class Line(NamedTuple):
     tempo: float    # 1.0 is the voice's own pace.
     level: float    # Decibels around the normal speaking level.
     energy: float   # From -1, tired or solemn, to 1, roused. It guides the choice of a take.
-    rest: int       # The longest silence within the passage, in milliseconds.
+    rest: int       # The silence between two sentences within the passage, in milliseconds.
     pause: int      # Silence after it.
 
 
@@ -25,7 +25,8 @@ MODES = {
     'Curious': (.2, .2, .05, 0), 'Ominous': (-.35, -.2, .45, .25), 'Angry': (.65, -.6, .3, 0), 'Afraid': (.2, 0, .8, .15),
     'Relieved': (.1, .5, 0, 0),
 }
-SENTENCE, PARAGRAPH = 330, 680
+SENTENCE, PARAGRAPH = 560, 920       # Milliseconds of rest for a calm speaker. At a comma it is less than half, see director.Phrasing.
+EDGES = 140                          # What a passage has of its own at its two ends, see director.SOFT.
 PLAIN = str.maketrans({'’': "'", '‘': "'", '‛': "'", '`': "'", '´': "'", '“': '"', '”': '"', '„': '"',
                        '…': '...', '–': '—', '\u00a0': ' '})
 
@@ -82,6 +83,6 @@ def perform(text, temper=None, speed=1., mode='Follow dialogue', strength=.85, b
         # Who is roused rests less, and who is weary or whispers rests longer.
         calm = temper.rest/speed*(1-.25*max(0., energy)+.35*max(0., -energy)+.2*hush)
         lines.append(Line(piece, round(max(.72, min(1.35, tempo)), 3), round(max(-7., min(3., 1.8*energy+.6*tension-5*hush)), 2),
-                          round(max(-1., min(1., energy+.3*tension-.5*hush)), 2), round(400*calm),
-                          round((PARAGRAPH if kind == 'paragraph' else SENTENCE)*calm)))
+                          round(max(-1., min(1., energy+.3*tension-.5*hush)), 2), round(SENTENCE*calm),
+                          max(60, round((PARAGRAPH if kind == 'paragraph' else .42*SENTENCE if kind == 'clause' else SENTENCE)*calm)-EDGES)))
     return lines, arc[-1] if arc else before

@@ -199,26 +199,64 @@ class Director(unittest.TestCase):
         import director
         return [(b-a)*10 for a, b in director.runs(director.quiet(x))]
 
-    def test_long_rests_are_shortened_and_nothing_audible_goes(self):
+    TEXT = 'Come in, friend. Sit down and eat with us.'
+
+    def read(self, comma, stop, within=0.):
+        """That text, in the rhythm of its letters: 6, 6 and 20 of them, with these rests in seconds."""
+        half = sung(6, .7)
+        return np.concatenate((sung(5, .42), silence(comma), sung(3, .42), silence(stop), half, silence(within), half))
+
+    def test_marks(self):
         import director
-        x = np.concatenate((sung(5), silence(.2), sung(3), silence(1.4), sung(6), silence(.9), sung(4)))
-        y = director.rests(x, 400)
-        short, long, other = self.lengths(y)
-        self.assertEqual(short, self.lengths(x)[0])     # This one was no longer than it should be.
-        self.assertTrue(400 <= other < long < 650, (other, long))
-        self.assertAlmostEqual(float((y**2).sum()), float((x**2).sum()), delta=1e-3)
-        self.assertLessEqual(np.abs(np.diff(y)).max(), np.abs(np.diff(x)).max()*1.01)       # No click.
+        marks = lambda text, rest=500: director.Phrasing(text, rest).marks
+        self.assertEqual(marks(self.TEXT), [(6, 210.), (12, 500.)])     # The end of a passage is no rest within it.
+        self.assertEqual([n for n, _ in marks('Mr. Took saw Dr. Bell. He left.')], [15])
+        goal = lambda text: marks(text)[0][1]
+        self.assertTrue(goal('So, it is.') < goal('So; it is.') < goal('So! It is.') < goal('So... It is.'))
+        self.assertEqual(marks('Already—hurry up.'), marks('Already — hurry up.'))
+        self.assertEqual(len(marks('"Aye," said he. (Or so they say.) Good.')), 3)
+        for odd in ('', '...', '— —', 'Yes', '?!'):
+            phrasing = director.Phrasing(odd, 500)
+            phrasing.match([(0, 300)])
+            self.assertEqual(len(director.phrased(sung(5), phrasing)[0]), len(sung(5)))
+
+    def test_each_rest_belongs_to_its_mark(self):
+        import director
+        match = director.Phrasing(self.TEXT, 500).match
+        goals, wrong = match([(6.5, 400), (11.5, 450)])
+        self.assertEqual(goals, [210., 500.])
+        self.assertEqual(match([(12.5, 450)])[0], [500.])           # A comma may pass without one.
+        goals, worse = match([(6, 400), (12, 450), (24, 400)])
+        self.assertEqual(goals, [210., 500., None])                 # Nobody rests in the middle of a phrase.
+        self.assertGreater(worse, wrong+1)
+        self.assertGreater(match([(6, 400)])[1], wrong+.5)           # Nor runs from one sentence into the next.
+        self.assertEqual(match([])[0], [])
+
+    def test_rests_are_as_long_as_their_marks_ask_for(self):
+        import director
+        phrasing = director.Phrasing(self.TEXT, 500)
+        for comma, stop, within in ((.4, .45, 0), (.9, 1.4, 0), (.4, .2, 0), (.4, .5, .4)):
+            x = self.read(comma, stop, within)
+            y, wrong, speed = director.phrased(x, phrasing)
+            lengths = self.lengths(y)
+            self.assertTrue(200 <= lengths[0] < 380, lengths)
+            self.assertTrue(360 <= lengths[1] < 720, lengths)
+            self.assertGreater(lengths[1], lengths[0]+100)
+            self.assertTrue(all(ms <= 130 for ms in lengths[2:]), lengths)
+            self.assertAlmostEqual(speed, 32/2.24, delta=1.5)
+            self.assertAlmostEqual(float((y**2).sum()), float((x**2).sum()), delta=1e-3)          # Nothing audible goes.
+            self.assertLessEqual(np.abs(np.diff(y)).max(), np.abs(np.diff(x)).max()*1.01)       # No click.
         for odd in (silence(0), silence(.005), silence(1), sung(5)):
-            self.assertEqual(len(director.rests(odd, 400)), len(odd))
+            self.assertEqual(len(director.phrased(odd, phrasing)[0]), len(odd))
 
     def test_the_same_while_it_is_made(self):
         import director
-        noise = np.random.default_rng(1).normal(size=6*RATE).astype(np.float32)*1e-4       # Silence is never quite empty.
-        x = np.concatenate((silence(.8), sung(5), silence(.2), sung(3), silence(1.4), sung(6), silence(1.1)))
+        noise = np.random.default_rng(1).normal(size=9*RATE).astype(np.float32)*1e-4       # Silence is never quite empty.
+        x = np.concatenate((silence(.8), self.read(.45, .9), silence(1.1)))
         x += noise[:len(x)]
         heard = []
         for size in (1920, 777, len(x)):
-            flow = director.Flow(400, -17)
+            flow = director.Flow(director.Phrasing(self.TEXT, 500), -17)
             parts = [flow.push(x[at:at+size]) for at in range(0, len(x), size)]
             self.assertTrue(size > 1920 or len(parts[0]) == 0)      # Nothing is heard before the first word.
             y = np.concatenate((*parts, flow.finish()))
@@ -226,14 +264,14 @@ class Director(unittest.TestCase):
             loud = np.flatnonzero(np.abs(y) > .01)/RATE
             self.assertLess(loud[0], .08)
             self.assertLess(len(y)/RATE-loud[-1], .09)
-            short, long = [ms for ms in self.lengths(y) if ms > 150]
-            self.assertLess(short, 260)
-            self.assertTrue(400 <= long < 650, long)
+            comma, stop = [ms for ms in self.lengths(y) if ms > 150]
+            self.assertTrue(200 <= comma < 320, comma)
+            self.assertTrue(480 <= stop < 680, stop)
             self.assertAlmostEqual(float((y**2).sum()), float((x**2).sum()), delta=.1)
             self.assertLessEqual(np.abs(np.diff(y)).max(), np.abs(np.diff(x)).max()*1.01)
         for other in heard[1:]:
             np.testing.assert_array_equal(heard[0], other)          # However it arrives.
-        flow = director.Flow(400, -17)
+        flow = director.Flow(director.Phrasing(self.TEXT, 500), -17)
         self.assertEqual(len(flow.push(silence(3)))+len(flow.finish()), 0)
 
     def test_loudness_settles_while_it_is_heard(self):
@@ -284,7 +322,10 @@ class Director(unittest.TestCase):
         strain = lambda pitch, **how: director.strain(director.Sound(sung(pitch)), 7, **how)
         self.assertLess(strain(7), strain(3))               # Nothing came before, so their usual pitch decides.
         self.assertLess(strain(8.2, energy=1), strain(7, energy=1))     # Who is roused speaks higher.
-        self.assertLess(strain(7, seconds=.6), strain(7, seconds=2))
+        self.assertLess(strain(7, wrong=.2), strain(7, wrong=2.))       # Rests in the wrong places.
+        steady, hasty = director.Sound(sung(7)), director.Sound(sung(7))
+        before.speed, steady.speed, hasty.speed = 15., 15.5, 21.
+        self.assertLess(director.strain(steady, 7, before), director.strain(hasty, 7, before)-.5)
         # The first second tells the same, or nothing when it is mostly silent.
         away = lambda pitch, before=None: director.stray(sung(pitch), 7, before)
         self.assertLess(away(8), away(10))

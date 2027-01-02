@@ -206,6 +206,7 @@ class Engine:
         self.shelf = shelf or Shelf(self.cache)
         self.sounds = OrderedDict()     # How the latest passages ended.
         self.early = None               # The key, first pieces and open take of a passage that will be wanted soon.
+        self.speeds = {}                # How many letters per second of sound each voice speaks.
         self.pace = 4.                  # Seconds of speech made per second, updated as we go.
 
     def ready(self):
@@ -220,7 +221,7 @@ class Engine:
     @staticmethod
     def key(text, sid, tempo=1., level=0., energy=0., rest=400, pitch=0., after=''):
         """after: the key of the passage before, because another beginning leads to another take."""
-        return hashlib.sha256(f'troupe-1|{sid}|{tempo}|{level}|{energy}|{rest}|{pitch}|{after}|{text}'.encode()).hexdigest()
+        return hashlib.sha256(f'troupe-2|{sid}|{tempo}|{level}|{energy}|{rest}|{pitch}|{after}|{text}'.encode()).hexdigest()
 
     def shelved(self, *what):
         return self.shelf.get(self.key(*what))
@@ -264,6 +265,7 @@ class Engine:
         pcm = self.shelf.get(key)
         if pcm:
             return pcm
+        phrasing = director.Phrasing(text, rest)
         before, best, lowest = self.ending(after, ROLES[sid].pitch, pitch), None, None
         for n in range(self.TAKES):
             began = monotonic()
@@ -272,7 +274,9 @@ class Engine:
             if len(x) < 2400 or np.abs(x).max() < .005:
                 continue
             sound = director.Sound(x, ROLES[sid].pitch)
-            cost = director.strain(sound, ROLES[sid].pitch, before, energy)
+            x, wrong, speed = director.phrased(x, phrasing)
+            sound.speed = speed/tempo
+            cost = director.strain(sound, ROLES[sid].pitch, before, energy, wrong)
             if best is None or cost < lowest:
                 best, lowest, kept = x, cost, sound
             if cost < GOOD or hurry():
@@ -282,7 +286,8 @@ class Engine:
         # The first passage was heard before anybody could know how loud it would be. Go back to normal little by little.
         drift = .6*(before.drift or 0.) if before else 0.
         self.remember(key, kept, drift)
-        return self.finish(key, director.rests(best, rest), level, pitch, director.LOUD+drift-kept.level)
+        self.speeds[sid] = .7*self.speeds.get(sid, kept.speed)+.3*kept.speed
+        return self.finish(key, best, level, pitch, director.LOUD+drift-kept.level)
 
     def prepare(self, *what, cancelled=lambda: False):
         """Choose the opening of a passage that will be wanted in a moment."""
@@ -346,12 +351,13 @@ class Engine:
         import numpy as np
         import director
         from depth import Depth
-        began, role = monotonic(), ROLES[sid]
+        began, role, phrasing = monotonic(), ROLES[sid], director.Phrasing(text, rest)
         key = self.key(text, sid, tempo, level, energy, rest, pitch, after)
         parts, take = self.opening(key, text, sid, tempo, energy, self.ending(after, role.pitch, pitch), cancelled)
         try:
             parts = list(parts)
-            depth, flow, fader, out = Depth(pitch), director.Flow(rest, role.level), director.Fader(role.level, level), []
+            depth, flow, fader, out = Depth(pitch), director.Flow(
+                phrasing, role.level, tempo*self.speeds.get(sid, director.SPEED)), director.Fader(role.level, level), []
             def sound(x):
                 x = fader.push(flow.push(x))
                 out.append(x)
@@ -374,5 +380,8 @@ class Engine:
             raise ValueError('No usable speech was generated.')
         self.pace = .7*self.pace+.3*min(20., len(x)/24000/max(.01, monotonic()-began))
         said = director.Sound(x, role.pitch)
+        x, _, speed = director.phrased(x, phrasing)
+        said.speed = speed/tempo
+        self.speeds[sid] = .7*self.speeds.get(sid, said.speed)+.3*said.speed
         self.remember(key, said, director.Sound(np.concatenate(out), role.pitch).level-level-director.LOUD)
-        self.finish(key, director.rests(x, rest), level, pitch, director.LOUD-said.level)
+        self.finish(key, x, level, pitch, director.LOUD-said.level)

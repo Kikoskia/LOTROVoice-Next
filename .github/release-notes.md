@@ -18,6 +18,7 @@ The voices need a processor with AVX2. Nearly all computers made since about 201
 - **Temperament.** Each character has their own way of showing feelings, their own pace and their own rests, and keeps them.
 - **Feelings that last.** They build up, linger and fade across a quest. When the same person speaks again within three minutes, they go on from there.
 - **Fewer jumps in pitch.** Several takes are made of each passage, and the one that follows on best is kept.
+- **Rests that follow the punctuation.** Short at a comma, clear between sentences, longest between paragraphs, and none in the middle of a phrase.
 - **Names.** Hundreds of names, such as Aughaire, Forochel and Celeborn, are spoken closer to how they should sound. Your own pronunciations still come first.
 - **The narrator** reads boards, letters and signs
 - **No preparing.** Speech begins while the rest is still being made, so "Prepare quests near you" is gone.

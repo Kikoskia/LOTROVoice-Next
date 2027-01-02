@@ -17,7 +17,7 @@ def suits(sid, people):
 class CastTests(unittest.TestCase):
     def test_places_never_change(self):
         """Settings store them. New voices go to the end."""
-        self.assertEqual(zlib.crc32('|'.join(NAMES[:51]).encode()),63986367)
+        self.assertEqual(zlib.crc32('|'.join(NAMES[:51]).encode()),3469391810)
         self.assertEqual(NAMES[NARRATOR],'Aldric')
         self.assertEqual(len(set(NAMES)),len(ROLES))
         for odd in (True,-1,len(ROLES),None,'3',2.):

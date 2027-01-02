@@ -49,7 +49,8 @@ There are 51 voices for dwarves, elves, hobbits, humans, rangers, riders of Roha
 - **Who gets which voice.** The app works out somebody's people from where they are met in the game and how their name sounds. So someone in the Shire gets a hobbit's voice and someone in Thorin's Gate a dwarf's. About 7 in 10 quest lines are matched that way, and everybody else gets one of the human voices. The quest library also says whether most speakers are men or women, and a title hints at a manner. If a guess is wrong, change the voice in Characters. Each character also gets a small, lasting shift in depth, so two people who share a voice still differ.
 - **Temperament.** Everybody has a lasting one: how openly they show their feelings, how fast they speak and how long they rest. It follows from who they are. Hobbits are quick and cheerful, ents take their time, and two bakers are still not the same baker.
 - **Feelings.** They come from the words and the punctuation. A feeling builds up, lingers and fades from one passage to the next. When the same person speaks again within three minutes, they go on from the mood they were in. **Expression** in Settings controls how much of it is heard. The app does not understand the story, so it can misread a line.
-- **Takes.** While you listen, several takes of the next passage are made. The one that follows on best in pitch and loudness is kept.
+- **Takes.** While you listen, several takes of the next passage are made. The one that follows on best in pitch, loudness and pace is kept, and one that rests in the wrong places is passed over.
+- **Rests** follow the punctuation: short at a comma, clear between sentences, longest between paragraphs.
 - **Boards, letters and signs** are read by the narrator.
 - **Names.** Hundreds of names of Middle-earth, such as Aughaire, Forochel and Celeborn, are spelled for the voice so that they come out closer to how they should sound. If a name is still wrong, add your own under **Settings → Pronunciation**, such as `Aelwyn` as `Ayl win`. Yours always wins. The text on screen stays as it is.
 
@@ -101,7 +102,7 @@ To remove the app use Windows Installed apps or delete the extracted folder, the
 **The voices are the work of [Gradium](https://gradium.ai/phonon).**
 
 - [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en), the speech model, by Gradium. Apache-2.0. It builds on [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) and the Mimi codec by Kyutai.
-- [Phonon voices](https://huggingface.co/gradium/phonon-voices), by Gradium. Apache-2.0. The app uses the twelve designed characters and fifteen more voices, and mixes blends from them. The page has a sample of each.
+- [Phonon voices](https://huggingface.co/gradium/phonon-voices), by Gradium. Apache-2.0. The app uses the twelve designed characters and thirteen more voices, and mixes blends from them. The page has a sample of each.
 - [ptts](https://github.com/gradium-ai/xn-ptts), the program that runs the model, by Laurent Mazare and Gradium. MIT or Apache-2.0.
 
 Model and voices are downloaded from their makers at the first start and checked against fixed SHA-256 hashes. They are not part of this repository.

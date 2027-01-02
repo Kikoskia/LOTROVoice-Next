@@ -5,6 +5,8 @@ so fast that several takes can be made while the passage before is still being h
 that carries on from there is kept. So a feeling lasts from one passage to the next, and
 nothing has to be bent into shape afterwards.
 """
+import re
+
 import numpy as np
 
 RATE, HOP = 24000, 240      # 10 ms
@@ -34,35 +36,101 @@ def trim(x):
     return x[max(0, sound[0]-SOFT)*HOP:(sound[-1]+SOFT)*HOP] if len(sound) else x
 
 
-def rests(x, longest):
-    """Shorten what is longer than a speaker would rest. Long rests stay a little longer than the others.
+# How long a reader rests at a mark, as a share of the rest between two sentences.
+SHARES = (('...', 1.2), ('.', 1.), ('!', 1.), ('?', 1.), (';', .7), (':', .7), ('—', .65), ('-', .65), (',', .42))
+SPEED = 15.         # Letters per second of sound. Everybody's own is learned from what they have said.
 
-    Cuts lie in the middle of silence and are faded over, so they cannot be heard.
+
+class Phrasing:
+    """Where a text wants rests, and which rest of a take belongs to which mark.
+
+    The voices rest nearly as long at a comma as between sentences, and now and then where no mark is.
     """
-    out, at, n = [], 0, 120
-    for a, b in runs(quiet(x)) if len(x) > 2*HOP else ():
-        ms = (b-a)*10
-        if ms <= longest or a == 0:
-            continue
-        cut = int((ms-longest)*.8/10)*HOP
-        middle = (a+b)//2*HOP
-        left, right = middle-cut//2, middle+cut-cut//2
-        part, after = x[at:left].copy(), x[right-n:right]
-        if len(part) < n or len(after) < n:
-            continue
-        fade = np.linspace(0, 1, n, dtype=np.float32)
-        part[-n:] = part[-n:]*(1-fade)+after*fade
-        out.append(part)
-        at = right
-    return np.concatenate([*out, x[at:]]) if out else x
+    def __init__(self, text, rest):
+        self.marks, self.letters, self.rest = [], 0, rest       # A mark: the letters before it, and how long to rest there.
+        words = re.sub(r'(—|(?<=\s)-(?=\s))', r' \1 ', text).split()
+        for n, word in enumerate(words):
+            self.letters += sum(4 if c.isdigit() else c.isalnum() for c in word)
+            end = word.rstrip('\'")]’”')
+            share = next((share for mark, share in SHARES if end.endswith(mark)), 0)
+            if share and n < len(words)-1 and end not in ('Mr.', 'Mrs.', 'Dr.', 'St.'):
+                if self.marks and self.marks[-1][0] == self.letters:
+                    share = max(share, self.marks.pop()[1]/rest)
+                self.marks.append((self.letters, share*rest))
+
+    def match(self, found):
+        """found: (letters before it, milliseconds) of each rest. Returns the wanted length or None for each, and how wrong it all is."""
+        marks, none = self.marks, 1e9
+        # The best way to pair them in order. What is left over costs something.
+        best = [[(none, None)]*(len(marks)+1) for _ in range(len(found)+1)]
+        best[0][0] = 0., None
+        for i in range(len(found)+1):
+            for j in range(len(marks)+1):
+                cost = best[i][j][0]
+                if i < len(found):
+                    step = cost+min(2., max(0., found[i][1]-80)/150)
+                    if step < best[i+1][j][0]:
+                        best[i+1][j] = step, 'rest'
+                if j < len(marks):
+                    step = cost+(1.5 if marks[j][1] >= .9*self.rest else .3)
+                    if step < best[i][j+1][0]:
+                        best[i][j+1] = step, 'mark'
+                if i < len(found) and j < len(marks):
+                    step = cost+abs(found[i][0]-marks[j][0])/9
+                    if step < best[i+1][j+1][0]:
+                        best[i+1][j+1] = step, 'both'
+        goals, i, j = [None]*len(found), len(found), len(marks)
+        while i or j:
+            way = best[i][j][1]
+            i, j = i-(way != 'mark'), j-(way != 'rest')
+            if way == 'both':
+                goals[i] = marks[j][1]
+        return goals, best[-1][-1][0]
+
+    def length(self, ms, goal):
+        """How long a rest becomes. None as a goal means that nobody would rest there."""
+        if goal is None:
+            return min(ms, 110)
+        if ms > goal:
+            return goal+.2*(ms-goal)
+        return max(ms, .75*goal) if goal >= .9*self.rest else ms
+
+
+def resized(rest, ms):
+    """A silence of another length. It is changed in its middle and faded over, so that cannot be heard."""
+    have, want = len(rest), round(ms*RATE/1000)
+    n = min(120, have//4, want//4)
+    if abs(have-want) < HOP or n < 8:
+        return rest
+    keep = want-want//2
+    left, right = rest[:min(keep, have//2)].copy(), rest[max(have-want//2, have-have//2):].copy()
+    fade = np.linspace(0, 1, n, dtype=np.float32)
+    left[-n:] *= 1-fade
+    right[:n] *= fade
+    return np.concatenate((left, np.zeros(max(0, want-len(left)-len(right)), np.float32), right))
+
+
+def phrased(x, phrasing):
+    """A finished take with rests as long as its marks ask for, how wrong they were, and its letters per second of sound."""
+    still = quiet(x) if len(x) > 2*HOP else np.zeros(0, bool)
+    sound = max(1, int((~still).sum()))
+    spoken = np.cumsum(~still)/sound*phrasing.letters
+    found = [(a, b) for a, b in runs(still) if b-a >= 9 and a and b < len(still)]
+    goals, wrong = phrasing.match([(spoken[a], (b-a)*10) for a, b in found])
+    out, at = [], 0
+    for (a, b), goal in zip(found, goals):
+        out += [x[at:a*HOP], resized(x[a*HOP:b*HOP], phrasing.length((b-a)*10, goal))]
+        at = b*HOP
+    return np.concatenate([*out, x[at:]]), wrong, phrasing.letters/sound*100
 
 
 class Flow:
-    """The same for sound that is heard while it is made: no silence before it or after it, and no long rest within."""
-    def __init__(self, longest, loudness):
-        self.longest = longest//10
+    """The same for sound that is heard while it is made. Nor is there silence before it or after it."""
+    def __init__(self, phrasing, loudness, speed=SPEED):
+        self.phrasing, self.speed = phrasing, speed
+        self.marks = list(phrasing.marks)
         self.floor = max(.0025, .03*10**(loudness/20))
-        self.rest = None            # Silent moments in a row. None before the first sound.
+        self.begun, self.sound = False, 0       # Moments with sound so far.
         self.held = np.zeros((0, HOP), np.float32)
         self.odd = np.zeros(0, np.float32)
 
@@ -74,30 +142,36 @@ class Flow:
             if np.sqrt((moment**2).mean()) < self.floor:
                 # Keep it until we know whether anything follows.
                 self.held = np.concatenate((self.held, moment[None]))
-                if self.rest is None:
+                if not self.begun:
                     self.held = self.held[-SOFT:]
                 continue
             if len(self.held):
                 out.append(self.settle())
-            self.rest = 0
+            self.begun, self.sound = True, self.sound+1
             out.append(moment)
         return np.concatenate(out) if out else x[:0]
 
     def finish(self):
         """The soft end of the last word."""
-        return self.held[:SOFT].ravel() if self.rest is not None else self.held[:0].ravel()
+        return self.held[:SOFT].ravel() if self.begun else self.held[:0].ravel()
 
     def settle(self):
-        """The rest that was held back, no longer than a speaker would take."""
-        held, self.held = self.held, self.held[:0]
-        extra = int((len(held)-self.longest)*.8) if self.rest is not None else 0
-        if extra <= 0 or len(held)-extra < 2:
-            return held.ravel()
-        left = (len(held)-extra)//2
-        part, after = held[:left+1].copy(), held[left+extra+1:]
-        fade = np.linspace(0, 1, HOP, dtype=np.float32)
-        part[-1] = part[-1]*(1-fade)+held[left+extra]*fade
-        return np.concatenate((part, after)).ravel()
+        """The rest that was held back, as long as a reader would take."""
+        held, self.held = self.held.ravel(), self.held[:0]
+        ms = len(held)//HOP*10
+        if not self.begun or ms < 90:
+            return held
+        # How far the text has come is a guess here, so look for the mark that fits best around that place.
+        at = self.sound/100*self.speed
+        # A mark is rarely passed over, and the length of the rest hardly tells: the voices rest nearly as long at a comma.
+        near = [(abs(letters-at)+3*n, n) for n, (letters, _) in enumerate(self.marks) if abs(letters-at) < 10+.25*at]
+        if not near:
+            return resized(held, self.phrasing.length(ms, None if ms < 250 else .42*self.phrasing.rest))
+        n = min(near)[1]
+        letters, goal = self.marks[n]
+        self.marks = self.marks[n+1:]
+        self.speed += .5*(letters/self.sound*100-self.speed)      # Now it is known how fast this one speaks.
+        return resized(held, self.phrasing.length(ms, goal))
 
 
 class Fader:
@@ -147,7 +221,7 @@ def melody(x, home=None):
 
 class Sound:
     """What a listener carries over from one passage to the next."""
-    drift = None
+    drift = speed = None
 
     def __init__(self, x, home=None):
         p = melody(x, home)
@@ -169,11 +243,11 @@ def stray(opening, home, before=None, energy=0.):
     return away+.5*max(0., abs(float(np.median(p[:12]))-before.end-1.5)-2.) if before else away
 
 
-def strain(take, home, before=None, energy=0., seconds=None):
+def strain(take, home, before=None, energy=0., wrong=0.):
     """How badly a take follows.
 
     home: the usual pitch of this voice. before: the Sound of the passage it follows.
-    energy: from -1, tired, to 1, roused. seconds: how long it should be.
+    energy: from -1, tired, to 1, roused. wrong: how badly its rests fit the marks, see Phrasing.match.
     """
     cost = .5*abs(take.middle-home-1.2*energy)+.12*abs(take.span-8-3*energy)
     if before:
@@ -181,6 +255,6 @@ def strain(take, home, before=None, energy=0., seconds=None):
         cost += max(0., abs(take.start-before.end-1.5)-2.)+.3*abs(take.middle-before.middle)
         if before.drift is not None:    # Otherwise its level is that of the finished sound.
             cost += .15*max(0., abs(take.level-before.level)-1.5)
-    if seconds:
-        cost += 3*abs(np.log(max(.1, take.seconds)/seconds))
-    return cost
+        if take.speed and before.speed:     # Nobody suddenly speaks much faster or slower.
+            cost += 5*max(0., abs(np.log(take.speed/before.speed))-.1)
+    return cost+.8*wrong
