@@ -274,9 +274,11 @@ def press_button(play):
     game = screen.game()
     assert game, 'The button took the game from the front'
 
+    camera = screen.Camera() if screen.WINDOWS else None     # Its pictures live only as long as it does.
+
     def visible():
         """Its gold is really on the screen. That a window exists and reacts does not say so."""
-        view = screen.Camera().grab(place[0], place[1], place[2]-place[0], place[3]-place[1]).astype(int)
+        view = camera.grab(place[0], place[1], place[2]-place[0], place[3]-place[1]).astype(int)
         return ((view[:, :, 2] > 170) & (view[:, :, 1] > 130) & (view[:, :, 0] < 170) & (view[:, :, 2]-view[:, :, 0] > 50)).mean()
     if screen.WINDOWS:
         assert visible() > .03, f'The button cannot be seen: {button.describe()}'
