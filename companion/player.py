@@ -196,13 +196,11 @@ class Player:
                 raw = b'' if waits else bytes(clip.data[:2*BLOCK])
                 del clip.data[:len(raw)]
                 x = np.frombuffer(raw, '<i2').astype(np.float32)
-                starved = len(x) < BLOCK and not clip.complete
-                if len(x) < BLOCK:
-                    if len(x):   # Soften a stream that ran dry in the middle of a word.
-                        n = min(len(x), 120) if starved else 0
-                        if n:
-                            x[-n:] *= np.linspace(1, 0, n, dtype=np.float32)
-                    x = np.concatenate((x, silence[len(x):]))
+                starved = not clip.complete and (waits or not clip.data)
+                if starved and len(x):      # Soften a stream that ran dry in the middle of a word.
+                    n = min(len(x), 120)
+                    x[-n:] *= np.linspace(1, 0, n, dtype=np.float32)
+                x = np.concatenate((x, silence[len(x):]))
                 step = (BLOCK/RATE)/.06 if not self.cut else 1/self.fade
                 goal = max(target, self.gate-step) if target < self.gate else min(target, self.gate+step)
                 x = x*np.linspace(self.gate, goal, BLOCK, dtype=np.float32)
@@ -217,7 +215,7 @@ class Player:
                     self.cut -= 1
                     if self.cut <= 0 or self.gate <= 0:
                         ended = self._discard()
-                elif starved and (waits or not clip.data):
+                elif starved:
                     # Wait for a real reserve instead of stuttering block by block.
                     self.gate = 0.
                     self.clips.appendleft(clip)
@@ -262,10 +260,13 @@ class Player:
             self.sink.depth = BUSY if active and not self.paused else IDLE
         while True:
             with self.wake:
-                if not self.unheard:
-                    break
-                left = self.unheard.popleft()
-            self.sink.write(left)
+                left = self.unheard[0] if self.unheard else None
+            if left is None:
+                break
+            self.sink.write(left)       # It stays in hand until the device has taken it.
+            with self.wake:
+                if self.unheard and self.unheard[0] is left:
+                    self.unheard.popleft()
         goal = self.volume/100
         ramp = np.linspace(self.gain, goal, BLOCK, dtype=np.float32)
         self.gain = goal

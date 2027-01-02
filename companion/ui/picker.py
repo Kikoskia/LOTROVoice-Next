@@ -48,6 +48,7 @@ class Picker(QDialog):
     def __init__(self, host, name=False):
         super().__init__(host)
         self.host, self.name = host, name
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)      # It holds a picture of the whole screen.
         self.setWindowTitle('Mark the name' if name else 'Mark the dialogue')
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.look)

@@ -1,10 +1,11 @@
 """Everyone met so far, and the voice each of them uses."""
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QWidget
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
+from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QWidget
 
 from ensemble import FEMALE, NAMES, describe, identity
 from ui import theme
-from ui.widgets import Choice, Elided, Portrait, Slide, button, card, column, label, row, rule
+from ui.widgets import Choice, Elided, Portrait, Slide, button, card, column, draw_portrait, label, row, rule
 
 NARRATOR = 'Narrator'
 GROUPS = {'Any': '', 'Human': 'Human', 'Narrator': 'Reads anything without a speaker'}
@@ -12,6 +13,38 @@ GROUPS = {'Any': '', 'Human': 'Human', 'Narrator': 'Reads anything without a spe
 
 def pretty(sid):
     return NAMES[sid].replace(' + ', ' and ')
+
+
+VOICE = Qt.ItemDataRole.UserRole+1
+
+
+class Person(QStyledItemDelegate):
+    """One row of the list, painted only while it is in view. Somebody may have met thousands of people."""
+    HEIGHT = 56
+
+    def sizeHint(self, *_):
+        return QSize(200, self.HEIGHT)
+
+    def paint(self, p, option, index):
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        chosen = option.state & QStyle.StateFlag.State_Selected
+        if chosen or option.state & QStyle.StateFlag.State_MouseOver:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.RAISED if chosen else '#1c3033'))
+            p.drawRoundedRect(option.rect, 10, 10)
+        name, voice = index.data(Qt.ItemDataRole.UserRole), index.data(VOICE)
+        spot = option.rect.topLeft()+QPoint(9, 11)
+        draw_portrait(p, spot.x(), spot.y(), 34, name)
+        small = QFont(option.font)
+        small.setPixelSize(12)
+        for text, font, colour, top in ((name or NARRATOR, option.font, theme.TEXT, 8), (voice, small, theme.FAINT, 29)):
+            place = QRect(spot.x()+45, option.rect.y()+top, option.rect.right()-spot.x()-52, 20)
+            p.setFont(font)
+            p.setPen(QColor(colour))
+            p.drawText(place, Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine,
+                       QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, place.width()))
+        p.restore()
 
 
 class Cast(QWidget):
@@ -29,6 +62,9 @@ class Cast(QWidget):
         self.list = QListWidget()
         self.list.setAccessibleName('Characters')
         self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.list.setItemDelegate(Person(self.list))
+        self.list.setUniformItemSizes(True)
+        self.list.setMouseTracking(True)
         self.list.currentItemChanged.connect(self.picked)
         self.new = button('', self.add)
         left = QWidget()
@@ -77,24 +113,19 @@ class Cast(QWidget):
         rows += [c for c in self.core.characters()]
         found = [c for c in rows if text in identity(c['name'] or NARRATOR)]
         self.new.setVisible(bool(text) and not any(identity(c['name'] or NARRATOR) == text for c in rows))
-        self.new.setText(f'Add “{self.search.text().strip()[:24]}”')
+        self.new.setText(f'Add “{self.search.text().strip()[:24]}”'.replace('&', '&&'))
         self.filling = True
+        place = self.list.verticalScrollBar().value()
         self.list.clear()
         for c in found:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, c['name'])
             item.setData(Qt.ItemDataRole.AccessibleTextRole, c['name'] or NARRATOR)
-            item.setSizeHint(QSize(200, 56))
+            item.setData(VOICE, pretty(c['sid']))
             self.list.addItem(item)
-            face = Portrait(34)
-            face.show_name(c['name'])
-            line = QWidget()
-            line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            line.setLayout(row(face, column(label(c['name'] or NARRATOR), label(pretty(c['sid']), 'small'), gap=0),
-                               None, gap=11, margins=(9, 6, 8, 6)))
-            self.list.setItemWidget(item, line)
             if identity(c['name']) == identity(self.name):
                 self.list.setCurrentItem(item)
+        self.list.verticalScrollBar().setValue(place)       # Stay where somebody is looking.
         self.filling = False
 
     def picked(self, item, _=None):
@@ -105,6 +136,8 @@ class Cast(QWidget):
         self.search.clear()
         self.show_name(name)
         self.fill()
+        if self.list.currentItem():
+            self.list.scrollToItem(self.list.currentItem())
 
     def add(self):
         name = ' '.join(self.search.text().split())
@@ -123,6 +156,9 @@ class Cast(QWidget):
             self.show_name(self.name)
 
     def show_name(self, name):
+        if self.settle.isActive() and name != self.name:      # The slider was moved a moment ago, for somebody else.
+            self.settle.stop()
+            self.core.assign(self.name, pitch=self.depth.value()/10)
         self.name = name
         c = self.core.character(name)
         self.filling = True
@@ -178,8 +214,10 @@ class Cast(QWidget):
         self.core.preview(self.name, self.sample())
 
     def release(self):
+        self.settle.stop()
         self.core.release(self.name)
 
     def forget(self):
+        self.settle.stop()
         name, self.name = self.name, ''
         self.core.forget(name)

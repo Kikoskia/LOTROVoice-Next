@@ -123,6 +123,7 @@ class Window(QWidget):
         self.setLayout(main)
 
         self.note = QLabel(self)
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
         self.note.setObjectName('note')
         self.note.setWordWrap(True)
         self.note.setStyleSheet(f'background:{theme.RAISED};border:1px solid {theme.GOLD};border-radius:10px;padding:11px 16px;')

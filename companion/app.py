@@ -1,10 +1,20 @@
 """LOTRO Voice Next. Opens, prepares itself and starts listening."""
-from contextlib import suppress
-import faulthandler
 import sys
+# Python looks in the folder of the program first. Put it last, so that a file that somebody has placed there, such as
+# a traceback.py in a folder of downloads, can never stand in for a part of Python.
+if sys.path and __name__ == '__main__':
+    sys.path.append(sys.path.pop(0))
+
+from contextlib import suppress     # noqa: E402
+import faulthandler
+import os
 import threading
 import time
 import traceback
+
+# These would let any other program choose what Qt loads into this one.
+for setting in ('QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_QPA_PLATFORMTHEME'):
+    os.environ.pop(setting, None)
 
 # Must come first. The Windows text reader carries an older C++ runtime, and Qt
 # crashes when that copy is already loaded.
@@ -128,7 +138,15 @@ def main():
         record(companion.root)
         companion.start()
     companion, window = build(core.data_folder(), begin=begin)
-    server.newConnection.connect(lambda: (server.nextPendingConnection().deleteLater(), window.reveal()))
+    last = [0.]
+
+    def called():
+        """Another start of the app. Any program could do that, so it may not do it all the time."""
+        server.nextPendingConnection().deleteLater()
+        if time.monotonic()-last[0] > 2:
+            last[0] = time.monotonic()
+            window.reveal()
+    server.newConnection.connect(called)
     keys = Hotkeys(companion.prefs['shortcuts'], window.bridge.tell).start()
     window.rebind = lambda: keys.rebind(companion.prefs['shortcuts'])
     window.show()

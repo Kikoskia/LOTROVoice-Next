@@ -167,7 +167,11 @@ class Output:
         header = Header(c.addressof(data),len(pcm))
         check(self.mm.waveOutPrepareHeader(self.handle,c.byref(header),c.sizeof(Header)))
         self.pending.append((header,data))
-        check(self.mm.waveOutWrite(self.handle,c.byref(header),c.sizeof(Header)))
+        code = self.mm.waveOutWrite(self.handle,c.byref(header),c.sizeof(Header))
+        if code:        # Whoever handed it over still has it. close() must not return it as well.
+            self.pending.pop()
+            self.mm.waveOutUnprepareHeader(self.handle,c.byref(header),c.sizeof(Header))
+            check(code)
 
     def moved(self):
         """Devices came or went, or another one became the default."""

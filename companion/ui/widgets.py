@@ -1,17 +1,41 @@
 """Small reusable pieces."""
 import hashlib
+import html
 import math
+import os
+import subprocess
+import sys
 
-from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRect, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
+from access import system
 from ui import theme
 
 
+def open_by_windows(what):
+    """Show a folder or a page of the Windows settings.
+
+    The Explorer that is already running does it, with the ordinary rights of the person, even if this app has more.
+    """
+    if sys.platform == 'win32':
+        explorer = os.path.join(os.path.dirname(system()), 'explorer.exe')
+        subprocess.Popen(f'"{explorer}" "{what}"')
+    else:
+        QDesktopServices.openUrl(QUrl(what) if ':' in what else QUrl.fromLocalFile(what))
+
+
+def plain(text):
+    """For places that Qt would read as formatted text, such as tooltips."""
+    return f'<span>{html.escape(text)}</span>' if '<' in text else text
+
+
 def label(text='', kind='', wrap=False):
-    item = QLabel(text)
+    item = QLabel()
+    item.setTextFormat(Qt.TextFormat.PlainText)     # Names and dialogue come off the screen. They are shown and never interpreted.
+    item.setText(text)
     item.setObjectName(kind)
     item.setWordWrap(wrap)
     return item
@@ -21,6 +45,7 @@ class Elided(QLabel):
     """One line that shortens itself when there is no room."""
     def __init__(self, kind=''):
         super().__init__()
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setObjectName(kind)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.full = ''
@@ -32,7 +57,7 @@ class Elided(QLabel):
     def fit(self):
         short = self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideRight, max(40, self.width()))
         super().setText(short)
-        self.setToolTip(self.full if short != self.full else '')
+        self.setToolTip(plain(self.full) if short != self.full else '')
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -206,19 +231,24 @@ class Portrait(QWidget):
         self.update()
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        size = self.width()
-        pick = hashlib.sha256(self.name.casefold().encode()).digest()[0]
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.PORTRAITS[pick % len(theme.PORTRAITS)] if self.name else '#35565a'))
-        p.drawEllipse(0, 0, size, size)
-        if not self.name:
-            p.drawPixmap(round(size*.22), round(size*.22), theme.draw(theme.ICONS['now'], round(size*.56)))
-            return
+        draw_portrait(QPainter(self), 0, 0, self.width(), self.name)
+
+
+def draw_portrait(p, x, y, size, name):
+    p.save()
+    p.translate(x, y)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pick = hashlib.sha256(name.casefold().encode('utf-8', 'replace')).digest()[0]
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(theme.PORTRAITS[pick % len(theme.PORTRAITS)] if name else '#35565a'))
+    p.drawEllipse(0, 0, size, size)
+    if name:
         p.setPen(QColor(theme.TEXT))
         p.setFont(theme.serif(round(size*.46), QFont.Weight.DemiBold))
-        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.name[:1].upper())
+        p.drawText(QRect(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, name[:1].upper())
+    else:
+        p.drawPixmap(round(size*.22), round(size*.22), theme.draw(theme.ICONS['now'], round(size*.56)))
+    p.restore()
 
 
 class Meter(QWidget):

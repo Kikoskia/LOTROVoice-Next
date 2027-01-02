@@ -341,7 +341,7 @@ class Cast:
     def __init__(self, *sounds):
         self.sounds, self.asked, self.streams = list(sounds), [], []
 
-    def take(self, text, sid, tempo=1., take=0, freedom=.7):
+    def take(self, text, sid, tempo=1., take=0, freedom=.7, cancelled=lambda: False):
         self.asked.append((text, sid, take))
         return self.sounds.pop(0) if len(self.sounds) > 1 else self.sounds[0]
 

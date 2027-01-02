@@ -15,7 +15,7 @@ import wave
 import zlib
 
 import troupe
-from troupe import ROLES, install, installed    # noqa: F401 - for those who only know this module
+from troupe import ROLES, install, installed, mend    # noqa: F401 - for those who only know this module
 
 
 def download(url, target, limit, report, attempts=5):
@@ -77,7 +77,7 @@ def read_pcm(path):
                 return None
             pcm = w.readframes(count)
             return pcm if len(pcm) == 2*count else None
-    except (OSError, EOFError, wave.Error, ValueError, OverflowError):
+    except (OSError, EOFError, wave.Error, ValueError, OverflowError, MemoryError):
         return None
 
 
@@ -257,8 +257,9 @@ class Engine:
             self.remember(key, sound, None)
         return self.sounds.get(key)
 
-    def speech(self, text, sid, tempo=1., level=0., energy=0., rest=400, pitch=0., after='', hurry=lambda: False):
-        """The take that follows on best, as 16-bit samples. hurry: the listener is about to wait, so be content with what there is."""
+    def speech(self, text, sid, tempo=1., level=0., energy=0., rest=400, pitch=0., after='', hurry=lambda: False, cancelled=lambda: False):
+        """The take that follows on best, as 16-bit samples. hurry: the listener is about to wait, so be content with what there is.
+        cancelled: nobody wants it any more. Then it ends at once, without a result."""
         import numpy as np
         import director
         key = self.key(text, sid, tempo, level, energy, rest, pitch, after)
@@ -269,7 +270,10 @@ class Engine:
         before, best, lowest = self.ending(after, ROLES[sid].pitch, pitch), None, None
         for n in range(self.TAKES):
             began = monotonic()
-            x = director.trim(np.asarray(self.troupe.take(text, sid, tempo, zlib.crc32(text.encode()) % 9973+n, .7+.12*energy)))
+            x = self.troupe.take(text, sid, tempo, zlib.crc32(text.encode()) % 9973+n, .7+.12*energy, cancelled=cancelled)
+            if cancelled():
+                return None
+            x = director.trim(np.asarray(x))
             self.pace = .8*self.pace+.2*min(20., len(x)/24000/max(.01, monotonic()-began))
             if len(x) < 2400 or np.abs(x).max() < .005:
                 continue

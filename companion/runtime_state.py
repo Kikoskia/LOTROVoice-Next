@@ -3,6 +3,7 @@
 import json
 import math
 import tempfile
+import time
 from ensemble import valid
 
 
@@ -35,10 +36,14 @@ def valid_record(row):
 def read_settings(path):
     if not path.exists():
         return {}, False
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return {}, True
+    for wait in (.1, .2, .4, .8, None):      # Another program may be looking at it, such as a virus scanner.
+        try:
+            raw = path.read_bytes()
+            break
+        except OSError:
+            if wait is None:
+                return {}, True
+            time.sleep(wait)
     try:
         data = json.loads(raw)
         if not isinstance(data, dict):

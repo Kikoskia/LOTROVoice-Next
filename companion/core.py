@@ -68,6 +68,8 @@ class Companion:
         self.prefs, self.recovered = runtime_state.read_settings(self.path)
         self.saved = None
         self.lock = threading.RLock()
+        for key in ('group', 'style', 'lore'):      # Choices for everybody in versions up to 0.6. Nothing shows or changes them any more.
+            self.prefs.pop(key, None)
         for key, value in DEFAULTS.items():
             self.prefs.setdefault(key, value)
         self.prefs['shortcuts'] = controls.complete(self.prefs.get('shortcuts'))
@@ -169,6 +171,7 @@ class Companion:
         self.problem, self.locked = '', False
         self.progress('Starting')
         try:
+            voice.mend(self.root)       # A file can be damaged after its download, by a power cut for example.
             if not voice.installed(self.root):
                 self.progress('Downloading voices', 0.)
                 voice.install(self.root, self.progress)
@@ -310,6 +313,9 @@ class Companion:
             self.current, self.stage, self.silent = value[0], 'played', ''
             self.tell('line', value)
         elif kind in ('silent', 'rendered'):
+            if kind == 'silent' and self.testing == 'running':      # Nobody has taken the two notes.
+                self.testing = 'failed'
+                self.tell('state')
             if not self.narrator.busy and self.current:
                 self.current = None
                 self.tell('state')
@@ -460,6 +466,8 @@ class Companion:
         if remember:
             self.history.appendleft(request)
         self.stage, self.latest = 'read', request
+        if self.testing == 'running':
+            self.testing = ''       # The two notes had to make way.
         self.narrator.say(request, policy)      # Before the slow parts.
         if remember:
             self.tell('history')
@@ -473,8 +481,12 @@ class Companion:
 
     def preview(self, name='', text=None):
         """Audition a character as they will sound in the game."""
-        said = next((r.text for r in self.history if name and r.name == name), '')
-        request = self.request(text or said[:220] or GREETING, name, save=False)
+        said = ''
+        for sentence, _ in feelings.sentences(next((r.text for r in self.history if name and r.name == name), '')):
+            if said and len(said)+len(sentence) > 220:
+                break
+            said += ' '+sentence
+        request = self.request(text or said.strip() or GREETING, name, save=False)
         request.sample = True
         self.speak(request, remember=False)
 
@@ -509,6 +521,8 @@ class Companion:
             self.testing, self.silent = 'passed', ''
             self.tell('state')
         self.testing = 'running'
+        if self.player.paused:
+            self.stop()
         self.player.add(Clip(chime(), on_start=heard))
         self.tell('state')
 
@@ -533,8 +547,10 @@ class Companion:
         if not key:
             return dict(key='', name='', sid=cast('', self.prefs), pitch=self.prefs.get('narrator_pitch', 0.),
                         group='Narrator', register=self.prefs.get('narrator_register', 'Balanced'), manual=True)
-        group, _, register = self.hints(name)
-        return dict(key=key, name=info.get('name', name), sid=cast(name, self.prefs, pool=CASTING),
+        hints = group, _, register = self.hints(name)
+        held = self.prefs.get('assignments', {}).get(key)
+        # Whoever was not met yet is shown with the voice they will get.
+        return dict(key=key, name=info.get('name', name), sid=held if valid(held) else ensemble.propose(key, self.prefs, hints, pool=CASTING),
                     pitch=info.get('pitch', ensemble.build(key, group)), group=info.get('group', group),
                     register=info.get('register', register), manual=info.get('manual', False))
 
@@ -625,9 +641,20 @@ class Companion:
             if not self.closed:
                 self.save()
 
+    def recall(self):
+        """The file could not be read at the start, perhaps because it was locked. Whoever is in it is not forgotten."""
+        found, _ = runtime_state.read_settings(self.path)
+        with self.lock:
+            for key in ('words',)+('assignments', 'cast_notes')*(found.get('cast') == self.prefs['cast']):
+                if found.get(key):
+                    self.prefs[key] = {**found[key], **self.prefs.get(key, {})}
+            self.narrator.rules = self.prefs.get('words', {})
+
     def save(self):
         with self.writing:
             self.unsaved.clear()
+            if self.recovered:
+                self.recall()
             with self.lock:
                 if self.watcher.spot:
                     self.prefs['spot'] = [round(v, 4) for v in self.watcher.spot]
@@ -639,10 +666,13 @@ class Companion:
                     runtime_state.backup_settings(self.path)
                     self.recovered = False
                 temp = self.path.with_suffix('.tmp')
-                temp.write_text(payload, encoding='utf-8')
+                with temp.open('w', encoding='utf-8') as out:
+                    out.write(payload)
+                    out.flush()
+                    os.fsync(out.fileno())      # Or a power cut could leave nothing but the name of the file.
                 temp.replace(self.path)
                 self.saved = payload
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 self.tell('note', 'Settings could not be saved. '+str(exc))
 
     # ---- optional extras ---------------------------------------------------
@@ -662,7 +692,16 @@ class Companion:
                  'add-on': ask(lambda: f'wrote {heard} s ago' if isinstance(heard := screen.addon(), int) else heard), 'quest library': self.library.ready, 'voices made': f'{self.engine.pace:.1f} times as fast as they are heard',
                  'cause': self.cause or 'none', 'closed files': ask(lambda: [p.name for p in access.locked(self.root)]),
                  'processor threads': os.cpu_count(), 'free memory': f'{voice.free_memory()/1e9:.1f} GB', **ask(screen.facts)}
-        return '\n'.join(f'{k}: {v}' for k, v in facts.items())
+        return self.nameless('\n'.join(f'{k}: {v}' for k, v in facts.items()))
+
+    @staticmethod
+    def nameless(text):
+        """Errors may name a file, and the folders around it name the person."""
+        text = FOLDERS.sub('', text)
+        for name in {os.path.basename(os.path.expanduser('~')), os.environ.get('USERNAME')}:
+            if name:
+                text = re.sub(rf'(?<!\w){re.escape(name)}(?!\w)', 'user', text, flags=re.I)
+        return text
 
     def save_report(self, version, extra=''):
         """The report with the last readings and their pictures, as a file the user can send. Returns its path."""
@@ -670,11 +709,7 @@ class Companion:
         folder = self.root/'reports'
         folder.mkdir(exist_ok=True)
         path = folder/time.strftime('LOTRO Voice %Y-%m-%d %H-%M.zip')
-        # Errors may name a file, and the folders around it name the person.
-        facts = FOLDERS.sub('', f'{self.report(version)}\n{extra}'.strip())
-        for name in {os.path.basename(os.path.expanduser('~')), os.environ.get('USERNAME')}:
-            if name:
-                facts = re.sub(rf'(?<!\w){re.escape(name)}(?!\w)', 'user', facts, flags=re.I)
+        facts = self.nameless(f'{self.report(version)}\n{extra}'.strip())
         now, blocks = time.monotonic(), []
         with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as pack:
             pack.writestr('report.txt', facts)

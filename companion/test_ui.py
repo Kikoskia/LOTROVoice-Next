@@ -196,6 +196,46 @@ class Interface(unittest.TestCase):
         self.assertFalse(button.guard.isActive())
         self.assertIn('stays there', button.describe())
 
+    def test_what_comes_off_the_screen_is_never_interpreted(self):
+        """Other players choose some of the names. A picture in one could make Windows call on a foreign computer."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QLabel, QTextEdit
+        name, text = '<img src="file:////stranger/share/x.png"><b>Mallory</b>', '<h1>Huge</h1> <a href="file:///x">Click here.</a>'
+        self.core.dialogue(text, name, True, time.monotonic())
+        self.pump(.3)
+        self.window.go(1)
+        self.window.cast.open(name)
+        self.window.toast(name)
+        self.pump(.1)
+        labels = self.window.findChildren(QLabel)
+        self.assertTrue(any(name[:20] in item.text() for item in labels))
+        for item in labels:
+            self.assertTrue(item.textFormat() == Qt.TextFormat.PlainText or not Qt.mightBeRichText(item.text())
+                            if hasattr(Qt, 'mightBeRichText') else item.textFormat() == Qt.TextFormat.PlainText or '<' not in item.text())
+            self.assertNotIn('<img', item.toolTip())
+        self.assertIn(text, [item.toPlainText() for item in self.window.findChildren(QTextEdit)])
+
+    def test_thousands_of_characters(self):
+        import ensemble
+        people = {}
+        for n in range(3000):
+            ensemble.remember(f'Somebody {n}', people)
+        self.core.prefs.update(people)
+        self.window.go(1)
+        began = time.monotonic()
+        for _ in range(5):
+            self.window.hear('history', None)
+            self.qt.processEvents()
+        self.assertLess(time.monotonic()-began, 2.5)        # It took minutes once.
+        cast = self.window.cast
+        self.assertEqual(cast.list.count(), 3001)
+        cast.open('Somebody 2999')
+        self.pump(.1)
+        self.assertTrue(cast.list.viewport().rect().intersects(cast.list.visualItemRect(cast.list.currentItem())))
+        place = cast.list.verticalScrollBar().value()
+        cast.fill()
+        self.assertEqual(cast.list.verticalScrollBar().value(), place)
+
     def test_missing_sound_is_explained(self):
         home, settings = self.window.home, self.window.settings
         self.core.event('audio_error', 'Windows audio error 2')
@@ -216,10 +256,10 @@ class Interface(unittest.TestCase):
         self.assertEqual(settings.copy.text(), 'Copied')
         self.pump(3, lambda: settings.copy.text() == 'Copy report')
         self.assertEqual(settings.copy.text(), 'Copy report')
-        with patch('ui.settings.QDesktopServices.openUrl') as opened:
+        with patch('ui.settings.open_by_windows') as opened:
             settings.details.click()
         folder = self.core.root/'reports'
-        self.assertEqual(pathlib.Path(opened.call_args.args[0].toLocalFile()), folder)
+        self.assertEqual(pathlib.Path(opened.call_args.args[0]), folder)
         with zipfile.ZipFile(*folder.iterdir()) as pack:
             self.assertIn('button on the quest: ', pack.read('report.txt').decode())
         self.assertEqual(settings.details.text(), 'Saved')

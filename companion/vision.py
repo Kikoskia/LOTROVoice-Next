@@ -11,7 +11,7 @@ import quest_index
 
 PRIVATE = re.compile(r'@|https?://|\b(?:password|account name|username|private message|whispers?|tells you|kinship chat|credit card|login|log in|sign in|billing|email address|enter code)\b', re.I)
 CHAT = re.compile(r"\byou (?:tell|whisper(?: to)?|reply to) (?!me\b|us\b|him\b|her\b|them\b)[^\W\d_]+\s*[:,]|\bto [^\W\d_]{2,24}\s*:"
-                  r'|\[.{1,28}\]|^\w{2,24}\s*:|\b(?:says|tells|shouts|chat channel|world chat)\b\s*[:,]', re.I)
+                  r'|\[.{1,28}\]|\]\s*[^\W\d_]{2,24}(?: [^\W\d_]{2,24})?\s*:|^\w{2,24}\s*:|\b(?:says|tells|shouts|chat channel|world chat)\b\s*[:,]', re.I)
 BLOCK = re.compile(r'\b(?:backpacks?|inventory|bags? ?\d|item level|durability|armou?r value|binds? (?:on|to)|bound to|sell value|minimum level|requires level|damage per second|auction house|wallet|mailbox|quest log|crafting panel|vendor|key mapping|options|settings|graphics|audio options|interface settings|logout|log out|quit game|character panel|equipment|vault|lotro store|buyback|trade request|delete item|fellowship invitation|invite to|confirm purchase|auctioneer)\b|[+]\d+|\d+ ?/ ?\d+', re.I)
 META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\s*:?$|choose (?:one|a reward)|select a reward|bestow quest|completing this quest will|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
 BUTTON = re.compile(r'^(?:accept|decline|finish|continue|complete|bestow)(?: now| quest)?$', re.I)

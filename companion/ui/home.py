@@ -1,10 +1,11 @@
 """What is happening right now: the status, the line being spoken and the last few lines."""
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QTextCharFormat, QTextCursor
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QFrame, QProgressBar, QSizePolicy, QTextEdit, QWidget
 
 from ui import theme
-from ui.widgets import Elided, Meter, Portrait, Switch, button, card, column, empty, label, row, rule, scroll, tool
+from ui.widgets import (Elided, Meter, Portrait, Switch, button, card, column, empty, label, open_by_windows, row, rule, scroll,
+                        tool)
 
 COLOURS = {'problem': theme.RED, 'setup': theme.AMBER, 'held': theme.AMBER, 'speaking': theme.GOLD,
            'off': theme.FAINT, 'listening': theme.GREEN, 'waiting': theme.MUTED}
@@ -57,7 +58,8 @@ class Entry(QWidget):
         super().__init__()
         face = Portrait(34)
         face.show_name(request.name)
-        name = label(request.name or 'Narrator')
+        name = Elided()
+        name.setText(request.name or 'Narrator')
         name.setStyleSheet('font-weight:600;')
         said = Elided('muted')
         said.setText(request.text)
@@ -95,12 +97,13 @@ class Home(QWidget):
             button('Keep them', self.decline, 'plain'), button('Delete old voices', self.core.clear_leftovers, 'primary'), gap=12))
         self.offer.layout().itemAt(0).layout().setStretch(0, 1)
 
-        self.face, self.name, self.voice = Portrait(48), label(kind='head'), label(kind='muted')
+        self.face, self.name, self.voice = Portrait(48), Elided('head'), label(kind='muted')
         self.meter = Meter()
         self.change = button('Change voice', self.change_voice, 'plain')
         self.words = Words()
         self.sample = button('Hear a sample', lambda: self.core.preview(), 'primary')
-        who = row(self.face, column(self.name, self.voice, gap=1), None, self.meter, self.change, gap=14)
+        who = row(self.face, column(self.name, self.voice, gap=1), self.meter, self.change, gap=14)
+        who.setStretch(1, 1)
         self.now = card(who, self.words, row(self.sample, None), gap=14, pad=22)
 
         self.recent_title = label('Earlier', 'head')
@@ -204,10 +207,10 @@ class Home(QWidget):
             self.host.open_character(self.shown.name)
 
     def open_language(self):
-        QDesktopServices.openUrl(QUrl('ms-settings:regionlanguage'))
+        open_by_windows('ms-settings:regionlanguage')
 
     def open_sound(self):
-        QDesktopServices.openUrl(QUrl('ms-settings:sound'))
+        open_by_windows('ms-settings:sound')
 
     def decline(self):
         self.core.set('keep_old', True)

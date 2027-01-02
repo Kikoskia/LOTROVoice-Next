@@ -14,6 +14,16 @@ WINDOWS = sys.platform == 'win32'
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+def system(*name):
+    """A program of Windows by its full path, so that another one of the same name can never run in its place."""
+    if not WINDOWS:
+        return os.path.join('', *name)
+    import ctypes
+    folder = ctypes.create_unicode_buffer(260)
+    ctypes.windll.kernel32.GetSystemDirectoryW(folder, 260)
+    return os.path.join(folder.value, *name)
+
+
 def denied(exc):
     """Not allowed, as opposed to being in use by another program."""
     return isinstance(exc, PermissionError) and getattr(exc, 'winerror', None) in (None, 5)
@@ -49,14 +59,17 @@ def entry(root, exc):
 
 def commands(paths, owner):
     """Give the files back to this person, with the ordinary permissions of the folder around them."""
+    tool = system('icacls.exe')
     for path in paths:
-        yield f'icacls "{path}" /setowner "{owner}" /t /c /q'
-        yield f'icacls "{path}" /reset /t /c /q'
+        # /l: a link is a link, and never the way to files elsewhere. A % would be a variable of the command line.
+        if '%' not in str(path) and not (path.is_symlink() or path.is_junction()):
+            yield f'{tool} "{path}" /setowner "{owner}" /t /c /l /q'
+            yield f'{tool} "{path}" /reset /t /c /l /q'
 
 
 def account():
     """Who we are, as Windows identifies people. Names may be translated or belong to two accounts."""
-    line = subprocess.run(['whoami', '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True, creationflags=QUIET).stdout
+    line = subprocess.run([system('whoami.exe'), '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True, creationflags=QUIET).stdout
     return '*'+line.strip().rsplit(',', 1)[-1].strip('"')
 
 
@@ -115,9 +128,11 @@ def repair(root, named=None):
     paths = sorted({*locked(root), *([named] if named and named.exists() else [])})
     if paths:
         line = ' & '.join(commands(paths, account()))
+        if not line:
+            return False
         if administrator():
-            subprocess.run(f'cmd.exe /d /s /c "{line}"', capture_output=True, creationflags=QUIET)
-        elif not elevated('cmd.exe', f'/d /s /c "{line}"', wait=True):
+            subprocess.run(f'"{system("cmd.exe")}" /d /s /c "{line}"', capture_output=True, creationflags=QUIET)
+        elif not elevated(system('cmd.exe'), f'/d /s /c "{line}"', wait=True):
             return False
     return not locked(root)
 
@@ -126,11 +141,12 @@ def wanted(root):
     """Start as administrator, unless the person switched that off."""
     try:
         return json.loads((Path(root)/'settings.json').read_text('utf-8')).get('admin') is not False
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return True
 
 
 def restart():
     """Start again as administrator. False when Windows or the person said no; then this copy carries on."""
-    arguments = subprocess.list2cmdline([os.path.abspath(sys.argv[0]), *sys.argv[1:]])
+    # -E and -s: nothing that another program may have set changes which files Python loads.
+    arguments = subprocess.list2cmdline(['-E', '-s', os.path.abspath(sys.argv[0]), *sys.argv[1:]])
     return elevated(sys.executable, arguments, show=1)

@@ -1,8 +1,7 @@
 """Preferences. Everything here already works with its default."""
 import threading
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPushButton, QWidget
 
 import controls
@@ -10,7 +9,8 @@ import live_audio
 import screen
 from ui import theme
 from ui.picker import Picker
-from ui.widgets import Choice, Segments, Slide, Switch, button, card, column, empty, label, row, rule, scroll, tool
+from ui.widgets import (Choice, Elided, Segments, Slide, Switch, button, card, column, empty, label, open_by_windows, row, rule, scroll,
+                        tool)
 
 
 class KeyButton(QPushButton):
@@ -181,7 +181,7 @@ class Settings(QWidget):
                                   button('Open data folder', self.folder)),
                     line('Something does not work?', 'Copy report takes what the app can see of the game and your sound devices, without '
                          'dialogue and names. Save details makes a file that also holds pictures of the game and the text of the last '
-                         'few quests. It stays on this computer until you send it.', self.wrap(self.copy, self.details))),
+                         'few quests. Chat can be in the pictures, so look at them before you send it. It stays on this computer until then.', self.wrap(self.copy, self.details))),
             None, gap=24, margins=(32, 28, 32, 28)))
         self.setLayout(column(scroll(body), gap=0))
         self.plugged.connect(self.plug_text.setText)
@@ -204,7 +204,7 @@ class Settings(QWidget):
     def sound_state(self):
         """What is known about the way from a line to the speakers."""
         core = self.core
-        if core.testing == 'running':
+        if core.testing == 'running' and not core.silent:
             return 'Playing two notes…'
         if core.silent or core.testing == 'failed':
             return core.silent or 'Windows did not take the sound.'
@@ -316,8 +316,10 @@ class Settings(QWidget):
     def show_words(self):
         empty(self.words)
         for word, sound in self.core.prefs.get('words', {}).items():
-            box = QWidget()
-            box.setLayout(row(label(word), label(sound, 'muted'), None,
+            box, written, said = QWidget(), Elided(), Elided('muted')
+            written.setText(word)
+            said.setText(sound)
+            box.setLayout(row(written, said,
                               tool('close', f'Remove {word}', lambda word=word: self.drop_word(word), theme.MUTED, size=16)))
             self.words.addWidget(box)
 
@@ -336,6 +338,9 @@ class Settings(QWidget):
 
     # Reading the game
     def pick(self, name):
+        for earlier in self.host.findChildren(Picker):      # One at a time, however often it is asked for.
+            earlier.timer.stop()
+            earlier.deleteLater()
         Picker(self.host, name).begin()
 
     def clear_layouts(self):
@@ -357,4 +362,4 @@ class Settings(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def folder(self, path=None):
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path or self.core.root)))
+        open_by_windows(str(path or self.core.root))

@@ -72,6 +72,7 @@ class Base(unittest.TestCase):
         for target, name, value in (
                 (core.voice, 'Engine', lambda root: self.voice),
                 (core.voice, 'installed', lambda root: self.installed),
+                (core.voice, 'mend', lambda root: False),
                 (quest_index.Library, 'install', lambda *_: None),
                 (quest_index.Library, 'ready', True),
                 (screen, 'game', lambda: self.window),

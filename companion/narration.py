@@ -109,7 +109,8 @@ class Narrator:
         self.playing = None
         self.closed = False
         self.wake = threading.Condition()
-        threading.Thread(target=self.run, name='narration', daemon=True).start()
+        self.thread = threading.Thread(target=self.run, name='narration', daemon=True)
+        self.thread.start()
 
     @property
     def busy(self):
@@ -197,6 +198,9 @@ class Narrator:
         with self.wake:
             self.closed = True
             self.wake.notify_all()
+        # The program must not end while this one is inside the voice library. It stops within a piece of 80 ms.
+        if self.thread is not threading.current_thread():
+            self.thread.join(3)
 
     def tell(self, kind, value=None):
         """Nothing a listener does may end the synthesis thread."""
@@ -252,8 +256,8 @@ class Narrator:
         what = telling.what
         pcm = self.engine.shelved(*what)
         if pcm or self.player.ahead > SHORT:
-            return telling.publish(pcm or self.engine.speech(
-                *what, hurry=lambda: self.player.ahead < SHORT or telling.cancelled()))
+            pcm = pcm or self.engine.speech(*what, hurry=lambda: self.player.ahead < SHORT, cancelled=telling.cancelled)
+            return pcm and telling.publish(pcm)
         # Somebody waits. So it is heard as it is made.
         stream = Stream(len(what[0])/15, self.engine.pace)
         begun = False

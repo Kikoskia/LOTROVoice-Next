@@ -123,9 +123,27 @@ ROLES = [Role(*row) for row in [
 ]]
 
 
+def files(root):
+    """Every file the voices consist of, and its digest."""
+    yield from ((root/FOLDER/name, digest) for name, (_, digest) in FILES.items())
+    yield from ((root/FOLDER/'sources'/(name+'.safetensors'), digest) for name, (_, digest) in SOURCES.items())
+
+
 def installed(root):
-    folder = root/FOLDER
-    return all((folder/name).is_file() for name in FILES) and all((folder/'sources'/(name+'.safetensors')).is_file() for name in SOURCES)
+    return all(path.is_file() for path, _ in files(root))
+
+
+def mend(root):
+    """Throw away what was damaged, by a power cut for example, so that it is fetched again. Says whether there was anything."""
+    found = False
+    for path, digest in files(root):
+        if path.is_file():
+            with path.open('rb') as file:
+                good = hashlib.file_digest(file, 'sha256').hexdigest() == digest
+            if not good:
+                path.unlink()
+                found = True
+    return found
 
 
 def install(root, report=lambda text, fraction=None: None):
@@ -204,12 +222,18 @@ class Troupe:
         name = f'role-{number}'
         if name not in self.known:
             role = ROLES[number]
-            values = table(self.folder/'sources'/(role.first+'.safetensors'))
-            if role.second:
-                values = role.share*values+(1-role.share)*table(self.folder/'sources'/(role.second+'.safetensors'))
-            with workspace(self.folder) as folder:
-                write_table(folder/'voice.safetensors', values)
-                self.stage.add_voice(name, str(folder/'voice.safetensors'))
+            source = self.folder/'sources'/(role.first+'.safetensors')
+            try:
+                if role.second:
+                    values = role.share*table(source)+(1-role.share)*table(self.folder/'sources'/(role.second+'.safetensors'))
+                    with workspace(self.folder) as folder:
+                        write_table(folder/'voice.safetensors', values)
+                        self.stage.add_voice(name, str(folder/'voice.safetensors'))
+                else:
+                    self.stage.add_voice(name, str(source))
+            except OSError:     # The disk is full, for example. One of the two is better than silence, and next time it is tried again.
+                self.stage.add_voice(name, str(source))
+                return name
             self.known.add(name)
         return name
 
@@ -229,7 +253,12 @@ class Troupe:
         finally:
             sound.close()
 
-    def take(self, *what, **how):
+    def take(self, *what, cancelled=lambda: False, **how):
         import numpy as np
-        parts = list(self.flow(*what, **how))
+        parts, flow = [], self.flow(*what, **how)
+        for x in flow:
+            parts.append(x)
+            if cancelled():
+                flow.close()
+                break
         return np.concatenate(parts) if parts else np.zeros(0, np.float32)

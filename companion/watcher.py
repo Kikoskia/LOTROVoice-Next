@@ -85,7 +85,7 @@ class Watcher:
                 migrated.path = self.path
                 migrated.commit(migrated.items)
             self.memory = vision.Memory(self.path)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             self.problem = 'Saved layouts could not be opened. Clear them in Settings to start fresh.'
 
     def reset(self):
@@ -456,7 +456,9 @@ class Watcher:
         if self.gone(window):
             return
         scene = vision.detect(words, (width, height), screen.npc(), self.lookup(kind))
-        reason = 'Text layout' if scene else 'No quest on screen'
+        # What may be private is not kept for a report, see keep().
+        private = not scene and any(vision.PRIVATE.search(r.text) or vision.CHAT.search(r.text) for r in vision.rows(words))
+        reason = 'Text layout' if scene else 'No quest, and private text on screen' if private else 'No quest on screen'
 
         def settled():
             if self.last and scene.text and vision.echoes(scene.text, self.last.text):

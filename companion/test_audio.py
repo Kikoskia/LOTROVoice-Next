@@ -448,7 +448,7 @@ class Engine:
         self.voices.append(sid)
         return b'\1\1'*(BLOCK*len(text))
 
-    def speech(self, *what, hurry=lambda: False):
+    def speech(self, *what, hurry=lambda: False, cancelled=lambda: False):
         self.asked.append(what)
         return self.make(*what[:2])
 
