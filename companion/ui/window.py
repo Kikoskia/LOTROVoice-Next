@@ -110,6 +110,7 @@ class Window(QWidget):
                               row(label(f'Version {version}', 'small'), margins=(6, 4, 0, 0)), gap=5, margins=(14, 22, 14, 14)))
         side.layout().itemAt(side.layout().count()-2).layout().setStretch(1, 1)
 
+        self.overlay = Overlay(core.press)
         self.home, self.cast, self.settings = Home(self), Cast(self), Settings(self)
         self.pages = QStackedWidget()
         for page in (self.home, self.cast, self.settings):
@@ -130,7 +131,6 @@ class Window(QWidget):
         self.note_timer.setSingleShot(True)
         self.note_timer.timeout.connect(self.note.hide)
 
-        self.overlay = Overlay(core.press)
         self.build_tray()
         bridge.news.connect(self.hear)
         # Several pieces of news in a row are shown together, and nothing is drawn while hidden.

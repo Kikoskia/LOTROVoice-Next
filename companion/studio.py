@@ -79,6 +79,8 @@ class Studio:
         self.problem = ''
         self.serial = 0
         self.last_stats = {}
+        self.pace = None                  # Seconds of speech made per second, lately.
+        self.priority = 'not asked'
 
     @property
     def ready(self):
@@ -176,9 +178,12 @@ class Studio:
             self._lost(child)
             raise TimeoutError('The expressive voice took too long. Another program may be using the GPU.')
 
-        if fresh and read(time.monotonic()+300) is None:
-            self.unload()
-            raise InterruptedError('Loading stopped')
+        if fresh:
+            hello = read(time.monotonic()+300)
+            if hello is None:
+                self.unload()
+                raise InterruptedError('Loading stopped')
+            self.priority = hello.get('priority','normal')
         send(dict(job,id=serial))
         deadline = time.monotonic()+(300 if job.get('prime') else 90)
         while True:
@@ -188,6 +193,9 @@ class Studio:
                 raise InterruptedError('Speech stopped')
             if 'pcm' not in result:
                 self.last_stats = result
+                if result.get('render') and result.get('seconds',0)>1:
+                    pace = result['seconds']/result['render']
+                    self.pace = pace if self.pace is None else (self.pace+pace)/2
                 return result
             if output:
                 output(base64.b64decode(result['pcm'],validate=True))
@@ -223,7 +231,7 @@ class Studio:
             target = tmp/'take.wav'
             announced = False
             if publish is not None and job.get('engine')=='Live':
-                live = Stream()
+                live = Stream(len(job.get('text',''))/16+job.get('gap',0)/1000, self.pace)
                 def push(block):
                     nonlocal announced
                     live.put(shape.push(block) if shape else block)

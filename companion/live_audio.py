@@ -7,14 +7,56 @@ import wave
 
 
 class Stream:
-    def __init__(self):
+    """Sound that is still being made, perhaps more slowly than it is heard.
+
+    A game that keeps the graphics card busy can slow the voice down. From the pace
+    follows how much must be in hand, so that a sentence is heard in one piece.
+    """
+    LEAST, MOST = .35, 2.4      # Seconds to have in hand. More silence than that is worse than a pause between phrases.
+
+    def __init__(self, seconds=0., pace=None, clock=time.monotonic):
         self.blocks = queue.Queue()
+        self.seconds, self.guess = seconds, pace    # Expected length, and seconds made per second the last times.
+        self.clock = clock
+        self.made = self.early = 0.
+        self.first = self.latest = None             # When sound arrived.
 
     def put(self, pcm):
+        if len(pcm):
+            self.latest = self.clock()
+            self.made += len(pcm)/48000
+            if self.first is None:
+                self.first, self.early = self.latest, self.made
         self.blocks.put(pcm)
 
     def finish(self):
         self.blocks.put(None)
+
+    @property
+    def pace(self):
+        """Seconds of speech made per second."""
+        if self.first is not None:
+            took = self.latest-self.first
+            if took > (.4 if self.guess is None else 1):
+                return (self.made-self.early)/took
+        return self.guess or 1.5
+
+    def reserve(self):
+        """Seconds that must be in hand before this may be heard, or be heard on."""
+        if self.guess is None and self.seconds and self.made == self.early:
+            return self.seconds     # The second piece tells how fast this voice is made.
+        pace = max(.2, self.pace)
+        left = max(0., self.seconds-self.made)
+        return min(self.MOST, max(self.LEAST, left*(1/pace-1)*1.15+.3)) if pace < 1.1 else self.LEAST
+
+    def late(self, held):
+        """What is in hand will run out before more arrives."""
+        if self.first is None:
+            return False
+        if self.pace >= 1.:
+            return False
+        every = (self.latest-self.first)/max(1e-9, self.made-self.early)*self.early if self.made > self.early else self.early/self.pace
+        return self.latest+every-self.clock() > held-.1
 
 
 class Format(c.Structure):

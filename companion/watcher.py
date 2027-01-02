@@ -18,6 +18,7 @@ import screen
 import vision
 
 STALL = 12          # Seconds after which a look at the screen counts as stuck.
+AGAIN = 1.5         # Seconds after which a quest window that comes back was opened anew.
 MARGIN = 24         # Pixels around the place where the last quest window was.
 
 
@@ -69,6 +70,8 @@ class Watcher:
         self.visible = 0.               # When one was last in view.
         self.framed = False             # The last dialogue stood in the usual window, so that closing it is noticed.
         self.shown = None               # Where it stands on screen, as last reported.
+        self.missing = 0.               # Since when the game has shown none, while it was in front.
+        self.reopened = False           # It was closed for a moment, so whoever opens it wants to hear it.
         self.opened = False             # It was closed before, so that someone else may be speaking now.
         self.whole = self.reading = 0.  # When the whole window is due for a look, and for reading.
         self.last_save = 0.
@@ -157,7 +160,7 @@ class Watcher:
             self.delay = .2
             self.report('waiting')
             now = time.monotonic()
-            self.visible = 0
+            self.visible = self.missing = 0
             self.frame(None, now)
             if now > self.search_next:
                 self.search_next = now+2
@@ -200,6 +203,12 @@ class Watcher:
             self.shown = place
             self.notify('quest', place)
 
+    def gone_missing(self, now, title):
+        """The game is in front and shows no quest window. title: but its title bar, so something lies over the rest."""
+        self.open = False
+        self.missing = 0. if title else self.missing or now
+        self.frame(None, now)
+
     def look(self, window, kind):
         """One look: at the place where quests open, or at the whole game window."""
         now = time.monotonic()
@@ -217,8 +226,8 @@ class Watcher:
             if not quest_panel.capped(view[t-top:max(t+1, b)-top, l-left:r-left]):
                 if self.open:
                     self.whole = 0      # Closed or moved? The next look takes in everything.
-                self.open, self.glance = False, None
-                return self.frame(None, now)
+                self.glance = None
+                return self.gone_missing(now, False)
             edge = 2*MARGIN     # Without the world around the window.
             mark = crc32(view[edge:-edge:5, edge:-edge:5].tobytes())
             if mark == self.glance and self.open:
@@ -232,7 +241,7 @@ class Watcher:
                 self.panel(window, panel.moved(left, top), view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]],
                            kind, now)
             else:
-                self.frame(None, now)
+                self.gone_missing(now, True)
             return
         view = self.mine.camera.grab(x, y, width, height)
         self.whole = now+(.35 if spot else 0)
@@ -243,7 +252,8 @@ class Watcher:
             self.glance = None
             self.panel(window, panel, view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]], kind, now)
             return
-        self.frame(None, now)
+        l, t, r, b = spot[4:] if spot else (0, 0, 0, 0)
+        self.gone_missing(now, r > l and quest_panel.capped(view[t:max(t+1, b), l:r]))
         return self.search(window, view, kind, now)
 
     def lookup(self, kind):
@@ -257,6 +267,9 @@ class Watcher:
             self.page = self.read = None    # It was closed in the meantime.
             self.opened = True              # Until it has been read.
         self.visible = now
+        if self.missing and now-self.missing > AGAIN:
+            self.reopened = True
+        self.missing = 0
         self.whole = now+1.
         l, t, r, b = panel.outer
         self.frame((x+l, y+t, x+r, y+b), now)
@@ -270,6 +283,7 @@ class Watcher:
         page = quest_panel.prepare(body)
         if not kind and page.same(self.page):
             self.heard.still(now)
+            self.delay = .06        # The world shines through, so the picture never rests. The words do.
             self.monitor.observed('unchanged', time.monotonic()-now, 0)
             return
         partly = not kind and page.altered(self.read)
@@ -290,8 +304,10 @@ class Watcher:
             left, top, right, bottom = panel.body
             return page.same(quest_panel.prepare(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)))
         self.framed = True
+        if self.reopened and scene and scene.text:
+            self.heard.forget(scene.text, now)
         if self.judge(scene, reason, now, len(words), kind, settled, self.opened):
-            self.read, self.quest, self.opened = page, scene, False
+            self.read, self.quest, self.opened, self.reopened = page, scene, False, False
         else:
             self.page = None
             self.delay = 0

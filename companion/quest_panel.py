@@ -138,7 +138,14 @@ def locate(view):
             upper, lower = (low+y0)*step, (high+y0)*step
             if lower-upper > .065*width or lower >= h:
                 continue
-            buttons = runs(blue[low+y0:high+y0, x0:x1].any(axis=0), .012*width/step)
+            # The letters on a button cut it into pieces. The space between two buttons is wider.
+            pieces, buttons = runs(blue[low+y0:high+y0, x0:x1].any(axis=0), 2), []
+            for a, e in pieces:
+                if buttons and a-buttons[-1][1] < .026*width/step:
+                    buttons[-1] = buttons[-1][0], e
+                else:
+                    buttons.append((a, e))
+            buttons = [(a, e) for a, e in buttons if e-a >= .012*width/step]
             if not buttons or len(buttons) > 4:
                 continue
             first_button, last_button = (x0+buttons[0][0])*step, (x0+buttons[-1][1])*step

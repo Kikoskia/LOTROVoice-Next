@@ -113,10 +113,11 @@ class Stock:
         if not core.prefs.get('trail'):
             return 'Starts with the first quest you open, because then it knows where you are.'
         where = f' around level {self.level}' if self.level > 0 else ' in this area'
+        if core.expressive and core.player.ready:
+            return 'Waits while you play, because your graphics card is busy with the game. Continues when another window is in front.'
         if self.stale:
             return 'Looking for quests near you.'
         if not self.rows:
             return f'{self.ready} quests{where} are ready to start at once.'
-        when = ' Continues while the game is not in front, because your graphics card is busy with it otherwise.' \
-            if core.expressive else ''
+        when = ' Only while the game is not in front, because your graphics card is busy with it otherwise.' if core.expressive else ''
         return f'{max(0, self.ready-1)} of {self.total} quests{where} are ready.{when}'

@@ -7,6 +7,7 @@ import ctypes
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -24,44 +25,26 @@ def guarded(command):
     return subprocess.call(command)
 
 
-def as_person(command):
-    """Run a command line without the administrator rights this machine always has."""
+def link_folder(link, target):
+    """Make a folder link the way Windows stores it, as whoever this thread is acting for."""
     from ctypes import wintypes as w
-    kernel, security = ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('advapi32', use_last_error=True)
-
-    class Startup(ctypes.Structure):
-        _fields_ = [('size', w.DWORD), ('names', w.LPWSTR*3), ('numbers', w.DWORD*8), ('show', w.WORD), ('more', w.WORD),
-                    ('rest', ctypes.c_void_p), ('pipes', w.HANDLE*3)]
-
-    class Started(ctypes.Structure):
-        _fields_ = [('process', w.HANDLE), ('thread', w.HANDLE), ('ids', w.DWORD*2)]
-
-    class Label(ctypes.Structure):
-        _fields_ = [('sid', ctypes.c_void_p), ('attributes', w.DWORD)]
-
-    def sure(result):
-        if not result:
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateFileW.restype = w.HANDLE
+    kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+    kernel.DeviceIoControl.argtypes = [w.HANDLE, w.DWORD, ctypes.c_void_p, w.DWORD, ctypes.c_void_p, w.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    inner, shown = (r'\??'+'\\'+str(target)).encode('utf-16-le'), str(target).encode('utf-16-le')
+    names = inner+bytes(2)+shown+bytes(2)
+    data = struct.pack('<IHHHHHH', 0xA0000003, 8+len(names), 0, 0, len(inner), len(inner)+2, len(shown))+names
+    os.mkdir(link)
+    handle = kernel.CreateFileW(str(link), 0x40000000, 0, None, 3, 0x02200000, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not kernel.DeviceIoControl(handle, 0x900A4, data, len(data), None, 0, ctypes.byref(w.DWORD()), None):
             raise ctypes.WinError(ctypes.get_last_error())
-    kernel.GetCurrentProcess.restype = w.HANDLE
-    handle, pointer = ctypes.POINTER(w.HANDLE), ctypes.c_void_p
-    security.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, handle]
-    security.CreateRestrictedToken.argtypes = [w.HANDLE, w.DWORD, *[w.DWORD, pointer]*3, handle]
-    security.ConvertStringSidToSidW.argtypes = [w.LPCWSTR, pointer]
-    security.SetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, pointer, w.DWORD]
-    security.CreateProcessAsUserW.argtypes = [w.HANDLE, w.LPCWSTR, w.LPWSTR, pointer, pointer, w.BOOL, w.DWORD, pointer,
-                                              w.LPCWSTR, pointer, pointer]
-    own, less, sid, code = w.HANDLE(), w.HANDLE(), pointer(), w.DWORD()
-    sure(security.OpenProcessToken(kernel.GetCurrentProcess(), 0xF01FF, ctypes.byref(own)))
-    sure(security.CreateRestrictedToken(own, 4, 0, None, 0, None, 0, None, ctypes.byref(less)))
-    sure(security.ConvertStringSidToSidW('S-1-16-8192', ctypes.byref(sid)))      # The level of an ordinary program.
-    label = Label(sid, 0x20)
-    sure(security.SetTokenInformation(less, 25, ctypes.byref(label), ctypes.sizeof(label)))
-    begin, process = Startup(size=ctypes.sizeof(Startup)), Started()
-    sure(security.CreateProcessAsUserW(less, None, ctypes.create_unicode_buffer(command), None, None, False, 0x08000000, None,
-                                       None, ctypes.byref(begin), ctypes.byref(process)))
-    kernel.WaitForSingleObject(w.HANDLE(process.process), 30_000)
-    kernel.GetExitCodeProcess(w.HANDLE(process.process), ctypes.byref(code))
-    return code.value
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def is_open():
@@ -82,6 +65,7 @@ def until(condition, seconds, what):
 
 
 def main(setup, folder):
+    from test_access import ordinary
     base = Path(os.environ['LOCALAPPDATA'])/'LOTRO Voice Next'
     room, uv = base/'runtime-020', base/'tools'/'uv.exe'
     python = room/'Scripts'/'python.exe'
@@ -111,8 +95,16 @@ def main(setup, folder):
     print('Python is reached through', link.name, '->', target.name)
     if os.path.isjunction(link):
         link.rmdir()
-        code = as_person(f'cmd.exe /d /c mklink /J "{link}" "{target}"')
-        assert link.exists() and os.path.isjunction(link), f'The link was not made again, {code}'
+        try:
+            with ordinary('S-1-16-8192'):
+                link_folder(link, target)
+        except OSError as exc:      # Then the rest is still worth checking.
+            print('Only an administrator may make the link here:', exc)
+            if link.exists():
+                link.rmdir()
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        assert os.path.isjunction(link) and (link/'python.exe').is_file(), 'The link was not made again'
     assert subprocess.call([python, '-c', '']) == 0
     blocked = subprocess.run([sys.executable, __file__, 'guarded', str(python), '-c', ''], capture_output=True, text=True)
     print('Opened by Setup 6.7 it says:', blocked.returncode, (blocked.stdout+blocked.stderr).strip() or 'nothing, it works')

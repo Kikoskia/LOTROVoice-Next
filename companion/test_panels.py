@@ -188,6 +188,22 @@ class Panels(unittest.TestCase):
                 self.assertTrue(all(abs(m-n)<4 for m,n in zip(near.body,panel.body)),(near.body,panel.body))
 
     @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
+    def test_letters_that_cut_the_buttons_into_pieces(self):
+        """Seen in a wide window at 2560 by 1600: the letters leave five or more pieces of blue."""
+        import stage
+        from PIL import ImageDraw
+        for zoom in (1., 1.3):
+            image = stage.scenery((1600, 1100), 'plain')
+            stage.quest(image, 'The road is long, and the lanterns are few. Take this one.', (60, 50), zoom, buttons=('Accept', 'Decline'))
+            draw = ImageDraw.Draw(image)
+            for middle in (494, 626):
+                for letter in (-20, 0, 20):
+                    x, y = 60+(middle+letter-60)*zoom, 50+(774-70)*zoom
+                    draw.rectangle((x, y-3, x+4*zoom, y+17*zoom), fill='#b59a4a')
+            found = quest_panel.locate(stage.pixels(image))
+            self.assertIsNotNone(found, zoom)
+            self.assertEqual(found.count, 2)
+
     def test_pages_tell_cover_from_change(self):
         import stage
         def page(text,cover=None,**options):

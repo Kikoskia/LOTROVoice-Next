@@ -259,7 +259,8 @@ def press_button(play):
     """The button on the quest window: at its place, works with the mouse, and the game keeps the keyboard."""
     core, button = play.core, play.window.overlay
     play.silence()
-    play.game.quest(QUESTS[0][1])           # Read a moment ago, so it stays silent by itself.
+    core.set('ask', True)                   # Nothing is read by itself, so everything depends on the button.
+    play.game.quest(QUESTS[0][1])
     play.pump(button.isVisible, 5, 'the button')
     play.rest(.6)
     left, top, right, bottom = core.quest
@@ -272,6 +273,18 @@ def press_button(play):
     assert left < place[0] and place[2] < left+.1*(right-left) and top < place[1] < place[3] < bottom, (place, core.quest)
     game = screen.game()
     assert game, 'The button took the game from the front'
+
+    def visible():
+        """Its gold is really on the screen. That a window exists and reacts does not say so."""
+        view = screen.Camera().grab(place[0], place[1], place[2]-place[0], place[3]-place[1]).astype(int)
+        return ((view[:, :, 2] > 170) & (view[:, :, 1] > 130) & (view[:, :, 0] < 170) & (view[:, :, 2]-view[:, :, 0] > 50)).mean()
+    if screen.WINDOWS:
+        assert visible() > .03, f'The button cannot be seen: {button.describe()}'
+        print('The button is on the screen:', button.describe())
+        screen.user.SetWindowPos(ctypes.c_void_p(game[0]), ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)   # The game pushes itself in front.
+        play.pump(lambda: visible() > .03, 4, 'the button to come back on top')
+        print('And after the game went in front of it:', button.describe())
+        screen.user.SetWindowPos(ctypes.c_void_p(game[0]), ctypes.c_void_p(-2), 0, 0, 0, 0, 0x13)
 
     def click():
         if screen.WINDOWS:
@@ -290,6 +303,7 @@ def press_button(play):
     assert screen.game() == game, 'The button took the game from the front'
     play.game.clear()
     play.pump(lambda: not button.isVisible(), 5, 'the button to leave')
+    core.set('ask', False)
     print('Button on the quest window passed')
 
 

@@ -23,8 +23,11 @@ def given_to_administrators(path):
 
 
 @contextlib.contextmanager
-def ordinary():
-    """What a start without administrator rights would be allowed to do. Only for this thread."""
+def ordinary(level=None):
+    """What a start without administrator rights would be allowed to do. Only for this thread.
+
+    level: also the integrity level of an ordinary program, S-1-16-8192.
+    """
     import ctypes
     from ctypes import wintypes as w
     kernel, security = ctypes.WinDLL('kernel32'), ctypes.WinDLL('advapi32')
@@ -36,6 +39,15 @@ def ordinary():
     own, less = w.HANDLE(), w.HANDLE()
     assert security.OpenProcessToken(kernel.GetCurrentProcess(), 0xF01FF, ctypes.byref(own))
     assert security.CreateRestrictedToken(own, 4, 0, None, 0, None, 0, None, ctypes.byref(less))
+    if level:
+        class Label(ctypes.Structure):
+            _fields_ = [('sid', ctypes.c_void_p), ('attributes', w.DWORD)]
+        security.ConvertStringSidToSidW.argtypes = [w.LPCWSTR, ctypes.c_void_p]
+        security.SetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+        sid = ctypes.c_void_p()
+        assert security.ConvertStringSidToSidW(level, ctypes.byref(sid))
+        label = Label(sid, 0x20)
+        assert security.SetTokenInformation(less, 25, ctypes.byref(label), ctypes.sizeof(label))
     assert security.ImpersonateLoggedOnUser(less)
     try:
         yield

@@ -44,7 +44,19 @@ class Clip:
                 self.data += block
 
     def available(self):
-        return self.complete or len(self.data) >= 2*RATE*PREBUFFER
+        return self.complete or self.seconds >= (self.source.reserve() if hasattr(self.source, 'reserve') else PREBUFFER)
+
+    def breath(self):
+        """The voice falls behind, and this is the last quiet moment in hand. Better to wait here than within a word."""
+        if self.complete or not hasattr(self.source, 'late') or self.seconds > 1.6 or not self.source.late(self.seconds):
+            return False
+        import numpy as np
+        x = np.frombuffer(bytes(self.data[:len(self.data)//(2*BLOCK)*2*BLOCK]), '<i2').astype(np.float32).reshape(-1, BLOCK)
+        if len(x) < 2:
+            return False
+        quiet = np.sqrt((x*x).mean(axis=1)) < 260
+        pairs = quiet[:-1] & quiet[1:]
+        return bool(pairs[0] and not pairs[6:].any())
 
     @property
     def seconds(self):
@@ -174,12 +186,13 @@ class Player:
                 block = silence
             else:
                 clip.fill()
+                waits = clip.started and not self.cut and not self.ending and clip.breath()
                 if not clip.started:
                     clip.started = True
                     self.begun = clip
                     self.gate = target
-                raw = bytes(clip.data[:2*BLOCK])
-                del clip.data[:2*BLOCK]
+                raw = b'' if waits else bytes(clip.data[:2*BLOCK])
+                del clip.data[:len(raw)]
                 x = np.frombuffer(raw, '<i2').astype(np.float32)
                 starved = len(x) < BLOCK and not clip.complete
                 if len(x) < BLOCK:
@@ -202,7 +215,7 @@ class Player:
                     self.cut -= 1
                     if self.cut <= 0 or self.gate <= 0:
                         ended = self._discard()
-                elif starved and not clip.data:
+                elif starved and (waits or not clip.data):
                     # Wait for a real reserve instead of stuttering block by block.
                     self.gate = 0.
                     self.clips.appendleft(clip)

@@ -207,9 +207,16 @@ def main():
     sys.stdout = sys.stderr
     def reply(data):
         print(json.dumps(data),file=channel,flush=True)
+    priority = 'normal'
+    try:
+        from priority import graphics, steady
+        steady()
+        priority = graphics()
+    except (OSError,AttributeError):
+        pass
     try:
         actor = Actor(Path(sys.argv[1]),'--fast' in sys.argv)
-        reply({'ready':sorted(actor.speakers)})
+        reply({'ready':sorted(actor.speakers),'priority':priority})
     except Exception as exc:
         reply({'error':type(exc).__name__+' '+str(exc)[:350],'fatal':True})
         if '--check' in sys.argv:

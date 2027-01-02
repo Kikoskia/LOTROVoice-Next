@@ -58,7 +58,7 @@ class KeyButton(QPushButton):
 
 def line(title, detail, control):
     """One setting: what it is on the left, its control on the right."""
-    words = column(label(title), *([label(detail, 'muted', True)] if detail else []), gap=2)
+    words = column(label(title), *([label(detail, 'muted', True) if isinstance(detail, str) else detail] if detail else []), gap=2)
     box = row(words, control, gap=24)
     box.setStretch(0, 1)
     return box
@@ -97,7 +97,8 @@ class Settings(QWidget):
         policy = Segments([('switch', 'Move on to it'), ('queue', 'Finish everything first')], prefs['policy'])
         policy.picked.connect(lambda key: put('policy', key))
 
-        ask = line('Read only when I ask', 'Press the button on the quest window, or the shortcut for reading the screen.',
+        self.ask_text, self.spot_text = label(kind='muted', wrap=True), label(kind='muted', wrap=True)
+        ask = line('Read only when I ask', self.ask_text,
                    Switch('Read only when I ask', prefs['ask'], lambda on: put('ask', on)))
         self.wait_text = label(f'{prefs["wait"]:g} s')
         self.wait_text.setFixedWidth(42)
@@ -105,7 +106,7 @@ class Settings(QWidget):
         seconds.setFixedWidth(210)
         pause = line('Wait before reading', 'Leaves time for what people say aloud when you click on them.',
                      self.wrap(seconds, self.wait_text))
-        spot = line('Button on quest windows', 'Starts and stops the reading of the quest it sits on.',
+        spot = line('Button on quest windows', self.spot_text,
                     Switch('Button on quest windows', prefs['button'], lambda on: put('button', on)))
 
         self.sound_text = label(kind='muted', wrap=True)
@@ -215,6 +216,11 @@ class Settings(QWidget):
                 'made': 'Last line: voice made, not yet played.', 'played': 'Last line: read, spoken and taken by Windows.'}[core.stage]
 
     def refresh(self):
+        key = self.core.prefs['shortcuts'][5]
+        self.ask_text.setText('Press the gold button on the quest window'+(f', or {key} in the game.' if key != 'Off' else '.'))
+        self.spot_text.setText('LOTRO has the screen for itself, so the button cannot be shown. Choose full screen (windowed) in its '
+                               'graphics options.' if self.host.overlay.alone else
+                               'Starts and stops the reading of the quest it sits on.')
         core = self.core
         self.sound_text.setText(self.sound_state())
         state = core.studio_state()
@@ -224,7 +230,8 @@ class Settings(QWidget):
                          'One download of about 8 GB, with 25 GB of free disk space.',
             'installing': core.studio_text or 'Installing. You can keep playing.',
             'loading': 'Loading on your graphics card. The standard voice fills in until it is ready.',
-            'ready': 'Ready on your graphics card.',
+            'ready': 'Ready on your graphics card.'+(' While you play, the game leaves it too little time, so there are pauses between '
+                     'phrases. Limiting the frame rate of the game helps.' if (core.studio.pace or 2) < .95 else ''),
             'failed': 'It could not start, so the standard voice is used. '+core.studio.problem,
             'off': 'Off. The standard voice is used.' if core.prefs['quality'] == 'Standard' else
                    'Resting. It loads again with the next quest.'}[state])
@@ -282,7 +289,8 @@ class Settings(QWidget):
         self.core.set('speed', value/100)
 
     def copy_report(self):
-        QApplication.clipboard().setText(self.core.report(self.host.version))
+        QApplication.clipboard().setText(self.core.report(self.host.version)+'\nbutton on the quest: '
+                                         + (self.host.overlay.describe() if self.core.prefs['button'] else 'switched off'))
         self.copy.setText('Copied')
         self.copied.start()
 

@@ -21,7 +21,9 @@ Coming from an earlier preview? Close it first. Your cast, settings and voices a
 
 On the quest window in the game sits a small gold button. Press it to hear the quest again, or to stop. It belongs to this app, sends nothing to the game and can be switched off in Settings.
 
-People in the game often say something aloud when you click on them. If that gets in the way, set **Wait before reading** to a few seconds, or switch on **Read only when I ask** and use the button. The voice is prepared meanwhile. The same quest is not read again by itself within half a minute, but the button always reads it.
+People in the game often say something aloud when you click on them. If that gets in the way, set **Wait before reading** to a few seconds, or switch on **Read only when I ask** and use the button. The voice is prepared meanwhile. Close a quest and open it again to hear it once more.
+
+No button to be seen? **Settings → Copy report** says what became of it. LOTRO should run windowed or in full screen (windowed), because exclusive full screen hides every other window. The shortcut **Ctrl+Alt+Shift+R** reads the open quest in any case.
 
 The bar at the bottom replays, pauses and stops speech and sets the volume. Closing the window keeps the app in the tray. Right-click the icon there to quit.
 
@@ -84,6 +86,7 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 - **Windows denies access to the voices.** That happens when a copy of the app was once started as administrator. Press **Repair access** and confirm once. It can also come from a security program, which then has to allow this app.
 - **Waiting for the game.** Quests are read only while LOTRO is the window in front. When the game runs behind other windows, the app says that LOTRO is running.
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
+- **Expressive pauses between phrases.** The game leaves the graphics card too little time. Limit the frame rate in the game, lower its settings or switch Expressive off. As administrator the voice goes before the game.
 - **Expressive does not install.** Close the game and other programs that use the graphics card, update the driver and try again. Details are in `Studio-setup.log` in the data folder.
 - **Anything else.** The data folder (Settings → Open data folder) has `companion.log` and `crash.log` with errors of the program itself. They contain no dialogue. **Settings → Copy report** collects what the app can see of the game and your sound devices, to send along with a question.
 
@@ -104,6 +107,7 @@ To remove the app use Windows Installed apps or delete the extracted folder, the
 | `voice.py`, `studio.py`, `acting_worker.py`, `depth.py` | The two voices, and how deep they sound |
 | `stock.py` | Prepares the quests around the player |
 | `access.py` | Windows permissions, and starting as administrator |
+| `priority.py` | Asks Windows not to slow the voices down during a game |
 | `player.py`, `live_audio.py` | One continuous audio output |
 | `stage.py`, `fake_game.py`, `smoke.py` | The stand-in game and the full check |
 

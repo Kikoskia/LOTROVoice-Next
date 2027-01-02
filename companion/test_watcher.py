@@ -200,6 +200,23 @@ class Quests(Base):
         self.view.quest(FIRST)
         self.expect(2)
 
+    def test_opening_it_once_more_reads_it_again(self):
+        self.view.quest(FIRST)
+        self.expect(1)
+        for count in (2, 3):                # However soon and however often.
+            self.view.clear()
+            time.sleep(2)
+            self.view.quest(FIRST)
+            self.expect(count)
+        self.view.quest(FIRST, cover=(20, 120, 700, 320))       # Something large lies over it for a while.
+        time.sleep(2)
+        self.view.quest(FIRST)
+        self.expect(3)
+        game, self.view.window = self.view.window, None         # Away from the game and back.
+        time.sleep(2)
+        self.view.window = game
+        self.expect(3)
+
     def test_closing_and_opening_again_much_later(self):
         self.view.quest(FIRST)
         self.expect(1)

@@ -135,11 +135,18 @@ def detect(text):
     return infer(text)
 
 
+FIRST, LATER = 155, 320     # Characters in one take. Each is acted anew, and a voice never comes back quite the same.
+
+
 def beats(text, mode):
-    """Allow a short line's emotional cue to carry into its next sentence."""
+    """Allow a short line's emotional cue to carry into its next sentence.
+
+    The first take is short, because it is waited for and prepared ahead.
+    """
     from dialogue import segments
     current = ''
     mood = 'Natural'
+    limit = FIRST
     for phrase in phrases(text):
         cue = detect(phrase) if mode=='Follow dialogue' else mode
         if mode=='Follow dialogue' and current:
@@ -150,15 +157,16 @@ def beats(text, mode):
                 cue = mood
             if cue=='Joyful' and mood in ('Afraid','Urgent') and 'at last' in phrase.lower():
                 cue = 'Relieved'
-        if current and len(current)+len(phrase)<155 and (cue == mood or cue=='Natural'):
+        if current and len(current)+len(phrase)<limit and (cue == mood or cue=='Natural'):
             current += ' '+phrase
             continue
         if current:
-            for chunk in segments(current,170,190):
+            for chunk in segments(current,limit+15,limit+35):
                 yield chunk,mood
+            limit = LATER
         current,mood = phrase,cue
     if current:
-        for chunk in segments(current,170,190):
+        for chunk in segments(current,limit+15,limit+35):
             yield chunk,mood
 
 
@@ -170,6 +178,9 @@ def plan(text, role, speed, register, strength):
     if colour:
         background += ' '+colour
     note = ' '.join(role.get('note','').split())[:200]
+    # One start for everything this character says keeps the voice together from take to take.
+    seed = int.from_bytes(hashlib.sha256((role['actor']+background).encode()).digest()[:4],'big')
+    seed = (seed + role.get('variation',0)) % 2**32
     for line,mood in beats(text,role['mode']):
         if not any(ch.isalnum() for ch in line):
             continue
@@ -177,7 +188,5 @@ def plan(text, role, speed, register, strength):
         direction = (f'{background} {register} character, {pace} pace. {note} '
                      f'{MOODS[mood]} Play it with {intensity} emotion. Speak only the supplied words.')
         _,_,level,pause = DELIVERY[mood]
-        seed = int.from_bytes(hashlib.sha256((role['actor']+line).encode()).digest()[:4],'big')
-        seed = (seed + role.get('variation',0)) % 2**32
         yield dict(text=line,actor=role['actor'],instruction=direction,seed=seed,
                    gap=0,pause=pause,level=round(10**(strength*level/40),3),mood=mood)

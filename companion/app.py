@@ -12,6 +12,7 @@ import PySide6.QtCore  # noqa: F401
 
 import access
 import core
+import priority
 import screen
 from hotkeys import Hotkeys
 
@@ -116,6 +117,8 @@ def main():
         return 0        # The copy with more rights takes over.
     if screen.WINDOWS:
         announce()
+        with suppress(OSError, AttributeError):
+            priority.steady()
     from PySide6.QtNetwork import QLocalServer
     QLocalServer.removeServer(IDENTITY)
     server = QLocalServer()

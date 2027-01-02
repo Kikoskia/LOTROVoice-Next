@@ -131,6 +131,54 @@ class PlayerTests(unittest.TestCase):
         self.assertTrue(np.any(self.run_blocks(20)))
         self.assertFalse(self.player.busy)
 
+    def listen(self, pace, known=None, seconds=12., chunk=.8):
+        """A voice made at this pace, with quiet spots as in speech. Returns when it starts and the silences within it."""
+        now = [0.]
+        stream = Stream(seconds, known, lambda: now[0])
+        voice = np.frombuffer(tone(seconds), '<i2').copy()
+        for spot in range(1, int(seconds/.45)+1):
+            at = int(spot*.45*RATE)
+            voice[at-1440:at] = 0       # 60 ms, as between words.
+        sent, began, silent, gaps, torn, last = 0., None, 0, [], 0, None
+        while now[0] < 60 and (sent < seconds or self.player.busy):
+            if sent < seconds and (now[0]-.4)*pace >= min(seconds, sent+chunk):
+                if not sent:
+                    self.player.add(Clip(stream))
+                end = min(seconds, sent+chunk)
+                stream.put(voice[int(sent*RATE):int(end*RATE)].tobytes())
+                sent = end
+                if sent >= seconds:
+                    stream.finish()
+            block, _ = self.player.next_block()
+            if np.abs(block).max() > 50:
+                if began is None:
+                    began = now[0]
+                elif silent > 6:
+                    gaps.append(silent*.02)
+                    torn += last is not None and not last
+                silent = 0
+            else:
+                if not silent:      # Did it stop in a quiet spot, or within a sound?
+                    last = bool(self.player.current is None and self.player.clips and len(self.player.clips[0].data) > 960)
+                silent += 1
+            now[0] += .02
+        return began, gaps, torn
+
+    def test_a_voice_slower_than_the_listener_is_not_chopped_up(self):
+        for pace in (1.5, 1.05):
+            with self.subTest(pace=pace):
+                began, gaps, _ = self.listen(pace)
+                self.assertLess(began, 2.1)
+                self.assertFalse(gaps)
+        for pace, most in ((.9, 3), (.75, 3), (.6, 4)):
+            with self.subTest(pace=pace):
+                _, gaps, torn = self.listen(pace)
+                self.assertLessEqual(len(gaps), most)       # It used to be 14, a third of a second apart.
+                self.assertFalse(torn)                      # They fall between words.
+        began, gaps, _ = self.listen(.9, known=.9)          # Known from the line before, so it starts later instead.
+        self.assertFalse(gaps)
+        self.assertLess(began, 4)
+
     def test_slow_stream_waits_for_a_reserve(self):
         stream = Stream()
         self.player.add(Clip(stream))

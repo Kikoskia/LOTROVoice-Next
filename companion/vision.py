@@ -380,6 +380,12 @@ class Heard:
             found[0] = now
         return found
 
+    def forget(self, text, now):
+        """Somebody asks for this passage again, by opening it once more."""
+        found = self.find(text, now)
+        if found:
+            self.items.remove(found)
+
     def still(self, now):
         """The passage read last is still on screen."""
         if self.items and now-self.items[-1][0] < self.KEEP:
