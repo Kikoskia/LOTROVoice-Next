@@ -110,7 +110,7 @@ class Window(QWidget):
                               row(label(f'Version {version}', 'small'), margins=(6, 4, 0, 0)), gap=5, margins=(14, 22, 14, 14)))
         side.layout().itemAt(side.layout().count()-2).layout().setStretch(1, 1)
 
-        self.overlay = Overlay(core.press)
+        self.overlay = Overlay(core.press, self.retire_button)
         self.home, self.cast, self.settings = Home(self), Cast(self), Settings(self)
         self.pages = QStackedWidget()
         for page in (self.home, self.cast, self.settings):
@@ -235,6 +235,12 @@ class Window(QWidget):
     def open_character(self, name):
         self.go(1)
         self.cast.open(name)
+
+    def retire_button(self):
+        """It disturbed the game, so it goes for good. Settings tells why, and can bring it back."""
+        self.core.set('button_why', self.overlay.fate)
+        self.core.set('button', False)
+        self.toast('The button on quest windows is switched off, because it disturbed LOTRO. Quests are still read. See Settings.')
 
     def retry(self):
         self.core.retry()

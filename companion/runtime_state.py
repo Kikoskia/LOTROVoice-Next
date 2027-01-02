@@ -93,6 +93,7 @@ def read_settings(path):
         "wait",
         "ask",
         "button",
+        "button_why",
         "admin",
     ):
         if key not in data:

@@ -28,7 +28,7 @@ The first start downloads about 300 MB, of which the voices are 72 MB. The app a
 
 ## Status
 
-This is an unsigned preview. It is tested next to a stand-in for the game. First tests in the live game are under way, and the voices of 0.9.3 have not been tried there yet. Reports from real play are the most useful contribution.
+This is an unsigned preview. It is tested next to a stand-in for the game. First tests in the live game are under way, and the new voices have only had a short try there. Reports from real play are the most useful contribution.
 
 ### Contributors
 

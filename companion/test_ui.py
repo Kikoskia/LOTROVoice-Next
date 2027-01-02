@@ -5,7 +5,7 @@ import pathlib
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 import zipfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -99,6 +99,77 @@ class Interface(unittest.TestCase):
         self.core.event('quest', (300, 100, 1400, 900))
         self.pump(.1)
         self.assertFalse(button.isVisible())
+
+    def desk(self, **answers):
+        """Windows, as the button sees it."""
+        desk = Mock(**{'exclusive.return_value': False, 'front.return_value': 77, 'minimized.return_value': False,
+                       'leaving.return_value': False, 'kind.return_value': 'Game', **answers})
+        button = self.window.overlay
+        desk.at.side_effect = lambda x, y: int(button.winId())
+        button.desk, self.core.listening = desk, True
+        return desk, button
+
+    def test_the_button_stays_away_from_a_game_that_has_the_screen_for_itself(self):
+        desk, button = self.desk(**{'exclusive.return_value': True})
+        self.core.event('quest', (300, 100, 1400, 900))
+        self.pump(.3)
+        self.assertFalse(button.isVisible())
+        desk.float_above.assert_not_called()        # Not for a moment.
+        self.window.settings.refresh()
+        self.assertIn('for itself', self.window.settings.spot_text.text())
+        self.assertTrue(self.core.prefs['button'])
+        desk.exclusive.return_value = False         # Changed in the options of the game.
+        self.window.refresh()
+        self.pump(.1)
+        self.assertTrue(button.isVisible())
+        desk.exclusive.return_value = True
+        button.stay()
+        self.assertFalse(button.isVisible())
+
+    def test_a_button_that_disturbs_the_game_goes_for_good(self):
+        for disturbed in (dict(minimized=True), dict(front='ours')):
+            desk, button = self.desk()
+            self.window.settings.show_button(True)
+            self.core.event('quest', (300, 100, 1400, 900))
+            self.pump(.1)
+            self.assertTrue(button.isVisible())
+            desk.minimized.return_value = disturbed.get('minimized', False)
+            desk.front.return_value = int(button.winId()) if 'front' in disturbed else 77
+            self.pump(.5, lambda: not button.isVisible())
+            self.assertFalse(button.isVisible())
+            self.assertFalse(self.core.prefs['button'])
+            self.assertEqual(desk.give_back.call_args_list, [call(77)] if 'front' in disturbed else [])
+            self.window.refresh()
+            self.core.event('quest', (300, 100, 1400, 900))
+            self.pump(.1)
+            self.assertFalse(button.isVisible())
+            self.window.settings.refresh()
+            self.assertIn('Switched off by this app', self.window.settings.spot_text.text())
+            self.assertFalse(self.window.settings.spot_switch.isChecked())
+            self.assertIn('after it appeared', self.window.settings.button_state())
+        self.window.settings.show_button(True)      # By hand it comes back.
+        self.window.settings.refresh()
+        self.assertNotIn('Switched off', self.window.settings.spot_text.text())
+
+    def test_leaving_the_game_is_not_held_against_the_button(self):
+        desk, button = self.desk()
+        self.core.event('quest', (300, 100, 1400, 900))
+        self.pump(.1)
+        desk.leaving.return_value = desk.minimized.return_value = True      # Alt and Tab.
+        self.pump(.3)
+        self.assertTrue(self.core.prefs['button'])
+
+    def test_the_button_does_not_fight_the_game_for_ever(self):
+        desk, button = self.desk()
+        self.core.event('quest', (300, 100, 1400, 900))
+        self.pump(.1)
+        desk.at.side_effect = lambda x, y: 77
+        before = desk.float_above.call_count
+        for _ in range(9):
+            button.stay()
+        self.assertLessEqual(desk.float_above.call_count-before, 3)
+        self.assertFalse(button.guard.isActive())
+        self.assertIn('stays there', button.describe())
 
     def test_missing_sound_is_explained(self):
         home, settings = self.window.home, self.window.settings

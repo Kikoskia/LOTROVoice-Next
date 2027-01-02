@@ -1,4 +1,4 @@
-# LOTRO Voice Next 0.9.3 preview
+# LOTRO Voice Next 0.9.4 preview
 
 Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice and a temperament of their own and keeps them. Everything runs on your computer. There is no account, subscription or cloud speech service.
 
@@ -25,7 +25,7 @@ On the quest window in the game sits a small gold button. Press it to hear the q
 
 People in the game often say something aloud when you click on them. If that gets in the way, set **Wait before reading** to a few seconds, or switch on **Read only when I ask** and use the button. Close a quest and open it again to hear it once more.
 
-No button to be seen? **Settings → Copy report** says what became of it. LOTRO should run windowed or in full screen (windowed), because exclusive full screen hides every other window. The shortcut **Ctrl+Alt+Shift+R** reads the open quest in any case.
+No button to be seen? **Settings → Copy report** says what became of it. LOTRO has to run windowed or in **Full Screen (Windowed)**, see its graphics options, or press Alt+Enter in the game. In plain Full Screen the game has the screen for itself, and Windows would minimize it if another window appeared. So the button stays away there, and quests are read all the same. The shortcut **Ctrl+Alt+Shift+R** reads the open quest in any case.
 
 The bar at the bottom replays, pauses and stops speech and sets the volume. Closing the window keeps the app in the tray. Right-click the icon there to quit.
 

@@ -1,6 +1,16 @@
-Version 0.9.3 has new voices for everybody. It also reads quests that used to stay silent or stop after the first sentence, above all on bulletin boards.
+Version 0.9.4 repairs one thing: **LOTRO was minimized when a quest was read** if the game ran in plain Full Screen. Everything else is as in 0.9.3.
 
-**Expect everyone to sound different from before.** Each character you have met gets one of the new voices, once. They keep their name, people and mood. If you had picked a voice or a depth by hand, also for the narrator, pick it again in Characters.
+- The gold button on quest windows caused it. Windows puts a game away that has the screen for itself as soon as another window appears. So the button is no longer shown in plain Full Screen. Quests are read all the same, and **Ctrl+Alt+Shift+R** reads the open quest.
+- To have the button, choose **Full Screen (Windowed)** in the graphics options of LOTRO, or press Alt+Enter in the game.
+- Should the button ever disturb the game in another way, it switches itself off, and Settings tells why.
+
+Already on 0.9.3? Quit the app and run the installer over it. Nothing new is downloaded, and your characters keep their voices.
+
+## What 0.9.3 brought
+
+New voices for everybody. Quests are also read that used to stay silent or stop after the first sentence, above all on bulletin boards.
+
+**Coming from 0.9.1 or older, expect everyone to sound different.** Each character you have met gets one of the new voices, once. They keep their name, people and mood. If you had picked a voice or a depth by hand, also for the narrator, pick it again in Characters.
 
 ### Install
 
@@ -47,7 +57,7 @@ The voices need a processor with AVX2. Nearly all computers made since about 201
 
 ### Good to know
 
-- This is a preview. It is tested next to a stand-in for the game. The new voices have not been tried in the real game yet, so please tell how they sound there.
+- This is a preview. It is tested next to a stand-in for the game. The new voices have only had a first short try in the real game, so please tell how they sound there.
 - Moods are taken from the words. The app does not understand the story and can misread a line.
 
 The voices are made by [Gradium](https://gradium.ai/phonon): [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) with its [voices](https://huggingface.co/gradium/phonon-voices), both under Apache-2.0.

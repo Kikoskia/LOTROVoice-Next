@@ -106,8 +106,8 @@ class Settings(QWidget):
         seconds.setFixedWidth(210)
         pause = line('Wait before reading', 'Leaves time for what people say aloud when you click on them.',
                      self.wrap(seconds, self.wait_text))
-        spot = line('Button on quest windows', self.spot_text,
-                    Switch('Button on quest windows', prefs['button'], lambda on: put('button', on)))
+        self.spot_switch = Switch('Button on quest windows', prefs['button'], self.show_button)
+        spot = line('Button on quest windows', self.spot_text, self.spot_switch)
 
         self.sound_text = label(kind='muted', wrap=True)
         sound = row(column(label('Output device'), self.sound_text, gap=2), self.devices,
@@ -188,6 +188,10 @@ class Settings(QWidget):
         box.setLayout(row(*items, gap=12))
         return box
 
+    def show_button(self, on):
+        self.core.set('button_why', '')
+        self.core.set('button', on)
+
     def scan(self):
         return column(label('Last look at the screen'), self.scan_text, gap=2)
 
@@ -207,8 +211,12 @@ class Settings(QWidget):
     def refresh(self):
         key = self.core.prefs['shortcuts'][5]
         self.ask_text.setText('Press the gold button on the quest window'+(f', or {key} in the game.' if key != 'Off' else '.'))
-        self.spot_text.setText('LOTRO has the screen for itself, so the button cannot be shown. Choose full screen (windowed) in its '
-                               'graphics options.' if self.host.overlay.alone else
+        why = self.core.prefs.get('button_why') and not self.core.prefs['button']
+        self.spot_switch.setChecked(self.core.prefs['button'])
+        self.spot_text.setText('Switched off by this app, because LOTRO was minimized or lost the keyboard when it appeared. Choose full '
+                               'screen (windowed) in the graphics options of LOTRO before you switch it on again.' if why else
+                               'LOTRO has the screen for itself, so the button is not shown. Choose full screen (windowed) in its '
+                               'graphics options to have it.' if self.host.overlay.alone else
                                'Starts and stops the reading of the quest it sits on.')
         core = self.core
         self.sound_text.setText(self.sound_state())
@@ -262,7 +270,8 @@ class Settings(QWidget):
         self.core.set('speed', value/100)
 
     def button_state(self):
-        return 'button on the quest: '+(self.host.overlay.describe() if self.core.prefs['button'] else 'switched off')
+        why = self.core.prefs.get('button_why')
+        return 'button on the quest: '+(self.host.overlay.describe() if self.core.prefs['button'] else 'switched off'+(f', {why}' if why else ''))
 
     def copy_report(self):
         QApplication.clipboard().setText(self.core.report(self.host.version)+'\n'+self.button_state())
