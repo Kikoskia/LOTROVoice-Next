@@ -47,19 +47,21 @@ class Desk:
             user.SetWindowLongPtrW(handle, -20, style | 0x08000000)
         user.SetWindowPos(handle, ctypes.c_void_p(-1), x, y, 0, 0, 0x0001 | 0x0010 | 0x0040)
 
-    def exclusive(self):
-        """A game has the screen for itself. Another window on top of it would make Windows put the game away."""
-        state = ctypes.c_int()
-        if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 and state.value == 3:
-            return True
-        # Windows does not always say so. In that mode the game is as large as the screen and kept above all others.
+    def mode(self):
+        """How the game stands on the screen: '' in a window, 'own' when it has the screen for itself, or a name for another
+        way to fill it. With the screen for itself, another window on top would make Windows put the game away."""
         game = self.front()
-        if not game or not user.GetWindowLongPtrW(game, -20) & 0x8:
-            return False
         window, about = ctypes.wintypes.RECT(), Monitor(ctypes.sizeof(Monitor))
-        return bool(user.GetWindowRect(game, ctypes.byref(window)) and user.GetMonitorInfoW(user.MonitorFromWindow(game, 2), ctypes.byref(about))
-                    and window.left <= about.all.left and window.top <= about.all.top
-                    and window.right >= about.all.right and window.bottom >= about.all.bottom)
+        if not (game and user.GetWindowRect(game, ctypes.byref(window))
+                and user.GetMonitorInfoW(user.MonitorFromWindow(game, 2), ctypes.byref(about))
+                and window.left <= about.all.left and window.top <= about.all.top
+                and window.right >= about.all.right and window.bottom >= about.all.bottom):
+            return ''
+        state = ctypes.c_int()
+        above = user.GetWindowLongPtrW(game, -20) & 0x8     # Windows does not always say so, but keeps it above all others then.
+        if above or ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0 and state.value == 3:
+            return 'own'
+        return f'full {user.GetWindowLongPtrW(game, -16) & 0xFFFF0000:x}'
 
     def at(self, x, y):
         return user.WindowFromPoint(ctypes.wintypes.POINT(x, y))
@@ -84,21 +86,21 @@ class Desk:
 
 
 class Overlay(QWidget):
-    def __init__(self, press, trouble=lambda: None):
+    def __init__(self, press, trouble=lambda mode: None, shy=lambda: []):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                          | Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.NoDropShadowWindowHint)
         # An ordinary window without any transparency, because those are shown over every game.
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.press, self.trouble = press, trouble
+        self.press, self.trouble, self.shy = press, trouble, shy      # shy: the modes in which it must not be shown.
         self.desk = Desk() if sys.platform == 'win32' and QGuiApplication.platformName() == 'windows' else None
         self.picture = 'play'
         self.hot = False
         self.area = None
         self.spot = 0, 0
         self.fate, self.alone, self.since = 'not shown yet', False, 0.      # For the report and the settings.
-        self.game, self.shown, self.pushed = None, 0., 0
+        self.game, self.mode, self.shown, self.pushed = None, '', 0., 0
         self.guard = QTimer(self)
         self.guard.setInterval(600)
         self.guard.timeout.connect(self.stay)
@@ -110,9 +112,8 @@ class Overlay(QWidget):
         """Games like to put themselves in front. Come back on top a few times, and remember whether that was needed."""
         size = round(self.width()*(self.devicePixelRatioF() or 1.))
         x, y = self.spot
-        self.since, self.alone = time.monotonic(), self.desk.exclusive()
-        if self.alone:
-            return self.step_aside()
+        if self.hidden():
+            return
         found = self.desk.at(x+size//2, y+size//2)
         if found == int(self.winId()):
             self.fate, self.pushed = f'on top, {size} pixels at {x}, {y}', 0
@@ -124,24 +125,29 @@ class Overlay(QWidget):
                 return self.guard.stop()
             self.desk.float_above(int(self.winId()), x, y)
 
-    def step_aside(self):
-        self.fate = 'not shown, because the game has the screen for itself'
-        self.hide()
+    def hidden(self):
+        """Not with a game that has the screen for itself, or was put away in this mode before. In a window always."""
+        self.since, self.mode = time.monotonic(), self.desk.mode()
+        self.alone = self.mode == 'own' or self.mode in self.shy()
+        if self.alone:
+            self.fate = 'not shown, because '+('the game has the screen for itself' if self.mode == 'own' else
+                                               'the game was minimized when it appeared in this mode')
+            self.hide()
+        return self.alone
 
     def look(self):
-        """The button must never put the game away or take the keyboard from it. If it does, it is not shown again."""
+        """The button must never put the game away or keep the keyboard from it."""
         after = time.monotonic()-self.shown
         front = self.desk.front()
         taken = front == int(self.winId())
         if taken or self.desk.minimized(self.game):
             self.eye.stop()
-            if not taken and self.desk.leaving():
-                return
-            self.hide()
+            self.fate = f'{"took the keyboard from the game" if taken else "the game was minimized"} {after:.1f} s after it appeared'
             if taken:
                 self.desk.give_back(self.game)
-            self.fate = f'{"took the keyboard from the game" if taken else "the game was minimized"} {after:.1f} s after it appeared'
-            self.trouble()
+            elif self.mode and not self.desk.leaving():     # A game in a window is not put away by another one.
+                self.hide()
+                self.trouble(self.mode)
         elif after > WATCH:
             self.eye.stop()
 
@@ -166,9 +172,8 @@ class Overlay(QWidget):
         x, y = left+round(.011*width), top+round(.0235*width)
         ratio = self.devicePixelRatioF() or 1.
         if self.desk:
-            self.since, self.alone = time.monotonic(), self.desk.exclusive()
-            if self.alone:
-                return self.step_aside()
+            if self.hidden():
+                return
             self.setFixedSize(round(size/ratio), round(size/ratio))
             self.spot, self.pushed = (x, y), 0
             if not self.isVisible():

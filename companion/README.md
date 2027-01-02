@@ -1,4 +1,4 @@
-# LOTRO Voice Next 0.9.4 preview
+# LOTRO Voice Next 0.9.5 preview
 
 Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice and a temperament of their own and keeps them. Everything runs on your computer. There is no account, subscription or cloud speech service.
 
@@ -25,7 +25,9 @@ On the quest window in the game sits a small gold button. Press it to hear the q
 
 People in the game often say something aloud when you click on them. If that gets in the way, set **Wait before reading** to a few seconds, or switch on **Read only when I ask** and use the button. Close a quest and open it again to hear it once more.
 
-No button to be seen? **Settings → Copy report** says what became of it. LOTRO has to run windowed or in **Full Screen (Windowed)**, see its graphics options, or press Alt+Enter in the game. In plain Full Screen the game has the screen for itself, and Windows would minimize it if another window appeared. So the button stays away there, and quests are read all the same. The shortcut **Ctrl+Alt+Shift+R** reads the open quest in any case.
+Play in a window or in **Full Screen (Windowed)**, see the graphics options of LOTRO, to have the button. In plain Full Screen the game has the screen for itself, and Windows would minimize it if another window appeared. So the button stays away there. The shortcut **Ctrl+Alt+Shift+Q** does the same as the button in every mode: it reads the open quest, or stops. Under **Settings → Shortcuts** it can also be button 4 or 5 of your mouse. Choose one that LOTRO does not use, because the game gets the click as well.
+
+No button to be seen in the other modes? **Settings → Copy report** says what became of it.
 
 The bar at the bottom replays, pauses and stops speech and sets the volume. Closing the window keeps the app in the tray. Right-click the icon there to quit.
 
@@ -36,6 +38,7 @@ The bar at the bottom replays, pauses and stops speech and sets the volume. Clos
 | Ctrl+Shift+F5 | Listening on or off |
 | Ctrl+Shift+F6 | Replay the last line |
 | Ctrl+Alt+Shift+D | Pause or resume speech |
+| Ctrl+Alt+Shift+Q | Read the open quest, or stop: the same as the gold button. Can be a mouse button |
 | Ctrl+Alt+Shift+R | Read the screen now |
 | Ctrl+Shift+F9 | Show this window |
 | Ctrl+Shift+F10 | Stop speaking |

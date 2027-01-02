@@ -94,6 +94,7 @@ def read_settings(path):
         "ask",
         "button",
         "button_why",
+        "button_shy",
         "admin",
     ):
         if key not in data:
@@ -115,6 +116,8 @@ def read_settings(path):
             good = number(value) and abs(value) <= 4
         elif key == "narrator":
             good = valid(value)
+        elif key == "button_shy":
+            good = isinstance(value, list) and all(isinstance(v, str) for v in value)
         elif key == "recent":
             good = isinstance(value, list) and all(valid(v) for v in value)
         else:

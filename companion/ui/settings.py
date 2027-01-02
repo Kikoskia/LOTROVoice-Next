@@ -45,6 +45,12 @@ class KeyButton(QPushButton):
         else:
             self.setText('Use Ctrl, Alt or Shift, two of them, with a letter or F1 to F11')
 
+    def mousePressEvent(self, event):
+        button = {Qt.MouseButton.BackButton: 'Mouse 4', Qt.MouseButton.ForwardButton: 'Mouse 5'}.get(event.button())
+        if self.isChecked() and button:
+            return self.take(button)
+        super().mousePressEvent(event)
+
     def take(self, value):
         self.value = value
         self.setChecked(False)
@@ -128,7 +134,7 @@ class Settings(QWidget):
         self.keys = [KeyButton(name, key) for name, key in zip(controls.ACTIONS, prefs['shortcuts'])]
         for key in self.keys:
             key.chosen.connect(lambda *_: self.keep_keys())
-        self.key_note = label('Click one, then press the new keys. Backspace turns it off.', 'muted', True)
+        self.key_note = label('Click one, then press the new keys, or the extra mouse button 4 or 5. Backspace turns it off.', 'muted', True)
         keys = column(self.key_note, *(line(name, '', key) for name, key in zip(controls.ACTIONS, self.keys)), gap=8)
 
         self.area_text = label(kind='muted', wrap=True)
@@ -189,7 +195,7 @@ class Settings(QWidget):
         return box
 
     def show_button(self, on):
-        self.core.set('button_why', '')
+        self.core.set('button_shy', [])
         self.core.set('button', on)
 
     def scan(self):
@@ -209,14 +215,12 @@ class Settings(QWidget):
                 'made': 'Last line: voice made, not yet played.', 'played': 'Last line: read, spoken and taken by Windows.'}[core.stage]
 
     def refresh(self):
-        key = self.core.prefs['shortcuts'][5]
+        key = self.core.prefs['shortcuts'][8]
         self.ask_text.setText('Press the gold button on the quest window'+(f', or {key} in the game.' if key != 'Off' else '.'))
-        why = self.core.prefs.get('button_why') and not self.core.prefs['button']
         self.spot_switch.setChecked(self.core.prefs['button'])
-        self.spot_text.setText('Switched off by this app, because LOTRO was minimized or lost the keyboard when it appeared. Choose full '
-                               'screen (windowed) in the graphics options of LOTRO before you switch it on again.' if why else
-                               'LOTRO has the screen for itself, so the button is not shown. Choose full screen (windowed) in its '
-                               'graphics options to have it.' if self.host.overlay.alone else
+        self.spot_text.setText('LOTRO is in full screen, where Windows would minimize it if the button appeared. '+(
+                               f'{key} does the same there. ' if key != 'Off' else '')+'You can choose other keys or a mouse button under '
+                               'Shortcuts.' if self.host.overlay.alone else
                                'Starts and stops the reading of the quest it sits on.')
         core = self.core
         self.sound_text.setText(self.sound_state())
@@ -270,8 +274,7 @@ class Settings(QWidget):
         self.core.set('speed', value/100)
 
     def button_state(self):
-        why = self.core.prefs.get('button_why')
-        return 'button on the quest: '+(self.host.overlay.describe() if self.core.prefs['button'] else 'switched off'+(f', {why}' if why else ''))
+        return 'button on the quest: '+(self.host.overlay.describe() if self.core.prefs['button'] else 'switched off')
 
     def copy_report(self):
         QApplication.clipboard().setText(self.core.report(self.host.version)+'\n'+self.button_state())
@@ -329,7 +332,7 @@ class Settings(QWidget):
 
     def keys_changed(self, failed):
         self.key_note.setText('Another program already uses '+', '.join(failed)+'. Pick different keys.' if failed else
-                              'Click one, then press the new keys. Backspace turns it off.')
+                              'Click one, then press the new keys, or the extra mouse button 4 or 5. Backspace turns it off.')
 
     # Reading the game
     def pick(self, name):

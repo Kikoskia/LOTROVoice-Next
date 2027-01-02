@@ -2,13 +2,16 @@
 
 # The order is stored in settings, so positions 3 and 4 keep their place.
 ACTIONS = ('This is dialogue','Ignore this window','Listening on or off','Replay the last line',
-           'Pause or resume speech','Read the screen now','Show this window','Stop speaking')
+           'Pause or resume speech','Read the screen now','Show this window','Stop speaking',
+           'Read the open quest, or stop')
 MODS = {'Ctrl+Shift':6, 'Ctrl+Alt':3, 'Alt+Shift':5, 'Ctrl+Alt+Shift':7}
 KEYS = {**{f'F{i}':111+i for i in range(1,12)},
         **{chr(i):i for i in range(65,91)}}
-OPTIONS = ['Off']+[f'{m}+{k}' for m in MODS for k in KEYS]
+# Extra buttons of a mouse, and what Windows calls them. They work only while the game is in front, and it gets them as well.
+MOUSE = {'Mouse 4':5, 'Mouse 5':6}
+OPTIONS = ['Off',*MOUSE]+[f'{m}+{k}' for m in MODS for k in KEYS]
 DEFAULT = ['Ctrl+Shift+F3','Ctrl+Shift+F4','Ctrl+Shift+F5','Ctrl+Shift+F6',
-           'Ctrl+Alt+Shift+D','Ctrl+Alt+Shift+R','Ctrl+Shift+F9','Ctrl+Shift+F10']
+           'Ctrl+Alt+Shift+D','Ctrl+Alt+Shift+R','Ctrl+Shift+F9','Ctrl+Shift+F10','Ctrl+Alt+Shift+Q']
 
 
 def valid(keys):
@@ -18,12 +21,19 @@ def valid(keys):
     return len(enabled)==len(set(enabled))
 
 
+def complete(keys):
+    """The shortcuts of an earlier version, which had fewer of them."""
+    if isinstance(keys,list) and 0 < len(keys) < len(ACTIONS):
+        keys = keys+[k if k not in keys else 'Off' for k in DEFAULT[len(keys):]]
+    return keys
+
+
 def register(user, keys, previous):
     for action in previous:
         user.UnregisterHotKey(None,action)
     registered,failed = {},[]
     for action,key in enumerate(keys,114):
-        if key=='Off':
+        if key=='Off' or key in MOUSE:
             continue
         mods,letter = key.rsplit('+',1)
         pair = MODS[mods],KEYS[letter]

@@ -63,6 +63,19 @@ class ResponseTests(TestCase):
         changed = longer.replace("need", "need not")
         self.assertIsNone(heard.find(changed, 3))
 
+    def test_the_same_page_in_another_size(self):
+        """Less of it is in view, and the reader drops and misreads other words of it."""
+        page = ("The ferryman has not been seen since the great storm, and his boat lies empty among the reeds. Would you ask "
+                "old Mother Tansy at the mill whether she has heard from him? I would go myself, but the ford is flooded.")
+        words = page.split()
+        heard = Heard()
+        heard.fresh(page, "", 0)
+        for seen in (page, " ".join(words[:25]), " ".join(words[:12]+words[13:25]), " ".join([*words[:9], "starm,", *words[10:20]])):
+            self.assertTrue(heard.find(seen, 1), seen)
+        # What is added at the end is new, and so is a page that only begins alike.
+        for seen in (page+" Will you help me then?", " ".join(words[:12])+" but his cousin came back from the hills this morning."):
+            self.assertIsNone(heard.find(seen, 1), seen)
+
     def test_settings_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"

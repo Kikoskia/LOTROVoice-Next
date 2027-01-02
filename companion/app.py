@@ -16,7 +16,7 @@ import priority
 import screen
 from hotkeys import Hotkeys
 
-VERSION = '0.9.4 preview'
+VERSION = '0.9.5 preview'
 IDENTITY = 'Kikoskia.LOTROVoiceNext'
 
 

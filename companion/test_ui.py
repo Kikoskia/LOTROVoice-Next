@@ -5,7 +5,7 @@ import pathlib
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 import zipfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -100,64 +100,89 @@ class Interface(unittest.TestCase):
         self.pump(.1)
         self.assertFalse(button.isVisible())
 
-    def desk(self, **answers):
+    def desk(self, mode=''):
         """Windows, as the button sees it."""
-        desk = Mock(**{'exclusive.return_value': False, 'front.return_value': 77, 'minimized.return_value': False,
-                       'leaving.return_value': False, 'kind.return_value': 'Game', **answers})
+        desk = Mock(**{'mode.return_value': mode, 'front.return_value': 77, 'minimized.return_value': False,
+                       'leaving.return_value': False, 'kind.return_value': 'Game'})
         button = self.window.overlay
         desk.at.side_effect = lambda x, y: int(button.winId())
         button.desk, self.core.listening = desk, True
         return desk, button
 
     def test_the_button_stays_away_from_a_game_that_has_the_screen_for_itself(self):
-        desk, button = self.desk(**{'exclusive.return_value': True})
+        desk, button = self.desk('own')
         self.core.event('quest', (300, 100, 1400, 900))
         self.pump(.3)
         self.assertFalse(button.isVisible())
         desk.float_above.assert_not_called()        # Not for a moment.
         self.window.settings.refresh()
-        self.assertIn('for itself', self.window.settings.spot_text.text())
-        self.assertTrue(self.core.prefs['button'])
-        desk.exclusive.return_value = False         # Changed in the options of the game.
+        self.assertIn('full screen', self.window.settings.spot_text.text())
+        self.assertIn(self.core.prefs['shortcuts'][8], self.window.settings.spot_text.text())
+        desk.mode.return_value = ''                 # Changed in the options of the game.
         self.window.refresh()
         self.pump(.1)
         self.assertTrue(button.isVisible())
-        desk.exclusive.return_value = True
+        desk.mode.return_value = 'own'
         button.stay()
         self.assertFalse(button.isVisible())
 
-    def test_a_button_that_disturbs_the_game_goes_for_good(self):
-        for disturbed in (dict(minimized=True), dict(front='ours')):
-            desk, button = self.desk()
-            self.window.settings.show_button(True)
-            self.core.event('quest', (300, 100, 1400, 900))
-            self.pump(.1)
-            self.assertTrue(button.isVisible())
-            desk.minimized.return_value = disturbed.get('minimized', False)
-            desk.front.return_value = int(button.winId()) if 'front' in disturbed else 77
-            self.pump(.5, lambda: not button.isVisible())
-            self.assertFalse(button.isVisible())
-            self.assertFalse(self.core.prefs['button'])
-            self.assertEqual(desk.give_back.call_args_list, [call(77)] if 'front' in disturbed else [])
-            self.window.refresh()
-            self.core.event('quest', (300, 100, 1400, 900))
-            self.pump(.1)
-            self.assertFalse(button.isVisible())
-            self.window.settings.refresh()
-            self.assertIn('Switched off by this app', self.window.settings.spot_text.text())
-            self.assertFalse(self.window.settings.spot_switch.isChecked())
-            self.assertIn('after it appeared', self.window.settings.button_state())
-        self.window.settings.show_button(True)      # By hand it comes back.
-        self.window.settings.refresh()
-        self.assertNotIn('Switched off', self.window.settings.spot_text.text())
+    def test_a_button_that_puts_the_game_away_is_not_shown_in_that_mode_again(self):
+        desk, button = self.desk('full 94')
+        quest = lambda: (self.core.event('quest', (300, 100, 1400, 900)), self.pump(.1))
+        quest()
+        self.assertTrue(button.isVisible())
+        desk.minimized.return_value = True
+        self.pump(.5, lambda: not button.isVisible())
+        self.assertFalse(button.isVisible())
+        self.assertEqual(self.core.prefs['button_shy'], ['full 94'])
+        desk.minimized.return_value = False
+        self.window.refresh()
+        quest()
+        self.assertFalse(button.isVisible())
+        self.assertTrue(self.core.prefs['button'])
+        desk.mode.return_value = ''                 # In a window it is there as ever.
+        quest()
+        self.assertTrue(button.isVisible())
+        desk.minimized.return_value = True          # Somebody minimized it. That is not the button's doing.
+        self.pump(.3)
+        self.assertEqual(self.core.prefs['button_shy'], ['full 94'])
+        desk.minimized.return_value, desk.mode.return_value = False, 'full 94'
+        self.window.settings.show_button(True)      # Asked for by hand it may try once more.
+        self.core.event('quest', None)
+        self.pump(.1)
+        quest()
+        self.assertTrue(button.isVisible())
+
+    def test_the_keyboard_goes_back_to_the_game(self):
+        desk, button = self.desk()
+        self.core.event('quest', (300, 100, 1400, 900))
+        self.pump(.03)
+        desk.front.return_value = int(button.winId())
+        self.pump(.3)
+        desk.give_back.assert_called_once_with(77)
+        self.assertTrue(button.isVisible())
 
     def test_leaving_the_game_is_not_held_against_the_button(self):
-        desk, button = self.desk()
+        desk, button = self.desk('full 94')
         self.core.event('quest', (300, 100, 1400, 900))
         self.pump(.1)
         desk.leaving.return_value = desk.minimized.return_value = True      # Alt and Tab.
         self.pump(.3)
-        self.assertTrue(self.core.prefs['button'])
+        self.assertFalse(self.core.prefs.get('button_shy'))
+
+    def test_a_mouse_button_as_a_shortcut(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        key = self.window.settings.keys[8]
+        QTest.mouseClick(key, Qt.MouseButton.ForwardButton)
+        self.assertNotEqual(self.core.prefs['shortcuts'][8], 'Mouse 5')     # Only while it asks for one.
+        QTest.mouseClick(key, Qt.MouseButton.LeftButton)
+        QTest.mouseClick(key, Qt.MouseButton.ForwardButton)
+        self.assertEqual(self.core.prefs['shortcuts'][8], 'Mouse 5')
+        self.assertEqual(key.text(), 'Mouse 5')
+        with patch.object(self.core, 'press') as press:
+            self.window.key(8)
+        press.assert_called_once_with()
 
     def test_the_button_does_not_fight_the_game_for_ever(self):
         desk, button = self.desk()

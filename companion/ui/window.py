@@ -110,7 +110,7 @@ class Window(QWidget):
                               row(label(f'Version {version}', 'small'), margins=(6, 4, 0, 0)), gap=5, margins=(14, 22, 14, 14)))
         side.layout().itemAt(side.layout().count()-2).layout().setStretch(1, 1)
 
-        self.overlay = Overlay(core.press, self.retire_button)
+        self.overlay = Overlay(core.press, self.retire_button, lambda: core.prefs.get('button_shy', []))
         self.home, self.cast, self.settings = Home(self), Cast(self), Settings(self)
         self.pages = QStackedWidget()
         for page in (self.home, self.cast, self.settings):
@@ -236,11 +236,9 @@ class Window(QWidget):
         self.go(1)
         self.cast.open(name)
 
-    def retire_button(self):
-        """It disturbed the game, so it goes for good. Settings tells why, and can bring it back."""
-        self.core.set('button_why', self.overlay.fate)
-        self.core.set('button', False)
-        self.toast('The button on quest windows is switched off, because it disturbed LOTRO. Quests are still read. See Settings.')
+    def retire_button(self, mode):
+        """It put the game away, so it is not shown again while the game fills the screen in that way."""
+        self.core.set('button_shy', sorted({*self.core.prefs.get('button_shy', []), mode}))
 
     def retry(self):
         self.core.retry()
@@ -265,7 +263,7 @@ class Window(QWidget):
         """Global shortcuts, in the order of controls.ACTIONS."""
         core = self.core
         (lambda: core.watcher.ask('quest'), lambda: core.watcher.ask('ignore'), lambda: core.listen(not core.listening),
-         core.replay, core.hold, lambda: core.watcher.ask('read'), self.reveal, core.stop)[index]()
+         core.replay, core.hold, lambda: core.watcher.ask('read'), self.reveal, core.stop, core.press)[index]()
 
     # Tray
     def build_tray(self):

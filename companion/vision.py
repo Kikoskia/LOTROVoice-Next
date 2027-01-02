@@ -337,6 +337,37 @@ def near(a,b):
     return changes<=max(1,len(a)//10)
 
 
+def part(a, b):
+    """The words a are a piece of b, as an imperfect reader sees it: a word dropped here, another misread there.
+
+    With letters of another size less of a page is in view, and other words of it are misread.
+    """
+    if len(a) < 8:
+        return False
+    steps = SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    if steps and steps[0][0] == 'insert':       # What b has before and after the piece does not matter.
+        steps = steps[1:]
+    if steps and steps[-1][0] == 'insert':
+        steps = steps[:-1]
+    changes, more = 0, 0
+    for kind, i, j, k, l in steps:
+        if kind == 'equal':
+            continue
+        changes += max(j-i, l-k)
+        if kind == 'replace':
+            l = min(l, k+j-i) if j == len(a) else l     # The last word in view, and nothing of what follows it.
+            if SequenceMatcher(None, ''.join(a[i:j]), ''.join(b[k:l]), autojunk=False).ratio() < .6:
+                return False
+            changes -= max(0, max(j-i, l-k)-(j-i))
+        elif kind == 'delete':      # A word that b does not have is new, unless b may have been misread in a long text.
+            more += j-i
+            if j == len(a) or j-i > 1 or more > len(a)//20:
+                return False
+        elif l-k > 2:
+            return False
+    return changes <= max(2, len(a)//7)
+
+
 def shared(text, other):
     """How much of the other text is still there, word for word and in order, from 0 to 1."""
     a, b = quest_index.words(text), quest_index.words(other)
@@ -352,7 +383,7 @@ def echoes(text, other):
     bag = set(a)
     if len(bag & set(b)) < .6*len(bag):
         return False
-    return near(a, b) or len(a) >= 5 and ' '+' '.join(a)+' ' in ' '+' '.join(b)+' '
+    return near(a, b) or len(a) >= 5 and ' '+' '.join(a)+' ' in ' '+' '.join(b)+' ' or part(a, b)
 
 
 def another(name, other):
@@ -390,6 +421,11 @@ class Heard:
         """The passage read last is still on screen."""
         if self.items and now-self.items[-1][0] < self.KEEP:
             self.items[-1][0] = now
+
+    def rest(self, seconds):
+        """Nobody could see the page for so long, which says nothing about it."""
+        for item in self.items:
+            item[0] += seconds
 
     def fresh(self, text, npc, now):
         """Remember a passage and return the part of it that is new."""

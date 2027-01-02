@@ -13,6 +13,7 @@ try:
 except ImportError:
     np = None
 import screen
+import vision
 from test_audio import wait
 
 FIRST = 'We should take the long road home. The short one is watched, and I have no wish to meet whoever is watching it.'
@@ -424,6 +425,23 @@ class Endurance(Base):
                 self.view.quest(SECOND)             # The library knows every word of it.
                 self.expect(2)
         self.assertEqual(self.said, [FIRST, SECOND])
+
+    def test_coming_back_to_the_game_repeats_nothing(self):
+        self.view.quest(FIRST)
+        self.expect(1)
+        window, self.view.window = self.view.window, None
+        with patch.object(vision.Heard, 'KEEP', 1.):
+            time.sleep(1.6)                         # Longer than anything is remembered.
+            self.view.clear()                       # The game draws everything anew, and that takes a while.
+            self.view.window = window
+            time.sleep(1.9)
+            self.view.quest(FIRST)
+            time.sleep(.6)
+            self.assertEqual(self.said, [FIRST])
+        self.view.clear()                           # Closed and opened again it is wanted once more.
+        time.sleep(1.9)
+        self.view.quest(FIRST)
+        self.expect(2)
 
     def test_errors_pass(self):
         with patch.object(screen, 'mask', side_effect=OSError('driver restarted')):

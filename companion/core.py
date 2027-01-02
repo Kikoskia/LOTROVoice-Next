@@ -70,7 +70,8 @@ class Companion:
         self.lock = threading.RLock()
         for key, value in DEFAULTS.items():
             self.prefs.setdefault(key, value)
-        if not controls.valid(self.prefs.get('shortcuts')):
+        self.prefs['shortcuts'] = controls.complete(self.prefs.get('shortcuts'))
+        if not controls.valid(self.prefs['shortcuts']):
             self.prefs['shortcuts'] = controls.DEFAULT.copy()
         self.engine = voice.Engine(root)
         self.player = Player(sink or (lambda: live_audio.open_output(self.prefs.get('studio_device'))), self.event)
@@ -103,6 +104,8 @@ class Companion:
         self.preparing = threading.Lock()
         self.writing = threading.Lock()
         self.unsaved = threading.Event()
+        if self.prefs.pop('button_why', '') and not self.prefs['button']:       # Version 0.9.4 was too careful.
+            self.prefs['button'] = True
         self.recast()
 
     # ---- starting up -------------------------------------------------------
@@ -284,7 +287,8 @@ class Companion:
         if self.watcher.state == 'problem':
             return 'problem', 'Cannot read the game', self.watcher.detail
         if self.pending and self.prefs['ask']:
-            return 'listening', 'A quest is waiting', 'Press the button on the quest window, or Read the screen now, to hear it.'
+            key = self.prefs['shortcuts'][8]
+            return 'listening', 'A quest is waiting', 'Press the button on the quest window'+(f' or {key}' if key != 'Off' else '')+' to hear it.'
         if self.watcher.state == 'watching':
             return 'listening', 'Listening for quests', 'Open a quest and it will be read aloud.'
         if self.watcher.running:
@@ -401,7 +405,7 @@ class Companion:
         return True
 
     def press(self):
-        """The button on the quest window: read it, or be quiet."""
+        """The button on the quest window, and the shortcut that does the same: read it, or be quiet."""
         if self.let_go():
             return
         if self.narrator.promised and not self.player.paused:

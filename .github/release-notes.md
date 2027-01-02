@@ -1,14 +1,17 @@
-Version 0.9.4 repairs two things found in the real game. Everything else is as in 0.9.3.
+Version 0.9.5 makes the gold button and the reading behave better in the real game.
 
-**Quests with two wide buttons stayed silent**, such as Finish Now and Finish Later, or Accept and Decline. That depended on the size of the quest window. The button on it did nothing either. The app took the wide buttons for another window on top of the quest. Now it reads them, and whoever presses the button always hears the quest.
+- **A shortcut that does the same as the gold button.** It reads the open quest, or stops. It works in every screen mode, also in plain Full Screen, where the button cannot be shown. It is **Ctrl+Alt+Shift+Q**. Under Settings → Shortcuts you can change it, also to button 4 or 5 of your mouse. Those work only while LOTRO is in front, and the game gets the click as well.
+- **Quests are no longer read again** when you change the text size, or when you come back to the game after Alt+Tab.
+- **The button is always there in a window.** In 0.9.4 it could switch itself off for good.
 
-**LOTRO was minimized when a quest was read** if the game ran in plain Full Screen.
+For the button, play in **Full Screen (Windowed)**. It fills the screen like Full Screen and can be chosen in the graphics options of LOTRO.
 
-- The gold button on quest windows caused it. Windows puts a game away that has the screen for itself as soon as another window appears. So the button is no longer shown in plain Full Screen. Quests are read all the same, and **Ctrl+Alt+Shift+R** reads the open quest.
-- To have the button, choose **Full Screen (Windowed)** in the graphics options of LOTRO, or press Alt+Enter in the game.
-- Should the button ever disturb the game in another way, it switches itself off, and Settings tells why.
+Already on 0.9.3 or 0.9.4? Quit the app and run the installer over it. Nothing new is downloaded, and your characters keep their voices.
 
-Already on 0.9.3? Quit the app and run the installer over it. Nothing new is downloaded, and your characters keep their voices.
+## What 0.9.4 brought
+
+- Quests with two wide buttons, such as Accept and Decline, stayed silent in smaller quest windows. They are read now.
+- LOTRO was minimized when a quest was read if the game ran in plain Full Screen.
 
 ## What 0.9.3 brought
 

@@ -21,6 +21,7 @@ import vision
 STALL = 12          # Seconds after which a look at the screen counts as stuck.
 AGAIN = 1.5         # Seconds after which a quest window that comes back was opened anew.
 MARGIN = 24         # Pixels around the place where the last quest window was.
+RETURN = 10         # Seconds the game may take to draw everything again when somebody comes back to it.
 KEPT = 8            # Readings that are remembered for a report.
 
 
@@ -61,6 +62,7 @@ class Watcher:
         self.mine = threading.local()       # What belongs to one thread: its number, camera and reader.
         self.beat = time.monotonic()
         self.heard = vision.Heard()
+        self.away = self.back = 0.  # Since when the game is not in front, and when it came back with a quest still open.
         self.reset()
         self.load()
 
@@ -181,6 +183,9 @@ class Watcher:
             self.delay = .2
             self.report('waiting')
             now = time.monotonic()
+            if not self.away:
+                # Whatever is open now will be open when somebody comes back.
+                self.away, self.back = now, -1. if self.open or self.back or now-self.visible < 1 else 0.
             self.visible = self.missing = 0
             self.frame(None, now)
             if now > self.search_next:
@@ -193,6 +198,10 @@ class Watcher:
                     self.notify('watch', 'waiting')
             return
         self.running = True
+        if self.away:
+            now = time.monotonic()
+            self.heard.rest(now-self.away)
+            self.away, self.back = 0., now if self.back else 0.
         if window != self.window:
             self.window = window
             self.reset()
@@ -227,6 +236,9 @@ class Watcher:
     def gone_missing(self, now, title):
         """The game is in front and shows no quest window. title: but its title bar, so something lies over the rest."""
         self.open = False
+        if self.back and now-self.back < RETURN:
+            return self.frame(None, now)
+        self.back = 0.
         self.missing = 0. if title else self.missing or now
         self.frame(None, now)
 
@@ -295,7 +307,9 @@ class Watcher:
         if now-self.visible > .6:
             self.page = self.read = None    # It was closed in the meantime.
             self.opened = True              # Until it has been read.
-        self.visible = now
+        if self.back:       # Drawing everything again took the game a while.
+            self.heard.rest(now-self.back)
+        self.visible, self.back = now, 0.
         if self.missing and now-self.missing > AGAIN:
             self.reopened = True
         self.missing = 0

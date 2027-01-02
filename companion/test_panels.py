@@ -2,7 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import controls
 import quest_index
@@ -264,8 +264,8 @@ class Input(unittest.TestCase):
     def test_defaults(self):
         self.assertTrue(controls.valid(controls.DEFAULT))
         self.assertNotIn('Ctrl+Shift+F7',controls.DEFAULT)
-        self.assertTrue(controls.valid(['Off']*8))
-        for keys in (None,[],['Ctrl+Shift+D']*8,['no']*8):
+        self.assertTrue(controls.valid(['Off']*9))
+        for keys in (None,[],['Ctrl+Shift+D']*9,['no']*9,['Mouse 4']*2+['Off']*7,['Off']*8):
             self.assertFalse(controls.valid(keys))
 
     def test_rebind(self):
@@ -276,6 +276,35 @@ class Input(unittest.TestCase):
         self.assertEqual(failed,['Ctrl+Shift+F10'])
         self.assertEqual(bound,{120:(3,ord('X'))})
         user.UnregisterHotKey.assert_called_once_with(None,119)
+
+    def test_shortcuts_of_an_earlier_version_are_kept(self):
+        mine = ['Off']*7+['Alt+Shift+K']
+        self.assertEqual(controls.complete(mine),mine+[controls.DEFAULT[8]])
+        taken = ['Off']*7+[controls.DEFAULT[8]]
+        self.assertEqual(controls.complete(taken),taken+['Off'])
+        self.assertTrue(controls.valid(controls.complete(taken)))
+        for keys in (None,[],controls.DEFAULT):
+            self.assertEqual(controls.complete(keys),keys)
+
+    def test_mouse_buttons(self):
+        """They work only in the game, once per click, and however short the click was."""
+        import hotkeys
+        keys = ['Off']*8+['Mouse 5']
+        self.assertEqual(controls.register(Mock(),keys,{}),({},[]))     # Windows has no shortcuts for them.
+        heard, states = [], [0,0x8000,0x8000,0,0,1,0,0x8001,0]
+        front = [True]*7+[False]*2
+        hot = hotkeys.Hotkeys(keys,lambda kind,value: heard.append((kind,value,len(states))))
+
+        def state(button):
+            self.assertEqual(button,6)
+            if not states:
+                hot.close()
+                return 0
+            return states.pop(0)
+        with patch.object(hotkeys.screen,'user',Mock(GetAsyncKeyState=state)), patch.object(hotkeys.time,'sleep'), \
+                patch.object(hotkeys.screen,'game',lambda: front[8-len(states)]):
+            hot.watch()
+        self.assertEqual(heard,[('key',8,7),('key',8,3)])
 
     def test_mouse_scale_clamp_and_reverse(self):
         self.assertEqual(controls.rectangle((800,500),(-1,100),(800,600),(1600,1200)),[0,1/6,1,5/6])
