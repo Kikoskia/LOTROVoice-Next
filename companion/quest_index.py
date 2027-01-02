@@ -82,7 +82,12 @@ def strangers(seen, line, anchors=(1, 3)):
         a = c = 0
         for block in blocks:
             if least <= block.size or block.a == len(seen):
-                x, y = ''.join(seen[a:block.a]), ''.join(line[c:block.b])
+                own = line[c:block.b]
+                if block.a-a and a == 0:            # Of what the line has before and after the part in view, only as much as is seen.
+                    own = own[-(block.a-a):]
+                elif block.a == len(seen):
+                    own = own[:block.a-a]
+                x, y = ''.join(seen[a:block.a]), ''.join(own)
                 if block.a-a >= 2 and SequenceMatcher(None, x, y, autojunk=False).ratio() < .6:
                     found.add((a, block.a))
                 a, c = block.a+block.size, block.b+block.size
@@ -112,12 +117,12 @@ def repaired(visible, line):
         if kind == 'equal' or kind == 'replace' and j-i == l-k:
             out += [w if '{' in known or '$' in known else known for w, known in zip(mine, theirs)]
         elif kind == 'replace' and edge and not open_:      # Only part of the page is in view.
-            out += theirs[k-l+j-i:] if n == 0 and l-k > j-i else theirs[:j-i] if l-k > j-i else theirs
+            out += theirs[l-k-(j-i):] if n == 0 and l-k > j-i else theirs[:j-i] if l-k > j-i else theirs
         elif kind == 'insert' and not edge and not open_ and l-k < 4:
             out += theirs       # Words that the reader has missed.
         elif kind == 'replace' and not open_ and abs((l-k)-(j-i)) < 3:
             out += theirs       # One word read as two, or the other way round.
-        else:
+        elif kind != 'delete' or '{' in line or '$' in line:    # Otherwise there is no name that it could not know.
             out += mine
     return ' '.join(out)
 
@@ -270,7 +275,13 @@ class Library:
                 return []
             try:
                 return self.db.execute(query, values).fetchall()
-            except sqlite3.Error:
+            except sqlite3.OperationalError:
+                return []
+            except sqlite3.DatabaseError:       # The file is damaged. Put it away, so that the next start fetches it again.
+                db, self.db, self.complete = self.db, None, False
+                db.close()
+                with suppress(OSError):
+                    (self.folder/NAME).unlink(missing_ok=True)
                 return []
 
     def knows(self, word):
@@ -371,9 +382,9 @@ class Library:
         npc = next(iter(speakers), '') if len(speakers) < 2 else ''
         if len({text for _, _, text, _ in near}) > 1:
             _, number, line, _ = max(near)
-            if score <= .97:
-                return Hit(visible, npc)
             foreign = bool(strangers(query, words(self.fill(line))))
+            if score <= .97:
+                return Hit(visible, npc, mixed=foreign)
             return Hit(visible, npc, number, not foreign, foreign)
         self.learn(line, visible)
         line = self.fill(line)

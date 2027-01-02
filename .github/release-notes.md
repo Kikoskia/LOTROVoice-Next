@@ -4,7 +4,25 @@ Version 0.9.6 repairs what 0.9.5 had not: changing the text size could still sta
 - **Fewer misread words.** Quests from the library are spoken in the words of the library, even when the letters on screen are hard to read. Other quests are read twice when a word looks odd, such as a name that begins with a 7.
 - **Very large letters** are made smaller before they are read.
 
-Quit the app and run the installer over it. From 0.9.3 on nothing new is downloaded, and your characters keep their voices.
+- **Tasks on a board** that differ in a word or two are told apart, and quests on very wide screens are found.
+- **Quests that speak of whispers, a password or a vault** were sometimes held back, because the app took them for chat or a menu. It now looks at the shape of the text. Chat is still never read.
+
+**Before this version the app was broken on purpose**, for hours and in every way we could think of. What gave way was repaired:
+
+- A damaged voice file silenced the app for good. It now fetches the file again by itself.
+- Everybody's voice could be forgotten when another program held the settings file for a moment.
+- People added by hand often got a voice of the wrong gender.
+- The depth slider could change the wrong person. "Listen" stopped in the middle of a sentence.
+- The window froze for seconds when somebody had met thousands of people.
+- A full disk silenced the app. A new quest waited for speech that nobody wanted any more.
+
+**Safer**
+
+- Names and text from the screen are only ever shown, never interpreted. Before, a specially made name could have made Windows call on a stranger's computer.
+- Every package of the setup is checked by its fingerprint. Files that somebody puts next to the app can no longer stand in for parts of Python or Windows.
+- Copy report and Save details leave out your Windows name and what looks like private chat. Still look at the pictures before you send them.
+
+Quit the app and run the installer over it. A setup window appears once and checks the packages. Your characters keep their voices.
 
 ## What 0.9.5 brought
 

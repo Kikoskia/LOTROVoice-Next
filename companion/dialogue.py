@@ -16,7 +16,8 @@ def clean(text):
         line = ' '.join(line.split())
         if CONTROL.fullmatch(line):
             break
-        if re.match(r'^(?:quest level|quest type|level)\s*[:\d]', line, re.I):
+        # A level of its own is no dialogue, but "level 50 is what you need" can be the beginning of a wrapped row.
+        if re.match(r'^(?:quest level|quest type)\s*[:\d]|^level\s*:|^level\s*\d+$', line, re.I):
             continue
         if line:
             lines.append(line)

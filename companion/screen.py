@@ -135,8 +135,8 @@ class Camera:
         import numpy as np
         if width <= self.width and height <= self.height:
             return
-        self.close()
         width, height = max(width, self.width), max(height, self.height)
+        self.close()
         gdi, bits = self.gdi, c.c_void_p()
         self.memory = gdi.CreateCompatibleDC(None)
         info = Bitmap(c.sizeof(Bitmap), width, -height, 1, 32)

@@ -93,7 +93,7 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 - **Windows denies access to the voices.** That happens when a copy of the app was once started as administrator. Press **Repair access** and confirm once. It can also come from a security program, which then has to allow this app.
 - **Waiting for the game.** Quests are read only while LOTRO is the window in front. When the game runs behind other windows, the app says that LOTRO is running.
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
-- **A quest stays silent or stops early.** Press **Settings → Save details** right after it happened. This makes a zip file in `reports` in the data folder, with pictures of the game and the text of the last few quests. Look through it and send it along with your question.
+- **A quest stays silent or stops early.** Press **Settings → Save details** right after it happened. This makes a zip file in `reports` in the data folder, with pictures of the game and the text of the last few quests. Recognised chat is left out, but it can still be seen in a picture when it lies over a quest. So look through the file before you send it along with your question.
 - **Anything else.** The data folder (Settings → Open data folder) has `companion.log` and `crash.log` with errors of the program itself. They contain no dialogue. **Settings → Copy report** collects what the app can see of the game and your sound devices, to send along with a question.
 
 ## Privacy and removal
@@ -110,7 +110,7 @@ To remove the app use Windows Installed apps or delete the extracted folder, the
 - [Phonon voices](https://huggingface.co/gradium/phonon-voices), by Gradium. Apache-2.0. The app uses the twelve designed characters and thirteen more voices, and mixes blends from them. The page has a sample of each.
 - [ptts](https://github.com/gradium-ai/xn-ptts), the program that runs the model, by Laurent Mazare and Gradium. MIT or Apache-2.0.
 
-Model and voices are downloaded from their makers at the first start and checked against fixed SHA-256 hashes. They are not part of this repository.
+Model and voices are downloaded from their makers at the first start and checked against fixed SHA-256 hashes, and again at each start. Python packages are checked the same way. They are not part of this repository.
 
 Credit also to moveit124, ils94 and the LOTRO plugin community for pioneering this workflow. Other third-party parts keep their own terms: [uv](https://github.com/astral-sh/uv), [Python](https://www.python.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/) (LGPL), [PyWinRT](https://github.com/pywinrt/pywinrt), [NumPy](https://numpy.org/) and [Pillow](https://python-pillow.org/). The quest library keeps its original rights.
 

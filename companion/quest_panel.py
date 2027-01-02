@@ -89,12 +89,12 @@ def locate(view):
     game ends after the first few lines, because there is no such cap.
     """
     h, w = view.shape[:2]
-    step = max(1, w//960)
+    step = max(1, min(w, 2880)//960)    # The game draws its windows at the same size on a wide screen.
     small = view[::step, ::step]
     blue = deep_blue(small)
     if not blue.any():
         return None
-    minimum = max(95, int(.115*w/step))
+    minimum = max(95, int(.115*min(w, 2480)/step))
     # The bar is brightest at its top, above the letters of the title. Below it lies the dark window.
     wide = np.flatnonzero(blue.sum(axis=1) >= minimum)
     green = small[:, :, 1]
@@ -229,9 +229,16 @@ def prepare(body):
     columns = np.flatnonzero(ink.any(axis=0))
     bands = [(a, e) for a, e in runs(ink.any(axis=1)) if e-a > 4] or [(0, HEIGHT)]
     height = sorted(e-a for a, e in bands)[len(bands)//2]
-    # Lines that stand apart can simply be measured. Three are needed, because there may be an empty one between two.
-    gaps = sorted(b[0]-a[0] for a, b in zip(bands, bands[1:]))
-    apart = gaps[len(gaps)//2] if len(gaps) > 1 and height < gaps[len(gaps)//2] else pitch(ink)
+    # Lines that stand apart can simply be measured. There may be empty ones between them, so the shortest way counts.
+    tops = [a for a, e in bands if e-a > .5*height]
+    gaps = [b-a for a, b in zip(tops, tops[1:]) if b-a > height]
+    gaps = sorted(g for g in gaps if g < 1.4*min(gaps))
+    if gaps and height < 1.9*min(e-a for a, e in bands if e-a > .5*height):
+        apart = gaps[len(gaps)//2]
+        if apart > 2.2*height:      # Every line is followed by an empty one.
+            apart /= 2
+    else:
+        apart = pitch(ink)
     if apart:           # Better than the letters themselves, which are taller with a g or an l among them, or run together.
         height = .74*apart
     count = max(len(bands), round((rows[-1]-rows[0])/apart) if apart else 0)
@@ -270,24 +277,47 @@ def bigger(page, factor):
     return np.asarray(Image.fromarray(page).resize((round(page.shape[1]*factor), round(page.shape[0]*factor)), Image.Resampling.BICUBIC))
 
 
+TITLE = 32, 1024    # Rows and columns of the picture of a title, each of them 2 by 2 pixels of the screen.
+
+
 def heading(view, panel):
     """The name of the quest in the title bar as a small picture, or None when there is none to be seen.
 
     It tells two quests apart without reading anything, and it stays as it is when the text below changes its size.
     """
     left, top, right, _ = panel.cap
-    strip = view[top:top+max(8, round(.055*(right-left))), left:right, :3].min(axis=2) > 95
-    if strip.size < 400 or strip.sum() < 20:
+    length = right-left
+    strip = view[top:top+max(8, round(.055*length)), left+length//25:right-length//25, :3].min(axis=2).astype(np.float32)
+    if strip.shape[0] < 8 or strip.shape[1] < 60:
         return None
-    grid = np.zeros((8, 120))
-    rows, columns = np.nonzero(strip)
-    np.add.at(grid, (rows*8//strip.shape[0], columns*120//strip.shape[1]), 1)
-    return grid/(strip.size/grid.size)
+    usual = np.median(strip, axis=1)
+    edge = np.flatnonzero(usual[3:] > 70)       # The silver edge is the same for every quest.
+    if edge.size:
+        strip, usual = strip[:edge[0]+2], usual[:edge[0]+2]
+    strip = np.clip(strip-usual[:, None]-12, 0, 120)        # The letters, whatever the brightness of the bar behind them.
+    if strip.shape[0] < 5 or (strip > 30).mean() < .004:
+        return None
+    # Around the middle, because the ends of the bar are only found to a few pixels.
+    sheet = np.zeros((2*TITLE[0], 2*TITLE[1]), np.float32)
+    strip = strip[:len(sheet), max(0, (strip.shape[1]-sheet.shape[1])//2):][:, :sheet.shape[1]]
+    start = (sheet.shape[1]-strip.shape[1])//2
+    sheet[:len(strip), start:start+strip.shape[1]] = strip
+    small = sheet.reshape(TITLE[0], 2, TITLE[1], 2).mean(axis=(1, 3))
+    for side in (0, 1):     # A little out of focus, so that a pixel more or less to one side does not matter.
+        small = (np.roll(small, 1, side)+2*small+np.roll(small, -1, side))/4
+    # Only what stands out from its neighbourhood, or any two rows of letters would look a little alike.
+    total = np.cumsum(np.pad(small, ((0, 0), (13, 12))), axis=1)
+    small = small-np.pad(total[:, 25:]-total[:, :-25], ((0, 0), (0, TITLE[1]-total.shape[1]+25)))/25
+    return small/max(1e-6, float(np.sqrt((small**2).sum())))
 
 
 def alike(one, other):
-    """Two headings are the same."""
-    return one is not None and other is not None and abs(one-other).sum() < .35*max(one.sum(), other.sum())
+    """Two headings are the same. The ends of the bar are only found to a few pixels, so they are moved over each other."""
+    if one is None or other is None:
+        return False
+    best = np.fft.irfft2(np.fft.rfft2(one)*np.conj(np.fft.rfft2(other)), TITLE)
+    near = np.r_[best[:6], best[-5:]]
+    return float(max(near[:, :25].max(), near[:, -24:].max())) > .72
 
 
 def resembles(word, *others):
@@ -307,12 +337,27 @@ def message(row):
     return False
 
 
+# How chat is laid out, as opposed to a quest that speaks of whispers, a password or what somebody says.
+TALK = re.compile(
+    r"""@\w|https?://|\bwhispers? to (?:you|[A-Z]\w+)\s*[,:]|\btells you\s*[,:]|\b(?:says|shouts|tells \w+)\s*(?::|,\s*['"‘’“`])"""
+    r"""|\byou (?:tell|whisper(?: to)?|reply to) (?!me\b|us\b|him\b|her\b|them\b|it\b)[^\W\d_]+\s*(?::|,\s*['"‘’“`])"""
+    r"""|\[[^\]]{1,28}\]\s*[^\W\d_]{2,24}|\]\s*[^\W\d_]{2,24}(?: [^\W\d_]{2,24})?\s*:|\b(?:chat channel|world chat|kinship chat)\b"""
+    r"""|^\s*(?:to\s+)?(?!(?:note|hint|warning|wanted|attention|beware|remember|notice|reward|tbd)\b)(?-i:[A-Z])[^\W\d_]{1,23}\s*:""", re.I)
+# Quests speak of these as well. Anything else of vision.BLOCK belongs to an item or a menu.
+HOUSEHOLD = re.compile(r'(?:equipment|inventory|quest log|bound to|vault|crafting panel|vendor|options|settings|graphics|invite to|lotro store|'
+                       r'auction house|auctioneer|mailbox|wallet|minimum level|backpacks?|\d+ ?/ ?\d+)', re.I)
+SUPPORT = re.compile(r'\b(?:knowledgebase|contact support|my tickets|report a bug|enter code|credit card|billing|email address|account name)\b', re.I)
+
+
 def unsafe(text):
-    return any(map(message, text.splitlines())) or (vision.PRIVATE.search(text) or vision.BLOCK.search(re.sub(
-                r"\b(your|our|the|my|their) (equipment|inventory)\b",r"\1 gear",text,flags=re.I))
-            or any(vision.CHAT.search(s.strip()) and not re.match(r"^wanted\s*:",s.strip(),re.I)
-                   for s in text.splitlines())
-            or re.search(r'\b(?:knowledgebase|contact support|my tickets|report a bug)\b',text,re.I))
+    """Not the words of a quest: chat, or another window of the game, which has more than one word of its kind."""
+    gear = re.sub(r'\b(your|our|the|my|their) (equipment|inventory)\b', r'\1 gear', text, flags=re.I)
+    rows = [row.strip() for row in text.splitlines()]
+    # A row of its own without a full stop is the label of something else.
+    label = any(len(row.split()) < 4 and row[-1:].isalnum() and (vision.BLOCK.search(row) or vision.PRIVATE.search(row)) for row in rows)
+    found = {re.sub(r'\d+', '9', m[0].casefold()) for m in vision.BLOCK.finditer(gear)}
+    return bool(label or any(message(row) or TALK.search(row) for row in rows) or SUPPORT.search(text)
+                or len(found) > 1 or any(not HOUSEHOLD.fullmatch(word) for word in found))
 
 
 def extract(boxes, size, panel, target='', lookup=None):

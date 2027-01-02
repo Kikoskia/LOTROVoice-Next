@@ -234,7 +234,7 @@ def valid_item(item):
 def continuation(before, text):
     """The part of a scrolled or grown page that has not been read yet."""
     a, b = (t.split() for t in (before, text))
-    x, y = ([''.join(quest_index.words(w)) for w in t] for t in (a, b))
+    x, y = ([''.join(shapes(w)) for w in t] for t in (a, b))
     for drop in range(3):       # The last words of a page are often cut in half.
         head = x[:len(x)-drop]
         for overlap in range(min(len(head), len(y)), 7, -1):
@@ -318,6 +318,14 @@ class Memory:
         self.items = items
 
 
+LIKE = str.maketrans('ltfj1eco0yuvhrnzs5gq9', 'iiiiioooouuunnnsssggg')
+
+
+def shapes(text):
+    """The words with one letter for all that look much like it, so that "to" and "fo" are the same."""
+    return [w.translate(LIKE) for w in quest_index.words(text)]
+
+
 def near(a,b):
     """True when two word lists differ only by recognition noise, not by wording."""
     if a==b:
@@ -349,14 +357,13 @@ def mixed(word):
 
 
 def odd(word, knows):
-    """Probably misread: no quest and no name holds such a word."""
-    bare = re.sub(r'\W|_', '', word)
-    return mixed(word) or len(bare) > 3 and bare.isalpha() and not knows(word)
+    """Probably misread: no quest and no name holds such a word. Each part of a word like gate-house counts."""
+    return mixed(word) or any(len(p) > 3 and p.isalpha() and not knows(p) for p in re.findall(r"\w+", re.sub(r"['’]", '', word)))
 
 
 def unlike(word, knows):
     """A word that nobody knows, with one letter put right that looks much like another. Names are left alone."""
-    for group in ('iltfj', 'ceo', 'vyu', 'nhr', 'sz', 'gq'):
+    for group in ('il', 'ce'):      # Only what is misread all the time. More would change good words.
         for n, letter in enumerate(word):
             if letter in group:
                 for other in group:
@@ -375,7 +382,8 @@ def mend(first, second, factor, knows):
         if odd(word, knows):
             cx, cy = (x+r)/2*factor, (y+b)/2*factor
             other = next((w for w, l, t, e, u in second if l <= cx <= e and t <= cy <= u), '')
-            if other and not mixed(other) and (mixed(word) or not odd(other, knows)) and SequenceMatcher(
+            # Not half a word, where the other reading has seen two.
+            if other and len(other) >= len(word)-2 and not mixed(other) and (mixed(word) or not odd(other, knows)) and SequenceMatcher(
                     None, word.casefold(), other.casefold(), autojunk=False).ratio() >= .5:
                 word = other
             if mixed(word):
@@ -436,7 +444,7 @@ def echoes(text, other):
     """The same passage again, or a piece of it, whatever the speaker was taken to be."""
     if not text or not other:
         return False
-    a, b = quest_index.words(text), quest_index.words(other)
+    a, b = shapes(text), shapes(other)
     bag = set(a)
     if len(bag & set(b)) < .6*len(bag):
         return False
@@ -470,9 +478,8 @@ class Heard:
 
     def forget(self, text, now):
         """Somebody asks for this passage again, by opening it once more."""
-        found = self.find(text, now)
-        if found:
-            self.items.remove(found)
+        # More of it may be in view than the last time, or less.
+        self.items = [i for i in self.items if not echoes(text, i[1]) and not echoes(i[1], text)]
 
     def still(self, now):
         """The passage read last is still on screen."""
@@ -484,10 +491,10 @@ class Heard:
         for item in self.items:
             item[0] += seconds
 
-    def fresh(self, text, npc, now):
+    def fresh(self, text, npc, now, apart=False):
         """Remember a passage and return the part of it that is new."""
         last = self.items[-1] if self.items else None
-        if last and last[2] == npc and now-last[0] < self.KEEP:
+        if last and not apart and last[2] == npc and now-last[0] < self.KEEP:
             rest = continuation(last[1], text)
             if rest != text:
                 last[0], last[1] = now, (last[1]+' '+rest).strip()

@@ -93,6 +93,7 @@ class Watcher:
         self.motion = vision.Motion()
         self.page = self.read = None    # The quest page seen last, and the one read last.
         self.quest = None               # What that page said.
+        self.title = None               # Of the quest that was read last, a picture as well.
         self.told = None                # Of the window that is open: its title, the height of its letters, and the text so far.
         self.glance = self.last = None  # The last look, and the last reading outside of quest windows.
         self.open = False               # A quest window is in view now.
@@ -104,6 +105,7 @@ class Watcher:
         self.reopened = False           # It was closed for a moment, so whoever opens it wants to hear it.
         self.opened = False             # It was closed before, so that someone else may be speaking now.
         self.whole = self.reading = 0.  # When the whole window is due for a look, and for reading.
+        self.spoke = False              # The last reading of the whole window held dialogue.
         self.last_save = 0.
         self.dark = None
         self.delay = .05
@@ -156,6 +158,7 @@ class Watcher:
     # Watcher thread only.
     def run(self, serial):
         self.mine.serial, self.mine.camera, self.mine.reader = serial, None, None
+        again = None
         while not self.closed and serial == self.serial:
             with self.wake:
                 kind = self.asked.popleft() if self.asked else None
@@ -164,6 +167,7 @@ class Watcher:
             try:
                 if kind or self.active:
                     self.step(kind)
+                    again = None
                     self.monitor.flush()
             except Exception as exc:
                 if serial != self.serial:
@@ -173,6 +177,9 @@ class Watcher:
                 # Screen modes change and drivers restart. Begin again with fresh handles.
                 self.mine.camera = self.mine.reader = None
                 self.monitor.observed('error', 0, 0)
+                if kind and kind != again:      # Somebody has asked for this, so it gets a second chance.
+                    again = kind
+                    self.asked.appendleft(kind)
                 self.delay = .3
                 if self.monitor.errors >= 3:
                     self.delay = 1.5
@@ -197,7 +204,9 @@ class Watcher:
             if not self.away:
                 # Whatever is open now will be open when somebody comes back.
                 self.away, self.back = now, -1. if self.open or self.back or now-self.visible < 1 else 0.
-            self.visible = self.missing = 0
+            self.visible = 0
+            if self.back:
+                self.missing = 0
             self.frame(None, now)
             if now > self.search_next:
                 self.search_next = now+2
@@ -250,7 +259,12 @@ class Watcher:
         if self.back and now-self.back < RETURN:
             return self.frame(None, now)
         self.back = 0.
-        self.missing = 0. if title else self.missing or now
+        if title:
+            self.heard.still(now)
+        if not title:
+            self.missing = self.missing or now
+        elif now-self.missing < AGAIN:      # Closed for longer than that, it is being opened just now.
+            self.missing = 0.
         self.frame(None, now)
 
     def footed(self, view, x, y):
@@ -291,7 +305,7 @@ class Watcher:
             self.glance, self.open = mark, bool(panel)
             if panel:
                 self.panel(window, panel.moved(left, top), view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]],
-                           kind, now, quest_panel.heading(view, panel))
+                           kind, now, lambda: quest_panel.heading(view, panel))
             else:
                 self.gone_missing(now, True)
             return
@@ -303,7 +317,7 @@ class Watcher:
         if panel:
             self.glance = None
             self.panel(window, panel, view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]], kind, now,
-                       quest_panel.heading(view, panel))
+                       lambda: quest_panel.heading(view, panel))
             return
         l, t, r, b = spot[4:] if spot else (0, 0, 0, 0)
         self.gone_missing(now, r > l and quest_panel.capped(view[t:max(t+1, b), l:r]) or self.footed(view, 0, 0))
@@ -314,12 +328,12 @@ class Watcher:
         return (lambda text: self.library.match(text)._replace(mixed=False)) if kind else self.library.match
 
     # The standard quest window.
-    def panel(self, window, panel, body, kind, now, title=None):
+    def panel(self, window, panel, body, kind, now, title=lambda: None):
         _, x, y, width, height = window
         if now-self.visible > .6:
             self.page = self.read = None    # It was closed in the meantime.
             self.opened = True              # Until it has been read.
-            if not self.back:
+            if not self.back and (self.missing or now-self.visible > vision.Heard.KEEP):    # Not if it was only covered.
                 self.told = None
         if self.back:       # Drawing everything again took the game a while.
             self.heard.rest(now-self.back)
@@ -340,7 +354,10 @@ class Watcher:
             self.delay = .06        # The world shines through, so the picture never rests. The words do.
             self.monitor.observed('unchanged', time.monotonic()-now, 0)
             return
-        partly = not kind and page.altered(self.read)
+        # Its title says whether it is another quest than the last one. It takes a moment, and the next grab overwrites it.
+        title = title()
+        other = title is not None and self.title is not None and not quest_panel.alike(title, self.title)
+        partly = not kind and not other and page.altered(self.read)
         self.page = page
         seen = body[:, :, 2::-1].copy()     # As the game shows it, because the next grab overwrites it.
         words = self.mine.reader.words(page.pixels, 1+page.lines//6) if page.pixels is not None else []
@@ -357,15 +374,17 @@ class Watcher:
             scene, reason = understand()
         told = self.told if self.told and quest_panel.alike(title, self.told.title) else None
         whole = scene.text if scene else ''
-        if told and not kind and page.letters and told.letters:
+        if told and not kind:
             # The same quest is still open. How well its letters can be read must not matter here.
-            new = self.news(scene, told, page.letters/told.letters)
+            size = page.letters/told.letters if page.letters and told.letters else 0
+            new = self.news(scene, told, size)
             if new == '':
-                resized = abs(page.letters/told.letters-1) > .08
-                told.letters, self.read = page.letters, page
+                resized = size and abs(size-1) > .08
+                told.letters, self.read, self.opened = page.letters, page, False
                 self.detail = 'Only the size of the letters changed' if resized else f'{reason} · {len(words)} words · Already read'
                 self.keep(seen, words, scene, (width, height), panel.outer)
                 self.heard.still(now)
+                self.delay = .2         # What moves behind the window is no reason to read without a rest.
                 return
             if new:
                 scene.more, scene.text = new != whole, new
@@ -387,21 +406,24 @@ class Watcher:
             return page.same(quest_panel.prepare(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)))
         self.framed = True
         # Opened once more, or after another quest had its turn. Either way somebody wants to hear it.
-        turned = self.opened and self.quest and scene and scene.text and not vision.echoes(scene.text, self.quest.text)
+        turned = scene and scene.text and self.quest and (
+            other and scene.line and self.quest.line and scene.line != self.quest.line      # Tasks on a board are nearly alike.
+            or (self.opened or other) and not (vision.echoes(scene.text, self.quest.text) or vision.echoes(self.quest.text, scene.text)))
         if (self.reopened or turned) and scene and scene.text:
             self.heard.forget(scene.text, now)
-        good = self.decide(scene, reason, now, len(words), kind, settled, self.opened)
+        good = self.decide(scene, reason, now, len(words), kind, settled, self.opened, other)
         self.keep(seen, words, scene, (width, height), panel.outer)
         if good:
             self.read, self.quest, self.opened = page, scene, False
             if scene and scene.text:
                 known = told.words if told else set()
+                self.title = title
                 self.told = Told(title, page.letters, whole, known | set(quest_index.words(whole)))
             self.reopened = self.reopened and not (scene and scene.text)    # The text may come a moment after the window.
             if self.detail.endswith('Already read'):
                 self.delay = .2         # The picture changes, but not the words. No need to hurry.
         else:
-            self.page = None
+            self.page = self.glance = None
             self.delay = 0
 
     def sensible(self, text):
@@ -412,12 +434,14 @@ class Watcher:
     def news(self, scene, told, size):
         """What a page under the same title has to say that was not in view before.
 
-        size: of the letters, compared with the last time. Returns '' when there is nothing new, which is so in most
-        cases, and None when only a comparison of the words can tell.
+        size: of the letters, compared with the last time, or 0 when a line or two are too few to tell. Returns '' when
+        there is nothing new, which is so in most cases, and None when only a comparison of the words can tell.
         """
-        same = abs(size-1) <= .08
+        same = not size or abs(size-1) <= .08
         if not scene or not scene.text:
             return None if same else ''
+        if not size and len(scene.text.split()) < 5:
+            return None
         if scene.line and self.quest and self.quest.line and scene.line != self.quest.line:
             return scene.text if vision.overlap(scene.text, told.words) < .3 else None if same else ''
         if vision.overlap(scene.text, told.words) < .3 and self.sensible(scene.text):
@@ -426,9 +450,11 @@ class Watcher:
             return ''
         rest = vision.continuation(told.text, scene.text)
         if rest == scene.text:
-            return None if same and vision.overlap(scene.text, told.words) < .75 else ''
+            return None if same and vision.overlap(scene.text, told.words) < .75 and (size or self.sensible(scene.text)) else ''
         if same:
-            return None if rest else ''
+            # A word or two at the end of an unmoved page were only missed the first time. After scrolling they are new.
+            first, now = (vision.shapes(t)[:7] for t in (told.text, scene.text))
+            return None if len(rest.split()) > 2 or not vision.near(first, now) and first != now else ''
         # Smaller ones can: the rest of a long text.
         return rest if len(rest.split()) > 3 and vision.overlap(rest, told.words) < .7 else ''
 
@@ -447,6 +473,8 @@ class Watcher:
         settled = self.motion.settled(view)
         if not (kind or self.reading < 0 or now > self.reading and self.motion.changed()
                 or settled and now > self.reading-2.6):
+            if self.spoke:          # Nothing has changed, so it is still there.
+                self.heard.still(now)
             return
         self.motion.done()
         self.reading = now+3        # What moves all the time is read this often, and what comes to rest at once.
@@ -472,6 +500,7 @@ class Watcher:
             return float((abs(again-page[top:bottom, left:right]) > 40).mean()) < .01
         self.framed = self.framed and not scene
         good = self.decide(scene, reason, now, len(words), kind, settled, bool(scene and scene.named))
+        self.spoke = bool(good and scene and scene.text)
         self.keep(page if words else None, words, scene, (width, height))
         if not good:
             self.last = scene
@@ -502,10 +531,11 @@ class Watcher:
         now = time.monotonic()
         return '; '.join(f'{r.what} ({now-r.at:.0f} s ago)' for r in reversed(self.recent.copy()))
 
-    def decide(self, scene, reason, started, words, kind, settled, certain):
+    def decide(self, scene, reason, started, words, kind, settled, certain, apart=False):
         """Decide what a reading means. False asks for another look at once.
 
         certain: the speaker can be trusted to tell two identical greetings apart.
+        apart: this is another quest than the last one, so it does not go on from there, however alike they begin.
         """
         manual = kind is not None
         label = kind if kind in ('quest', 'ignore') else None
@@ -527,10 +557,12 @@ class Watcher:
         if label:
             self.learn(scene, label)
             allowed = self.memory.decide(scene) if self.memory else label == 'quest'
+        if kind == 'read' and scene.category == 'quest' and not scene.layout['veto']:
+            allowed = True      # Whoever presses the button wants to hear it, whatever was learned about the place.
         self.detail += ' · '+('Another window' if scene.layout['veto'] else 'Not a quest' if not allowed else
                               'Already read' if known and not manual else 'Dialogue')
         if allowed and scene.text and label != 'ignore' and (manual or not known):
-            text = self.heard.fresh(scene.text, scene.npc, now)
+            text = self.heard.fresh(scene.text, scene.npc, now, apart)
             if manual:
                 text = scene.text
             if text:

@@ -70,6 +70,7 @@ def quest(image, text, at=(60, 70), zoom=1., size=21, font='arial.ttf', skip=0, 
         box(64, 130+i*112, 1056, 180+i*112, '#0a1a30')
     box(180, 69, 910, 70, '#757499')
     bar(180, 71, 910, 88, title.upper(), 14)
+    box(180, 89, 910, 91, '#8b8b8c')        # Its silver edge.
     box(76, 124, 1040, 126, 'line')
     box(716, 126, 717, 762, 'line')
     box(728, 126, 729, 762, 'line')
