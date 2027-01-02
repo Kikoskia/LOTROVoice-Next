@@ -213,7 +213,8 @@ class Studio:
         """The finished samples of this take, if there are any."""
         return self.engine.shelf.get(self.path(job).stem)
 
-    def make(self, job, cancelled, publish=None):
+    def make(self, job, cancelled, publish=None, shape=None):
+        """shape changes the sound on its way to the listener. The kept take stays as it was made."""
         path = self.path(job)
         if cached_pcm(path,1001):
             self.last_stats = {'cached':True}
@@ -225,13 +226,15 @@ class Studio:
                 live = Stream()
                 def push(block):
                     nonlocal announced
-                    live.put(block)
+                    live.put(shape.push(block) if shape else block)
                     if not announced:
                         announced = True
                         publish(live)
                 try:
                     result = self.request(dict(job,output=str(target)),cancelled,push)
                 finally:
+                    if shape:
+                        live.put(shape.finish())
                     live.finish()
             else:
                 result = self.request(dict(job,output=str(target)),cancelled)

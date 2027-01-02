@@ -3,7 +3,7 @@ import threading
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QLineEdit, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPushButton, QWidget
 
 import controls
 import live_audio
@@ -97,6 +97,22 @@ class Settings(QWidget):
         policy = Segments([('switch', 'Move on to it'), ('queue', 'Finish everything first')], prefs['policy'])
         policy.picked.connect(lambda key: put('policy', key))
 
+        ask = line('Read only when I ask', 'Press the button on the quest window, or the shortcut for reading the screen.',
+                   Switch('Read only when I ask', prefs['ask'], lambda on: put('ask', on)))
+        self.wait_text = label(f'{prefs["wait"]:g} s')
+        self.wait_text.setFixedWidth(42)
+        seconds = Slide('Wait before reading', 0, 16, round(2*prefs['wait']), self.wait)
+        seconds.setFixedWidth(210)
+        pause = line('Wait before reading', 'Leaves time for what people say aloud when you click on them.',
+                     self.wrap(seconds, self.wait_text))
+        spot = line('Button on quest windows', 'Starts and stops the reading of the quest it sits on.',
+                    Switch('Button on quest windows', prefs['button'], lambda on: put('button', on)))
+
+        self.sound_text = label(kind='muted', wrap=True)
+        sound = row(column(label('Output device'), self.sound_text, gap=2), self.devices,
+                    button('Test sound', self.core.test_sound), gap=12)
+        sound.setStretch(0, 1)
+
         self.expressive_text = label(kind='muted', wrap=True)
         self.expressive = Switch('Expressive voice', prefs['quality'] == 'Automatic',
                                  lambda on: put('quality', 'Automatic' if on else 'Standard'))
@@ -104,6 +120,11 @@ class Settings(QWidget):
         expressive = row(column(label('Expressive voice'), self.expressive_text, gap=2),
                          self.expressive_install, self.expressive, gap=24)
         expressive.setStretch(0, 1)
+
+        self.ahead_text = label(kind='muted', wrap=True)
+        ahead = row(column(label('Prepare quests near you'), self.ahead_text, gap=2),
+                    Switch('Prepare quests near you', prefs['prepare'], lambda on: put('prepare', on)), gap=24)
+        ahead.setStretch(0, 1)
 
         self.word, self.sound = QLineEdit(), QLineEdit()
         self.word.setPlaceholderText('Written, such as Eärendil')
@@ -138,6 +159,7 @@ class Settings(QWidget):
         plug = row(column(label('Speaker names from the game'), self.plug_text, gap=2), button('Install', self.plug), gap=24)
         plug.setStretch(0, 1)
 
+        self.copy = button('Copy report', self.copy_report)
         body = QWidget()
         body.setLayout(column(
             column(label('Settings', 'title'), label('Changes apply at once.', 'muted'), gap=3),
@@ -145,16 +167,19 @@ class Settings(QWidget):
                     line('Start listening when this app opens', '', Switch('Start listening', prefs['listen'], lambda on: put('listen', on))),
                     line('Keep running in the tray when closed', 'Quests are still read while the window is hidden.',
                          Switch('Keep in tray', prefs['tray'], lambda on: put('tray', on))),
+                    ask, pause, spot,
                     line('When a new quest opens mid-speech', 'Speech fades out between two words, never in the middle of one.', policy)),
             section('Voice',
-                    line('Output device', '', self.devices),
+                    sound,
                     line('Pace', '', self.wrap(pace, self.pace_text)),
                     line('Expression', 'How much mood changes the delivery.', self.wrap(drama, self.depth_text)),
-                    expressive, words),
+                    expressive, ahead, words),
             section('Shortcuts', keys),
             section('Reading the game', self.scan(), area, learn, plug),
             section('About', line(f'LOTRO Voice Next {host.version}', 'Free and open source. Nothing you read or hear leaves this computer.',
-                                  button('Open data folder', self.folder))),
+                                  button('Open data folder', self.folder)),
+                    line('Something does not work?', 'Copies what the app can see of the game and your sound devices, so that you can '
+                         'send it along. It holds no dialogue and no names.', self.copy)),
             None, gap=24, margins=(32, 28, 32, 28)))
         self.setLayout(column(scroll(body), gap=0))
         self.plugged.connect(self.plug_text.setText)
@@ -170,8 +195,22 @@ class Settings(QWidget):
     def scan(self):
         return column(label('Last look at the screen'), self.scan_text, gap=2)
 
+    def sound_state(self):
+        """What is known about the way from a line to the speakers."""
+        core = self.core
+        if core.testing == 'running':
+            return 'Playing two notes…'
+        if core.silent or core.testing == 'failed':
+            return core.silent or 'Windows did not take the sound.'
+        if core.testing == 'passed':
+            return ('Windows took the sound. If you heard nothing, look at the volume of this app in the Windows volume mixer, '
+                    'or choose another device.')
+        return {'': 'Two notes show whether sound comes out.', 'read': 'Last line: read, and its voice is being made.',
+                'made': 'Last line: voice made, not yet played.', 'played': 'Last line: read, spoken and taken by Windows.'}[core.stage]
+
     def refresh(self):
         core = self.core
+        self.sound_text.setText(self.sound_state())
         state = core.studio_state()
         self.expressive_text.setText({
             'unsupported': 'A voice model that acts out each line. It needs an NVIDIA graphics card with 8 GB of memory.',
@@ -197,7 +236,14 @@ class Settings(QWidget):
 
     def tick(self):
         watcher = self.core.watcher
+        heard = screen.addon()
+        if heard != 'missing':
+            self.plug_text.setText(
+                'Installed. In LOTRO, open the plugin manager and load VoiceNext.' if heard == 'silent' else
+                'Connected. It last reported '+('a moment ago.' if heard < 90 else f'{heard//60} minutes ago.' if heard < 7200 else
+                                                 'some time ago. Load VoiceNext in the plugin manager if it is not running.'))
         self.scan_text.setText(watcher.problem or watcher.detail)
+        self.ahead_text.setText(self.core.stock.describe())
         count = len(watcher.memory.items) if watcher.memory else 0
         self.learn_text.setText('It learns what your quest windows look like, as plain outlines without text. '
                                 f'{count or "None"} saved.')
@@ -207,7 +253,8 @@ class Settings(QWidget):
         try:
             names = [n.split(' · ', 1)[-1] for n in live_audio.devices()]
         except (OSError, AttributeError):
-            names = ['Windows default']
+            names = []
+        names = list(dict.fromkeys(['Windows default', *names]))
         saved = (self.core.prefs.get('studio_device') or 'Windows default').split(' · ', 1)[-1]
         if saved not in names:
             names.append(saved)
@@ -220,9 +267,17 @@ class Settings(QWidget):
         self.fill_devices()     # Headphones may have been plugged in since.
         super().showEvent(event)
 
+    def wait(self, value):
+        self.wait_text.setText(f'{value/2:g} s')
+        self.core.set('wait', value/2)
+
     def pace(self, value):
         self.pace_text.setText(f'{value}%')
         self.core.set('speed', value/100)
+
+    def copy_report(self):
+        QApplication.clipboard().setText(self.core.report(self.host.version))
+        self.copy.setText('Copied')
 
     def drama(self, value):
         self.depth_text.setText(f'{value}%')

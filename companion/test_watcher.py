@@ -129,6 +129,22 @@ class Quests(Base):
         time.sleep(.5)
         self.assertEqual(self.view.reads, reads)        # An open quest costs no further reading.
 
+    def test_the_place_of_the_window_is_reported(self):
+        places = lambda: [value for kind, value in self.events if kind == 'quest']
+        self.view.quest(FIRST)
+        self.expect(1)
+        self.assertEqual(len(places()), 1)
+        for a, b in zip(places()[0], (60, 69, 1060, 791)):
+            self.assertAlmostEqual(a, b, delta=8)
+        self.view.quest(FIRST, at=(300, 120))
+        self.assertTrue(wait(lambda: places()[-1] and abs(places()[-1][0]-300) < 5, .3))      # Dragged elsewhere.
+        self.view.clear()
+        self.assertTrue(wait(lambda: places()[-1] is None))
+        self.view.quest(FIRST)
+        self.assertTrue(wait(lambda: places()[-1]))
+        self.view.window = None             # Another program comes to the front.
+        self.assertTrue(wait(lambda: places()[-1] is None))
+
     def test_the_next_quest_follows_at_once(self):
         self.view.quest(FIRST)
         self.expect(1)
@@ -162,6 +178,26 @@ class Quests(Base):
         self.view.quest(same+'Bring rope and as many lanterns as you are able to carry, for the night will be a long one.')
         self.expect(1)
         self.view.quest(same+'The bridge is down! Find the mason who lives by the well, and do not let him tell you that it can wait.')
+        self.expect(2)
+
+    def test_the_same_greeting_from_two_people(self):
+        self.npc = 'Tom Reed'
+        self.view.quest(FIRST)
+        self.expect(1)
+        self.npc = 'Somebody Else'          # Another target, while the quest stays open.
+        self.view.quest(FIRST, cover=(140, 222, 560, 400))
+        time.sleep(.2)
+        self.view.quest(FIRST)
+        self.expect(1)
+        self.npc = 'Tom Reed'
+        self.view.clear()
+        time.sleep(.9)
+        self.view.quest(FIRST)              # The same person again.
+        self.expect(1)
+        self.view.clear()
+        time.sleep(.9)
+        self.npc = 'Aldith Greenway'
+        self.view.quest(FIRST)
         self.expect(2)
 
     def test_closing_and_opening_again_much_later(self):

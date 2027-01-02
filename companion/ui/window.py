@@ -8,11 +8,17 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QLabel, QMenu, QStack
 from ui import theme
 from ui.cast import Cast
 from ui.home import COLOURS, Home
+from ui.overlay import Overlay
 from ui.settings import Settings
 from ui.widgets import Dot, Elided, Portrait, Slide, button, column, label, row, tool
 
 
 FAST, SLOW = 50, 1000    # Milliseconds between updates while something moves, and otherwise.
+
+
+def core_wants(core):
+    """The button belongs on quest windows while listening is on."""
+    return core.prefs['button'] and core.listening
 
 
 class Bar(QWidget):
@@ -123,6 +129,7 @@ class Window(QWidget):
         self.note_timer.setSingleShot(True)
         self.note_timer.timeout.connect(self.note.hide)
 
+        self.overlay = Overlay(core.press)
         self.build_tray()
         bridge.news.connect(self.hear)
         # Several pieces of news in a row are shown together, and nothing is drawn while hidden.
@@ -161,6 +168,8 @@ class Window(QWidget):
             self.settings.keys_changed(value)
         elif kind == 'show':
             self.reveal()
+        elif kind == 'quest':
+            self.overlay.place(value if core_wants(self.core) else None)
         else:
             self.soon.start()
             if kind == 'ready':
@@ -168,6 +177,9 @@ class Window(QWidget):
 
     def refresh(self):
         state, title, _ = self.core.status()
+        self.overlay.show_state(bool(self.core.current or self.core.narrator.busy))
+        if not core_wants(self.core):
+            self.overlay.hide()
         if self.isVisible() or self.fresh:
             self.home.refresh()
             if self.pages.currentIndex() == 2 or self.fresh:
@@ -291,6 +303,7 @@ class Window(QWidget):
                                       self.windowIcon(), 6000)
             return
         event.accept()
+        self.overlay.hide()
         self.beat.stop()
         self.tray.hide()
         QApplication.quit()

@@ -67,6 +67,7 @@ class Player:
         self.gain = 1.
         self.ready = False          # Keep the device open and running, because speech may come any moment.
         self.ending = 0             # Blocks until the fade that makes way for something new.
+        self.begun = None           # A clip whose first sound the device has not taken yet.
         self.unheard = deque()      # Blocks that a vanished device never played.
         self.changed = False
         self.closed = False
@@ -154,7 +155,7 @@ class Player:
         """Return one block of samples and whether anything is still going on."""
         import numpy as np
         silence = np.zeros(BLOCK, dtype=np.float32)
-        ended = started = None
+        ended = None
         with self.wake:
             if self.current is None and self.clips and not self.paused:
                 head = self.clips[0]
@@ -175,7 +176,7 @@ class Player:
                 clip.fill()
                 if not clip.started:
                     clip.started = True
-                    started = clip
+                    self.begun = clip
                     self.gate = target
                 raw = bytes(clip.data[:2*BLOCK])
                 del clip.data[:2*BLOCK]
@@ -212,14 +213,22 @@ class Player:
                     self.ending = 0
                     self.rest = round(clip.pause*RATE/1000/BLOCK)
             active = self.current is not None or bool(self.clips) or self.rest > 0
-        if started and started.on_start:
-            self.call(started.on_start)
         if ended and ended.on_end:
             self.call(ended.on_end)
         return block, active
 
+    def taken(self, block):
+        """The device accepted this block. Only real sound proves that a line has begun."""
+        clip = self.begun
+        if clip is not None and block.any():
+            self.begun = None
+            if clip.on_start:
+                self.call(clip.on_start)
+
     def _discard(self):
         clip, self.current = self.current, None
+        if clip is self.begun:
+            self.begun = None
         self.cut = self.ending = 0
         self.gate = 0.
         self.rest = 4
@@ -273,6 +282,7 @@ class Player:
         was_busy = active = False
         block = None
         since = None            # When speech began to wait for a device.
+        lost = refused = False  # The device is missing. Or it opens, but turns real sound away.
         while not self.closed:
             with self.wake:
                 if self.changed:
@@ -288,7 +298,7 @@ class Player:
                 now = self.clock()
                 if self.sink is None:
                     self._open()
-                    checked, since = now, None
+                    checked = now
                 elif now-checked > .5 and hasattr(self.sink, 'moved'):
                     checked = now
                     if self.sink.moved():       # Headphones, for example. What was not heard yet moves along.
@@ -297,16 +307,25 @@ class Player:
                 if block is None:
                     block, active = self.next_block()
                 self._write(block, active)
+                self.taken(block)
+                if block.any():
+                    since, refused = None, False
+                if lost and not refused:
+                    lost = False
+                    self.call(self.notify, 'audio_ok')
                 block = None
             except Exception as exc:
                 # Unplugged or busy. Keep the unheard sound and try again shortly.
+                refused = refused or block is not None and bool(block.any())
                 self._release()
                 now = self.clock()
-                waiting = self.busy
+                waiting = self.busy or self.begun is not None
                 if not waiting:
                     since = None
                 elif since is None:
                     since = now
+                if not lost and (waiting or self.ready):
+                    lost = True
                     self.call(self.notify, 'audio_error', str(exc))
                 with self.wake:
                     if self.cut:
@@ -314,10 +333,10 @@ class Player:
                     if waiting and now-since > FORGET:      # Nobody wants to hear this minutes later.
                         self.clips.clear()
                         self.unheard.clear()
-                        self.current, block = None, None
+                        self.current, self.begun, block = None, None, None
                         since, was_busy = None, False
                         self.call(self.notify, 'silent')
-                    if not self.busy:
+                    if not self.busy and self.begun is None:
                         block = None
                         self.unheard.clear()
                     self.wake.wait(1. if waiting or self.ready else .2)

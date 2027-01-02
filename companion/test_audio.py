@@ -27,6 +27,12 @@ def tone(seconds, level=8000):
     return (level*np.sin(2*np.pi*220*t/RATE)).astype('<i2').tobytes()
 
 
+def play(player):
+    """Play to the end on a device that takes everything."""
+    while player.busy:
+        player.taken(player.next_block()[0])
+
+
 def wait(check, seconds=3):
     end = time.monotonic()+seconds
     while time.monotonic() < end:
@@ -242,6 +248,59 @@ class PlayerTests(unittest.TestCase):
         self.assertEqual(told.count('audio_error'), 1)
         self.assertFalse(player.busy)
 
+    def refusing(self, good=lambda data: not any(data)):
+        """A device that opens without complaint and then turns sound away."""
+        told, began, clock = [], [], [0.]
+        class Sink:
+            def write(self, data):
+                if not good(data):
+                    raise OSError('refused')
+            def close(self):
+                pass
+        def now():
+            clock[0] += .01
+            return clock[0]
+        player = Player(Sink, lambda *e: told.append(e[0]), now)
+        self.addCleanup(player.close)
+        def later(seconds=None):
+            clock[0] += seconds or 0
+            time.sleep(.0005)
+        p = patch.object(player.wake, 'wait', later)
+        p.start()
+        self.addCleanup(p.stop)
+        player.add(Clip(tone(1), on_start=lambda: began.append(clock[0])))
+        player.start()
+        return player, told, began, clock
+
+    def test_a_line_counts_only_once_the_device_took_it(self):
+        player, told, began, clock = self.refusing()
+        self.assertTrue(wait(lambda: 'silent' in told))
+        self.assertFalse(began)
+        self.assertEqual(told.count('audio_error'), 1)
+        self.assertNotIn('audio_ok', told)          # Silence that goes through proves nothing.
+        self.assertLess(clock[0], 40)               # It does not try for ever.
+        self.assertFalse(player.busy)
+
+    def test_sound_that_passes_later_is_reported_then(self):
+        open_now = []
+        player, told, began, _ = self.refusing(lambda data: open_now or not any(data))
+        self.assertTrue(wait(lambda: 'audio_error' in told))
+        self.assertFalse(began)
+        open_now.append(1)
+        self.assertTrue(wait(lambda: began and 'audio_ok' in told and not player.busy))
+        self.assertEqual(len(began), 1)
+
+    def test_a_working_output_is_found(self):
+        from live_audio import route
+        found = {'Windows default': -1, '1 · Speakers': 0, '2 · Headset': 1}
+        self.assertEqual(route(None, found, 1), [-1, 1, 0])
+        self.assertEqual(route('1 · Headset', found, 0), [1, -1, 0])        # Windows has renumbered it.
+        self.assertEqual(route('3 · Unplugged', found, 0), [-1, 0, 1])
+        del found['Windows default']                                        # That route is broken on some computers.
+        self.assertEqual(route(None, found, 1), [1, 0])
+        self.assertEqual(route('Windows default', found, 4294967295), [0, 1])
+        self.assertEqual(route(None, {}, 0), [])
+
     def test_a_failing_listener_does_not_end_playback(self):
         heard = []
         class Sink:
@@ -273,13 +332,16 @@ class Engine:
     def understudy(self):
         return None
 
+    def prepared(self, text, *_):
+        return text in self.made
+
     def shelved(self, text, *_):
         return b'\1\1'*(BLOCK*len(text)) if text in self.ready_lines else None
 
     def ready(self, sid=0):
         return True
 
-    def speech(self, text, sid=0, *_):
+    def speech(self, text, sid=0, *_, **__):
         self.hold.wait(3)
         self.made.append(text)
         self.voices.append(sid)
@@ -355,8 +417,7 @@ class NarratorTests(unittest.TestCase):
         n.say(Request(text, on_play=lambda: played.append(1)))
         self.assertTrue(wait(lambda: len(self.clips()) == 2))
         self.assertIn('Ayl win', self.engine.made[0])
-        while self.player.busy:
-            self.player.next_block()
+        play(self.player)
         spans = [e[1][1] for e in self.events if e[0] == 'line']
         self.assertEqual([text[a:b] for a, b in spans], ['Find Aelwyn.', 'She waits by the old mill.'])
         self.assertEqual(played, [1])
@@ -368,7 +429,7 @@ class NarratorTests(unittest.TestCase):
         self.assertTrue(wait(lambda: self.engine.made == ['The road is clear.']))
         loading.make.assert_not_called()
 
-        def broken(job, cancelled, live):
+        def broken(job, cancelled, live, shape):
             raise RuntimeError('GPU memory')
         self.player.stop()
         failing = Mock(ready=True, shelved=lambda _: None, make=broken)
@@ -416,8 +477,7 @@ class NarratorTests(unittest.TestCase):
         self.engine.hold.set()
         self.assertTrue(wait(lambda: len(self.clips()) == 2))
         self.assertEqual(self.engine.made[-1], 'Come inside.')
-        while self.player.busy:
-            self.player.next_block()
+        play(self.player)
         text = 'The gate is open. Come inside.'
         spans = [e[1][1] for e in self.events if e[0] == 'line']
         self.assertEqual([text[a:b] for a, b in spans], ['The gate is open.', 'Come inside.'])
@@ -459,6 +519,50 @@ class NarratorTests(unittest.TestCase):
             self.assertTrue(wait(lambda: not n.working and self.clips()))
             n.say(Request('The second.'))
             self.assertTrue(wait(lambda: 'The second.' in self.engine.made))
+
+
+@unittest.skipUnless(np, 'Run with the app dependencies')
+class DepthTests(unittest.TestCase):
+    def voice(self, seconds=1.5, pitch=140):
+        t = np.arange(round(seconds*RATE))/RATE
+        x = sum(np.sin(2*np.pi*pitch*k*t)/k for k in range(1, 9))*(.6+.4*np.sin(2*np.pi*3*t))
+        return (x*6000).astype('<i2').tobytes()
+
+    def pitch(self, pcm):
+        x = np.frombuffer(pcm, '<i2')[4000:-4000].astype(float)
+        spectrum = np.abs(np.fft.rfft(x*np.hanning(len(x)), 1 << 18))
+        low = round(60*(1 << 18)/RATE)
+        return (spectrum[low:round(260*(1 << 18)/RATE)].argmax()+low)*RATE/(1 << 18)
+
+    def test_deeper_and_lighter_at_the_same_pace(self):
+        from depth import shifted
+        raw = self.voice()
+        for semitones in (-4, -1.5, 1.5, 4):
+            out = shifted(raw, semitones)
+            self.assertEqual(len(out), len(raw))
+            self.assertAlmostEqual(12*np.log2(self.pitch(out)/140), semitones, delta=.25)
+        self.assertEqual(shifted(raw, 0), raw)
+
+    def test_pieces_of_any_size_give_the_same_sound(self):
+        from depth import Depth, shifted
+        raw, shape = self.voice(), Depth(-3)
+        parts = [shape.push(raw[i:i+999]) for i in range(0, len(raw), 999)]
+        self.assertTrue(any(parts[:12]))            # It does not wait for the end.
+        self.assertEqual(b''.join(parts)+shape.finish(), shifted(raw, -3))
+
+    def test_the_expressive_voice_follows_the_slider(self):
+        raw = self.voice()
+        role = dict(actor='Ryan', role='Any', mode='Follow dialogue', note='', colour='Original')
+        heard = {}
+        for semitones in (-4, 4):
+            player = Player(None)
+            with tempfile.TemporaryDirectory() as tmp:
+                n = Narrator(Engine(Path(tmp)), player, lambda *e: None, Mock(ready=True, shelved=lambda _: raw))
+                n.say(Request('The road is clear.', pitch=semitones, role=role))
+                self.assertTrue(wait(lambda: player.clips))
+                heard[semitones] = bytes(player.clips[0].data)
+                n.close()
+        self.assertGreater(self.pitch(heard[4]), 1.4*self.pitch(heard[-4]))
 
 
 class ShelfTests(unittest.TestCase):

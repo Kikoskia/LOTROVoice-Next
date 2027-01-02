@@ -10,7 +10,8 @@ from dialogue import clean, speaker_name, CONTROL
 import quest_index
 
 PRIVATE = re.compile(r'@|https?://|\b(?:password|account name|username|private message|whispers?|tells you|kinship chat|credit card|login|log in|sign in|billing|email address|enter code)\b', re.I)
-CHAT = re.compile(r'\[.{1,28}\]|^\w{2,24}\s*:|\b(?:says|tells|shouts|chat channel|world chat)\b\s*[:,]', re.I)
+CHAT = re.compile(r"\byou (?:tell|whisper(?: to)?|reply to) (?!me\b|us\b|him\b|her\b|them\b)[^\W\d_]+\s*[:,]|\bto [^\W\d_]{2,24}\s*:"
+                  r'|\[.{1,28}\]|^\w{2,24}\s*:|\b(?:says|tells|shouts|chat channel|world chat)\b\s*[:,]', re.I)
 BLOCK = re.compile(r'\b(?:backpacks?|inventory|bags? ?\d|item level|durability|armou?r value|binds? (?:on|to)|bound to|sell value|minimum level|requires level|damage per second|auction house|wallet|mailbox|quest log|crafting panel|vendor|key mapping|options|settings|graphics|audio options|interface settings|logout|log out|quit game|character panel|equipment|vault|lotro store|buyback|trade request|delete item|fellowship invitation|invite to|confirm purchase|auctioneer)\b|[+]\d+|\d+ ?/ ?\d+', re.I)
 META = re.compile(r'^(?:quest level|quest type|type\s*:|level\s*[:\d]|(?:next |quest )?objectives?\b|(?:quest )?rewards?\s*:?$|choose (?:one|a reward)|select a reward|bestow quest|completing this quest will|this is a repeatable|you have (?:already |never )?completed|you will receive|requires?:|quest available|bonus objective|(?:accept|decline|finish|continue|cancel|back|close|complete|next|leave)(?: now| quest)?$)', re.I)
 BUTTON = re.compile(r'^(?:accept|decline|finish|continue|complete|bestow)(?: now| quest)?$', re.I)
@@ -37,6 +38,7 @@ class Scene:
     layout: dict
     source: str = ''
     line: int = 0       # Its place in the quest library, or 0.
+    named: bool = False # The name stood in the window or comes from the library.
 
 
 def rows(boxes):
@@ -127,7 +129,7 @@ def detect(boxes, size, target='', lookup=None):
         if lookup and (side or buttons):
             # A quest may well speak of vaults and whispers. The library knows better than a list of words.
             whole = column(False)
-            if len(whole) > len(group) and lookup(clean('\n'.join(a.text for a in whole))).line:
+            if len(whole) > len(group) and lookup(clean('\n'.join(a.text for a in whole))).pure:
                 group, known = whole, True
         end = group[-1].b
         nearby = [a for a in buttons if x-4*h < a.x < x+44*h and end-h < a.y < y+54*h]
@@ -172,6 +174,8 @@ def detect(boxes, size, target='', lookup=None):
     if candidates:
         _,group,flags,text,name,nearby,side = max(candidates, key=lambda c:c[0])
         hit = lookup(text) if lookup and (any(flags) or target) else quest_index.Hit(text)
+        if hit.mixed:
+            return None
         speaker = speaker_name(hit.npc)
         side_on, level, button, pair, named = flags
         strong = (side_on and (button or level) or button and level
@@ -184,7 +188,7 @@ def detect(boxes, size, target='', lookup=None):
                 # A quote alone permits correction, never automatic approval.
                 source = 'quotation'
             return Scene(hit.text, speaker or name or speaker_name(target),
-                         'quest' if speaker or strong else 'uncertain',shape,source,hit.line)
+                         'quest' if speaker or strong else 'uncertain',shape,source,hit.line,bool(speaker or name))
     if blocked:
         a = blocked[0]
         group = [v for v in lines if abs(v.x-a.x)<12*h and abs(v.y-a.y)<18*h]
@@ -351,6 +355,12 @@ def echoes(text, other):
     return near(a, b) or len(a) >= 5 and ' '+' '.join(a)+' ' in ' '+' '.join(b)+' '
 
 
+def another(name, other):
+    """Two names that are both known and do not look like misreadings of each other."""
+    a, b = (' '.join(quest_index.words(n)) for n in (name, other))
+    return bool(a and b) and SequenceMatcher(None, a, b, autojunk=False).ratio() < .6
+
+
 class Heard:
     """What was read lately, so that nothing is said twice.
 
@@ -362,9 +372,10 @@ class Heard:
     def __init__(self):
         self.items = []     # [last seen, text, speaker], most recent last.
 
-    def find(self, text, now):
+    def find(self, text, now, npc=''):
+        """Give a name only when it is certain and the old text has left the screen."""
         self.items = [i for i in self.items if now-i[0] < self.KEEP]
-        found = next((i for i in reversed(self.items) if echoes(text, i[1])), None)
+        found = next((i for i in reversed(self.items) if echoes(text, i[1]) and not another(npc, i[2])), None)
         if found:
             found[0] = now
         return found

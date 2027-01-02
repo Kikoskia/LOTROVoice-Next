@@ -85,7 +85,8 @@ class Home(QWidget):
         self.bar.setTextVisible(False)
         self.again = button('Try again', host.retry, 'primary')
         self.language = button('Open Windows settings', self.open_language, 'primary')
-        self.setup = card(self.step, self.bar, row(self.again, self.language, None), gap=12)
+        self.outputs = button('Open Windows sound settings', self.open_sound, 'primary')
+        self.setup = card(self.step, self.bar, row(self.again, self.language, self.outputs, None), gap=12)
 
         self.offer = card(row(
             column(label('A more expressive voice is available', 'head'),
@@ -127,13 +128,19 @@ class Home(QWidget):
                               'Reading begins by itself afterwards. If it does not, reopen this app.')
         elif self.core.problem:
             self.detail.setText('The voices could not be prepared.')
-        self.setup.setVisible(bool(step or self.core.problem or reader))
+        silent = self.core.voices_ready and self.core.silent
+        if silent and not reader:
+            self.detail.setText('Quests are read, but you cannot hear them.')
+            self.step.setText(silent)
+        self.outputs.setVisible(bool(silent))
+        self.setup.setVisible(bool(step or self.core.problem or reader or silent))
         self.language.setVisible(reader)
         self.again.setVisible(bool(self.core.problem))
         self.bar.setVisible(bool(step))
         if step:
             text, fraction = step
-            self.step.setText('Adding the quest library. You can already play.' if self.core.voices_ready else text)
+            if not silent:
+                self.step.setText('Adding the quest library. You can already play.' if self.core.voices_ready else text)
             self.bar.setRange(0, 0 if fraction is None else 1000)
             if fraction is not None:
                 self.bar.setValue(round(1000*fraction))
@@ -195,6 +202,9 @@ class Home(QWidget):
 
     def open_language(self):
         QDesktopServices.openUrl(QUrl('ms-settings:regionlanguage'))
+
+    def open_sound(self):
+        QDesktopServices.openUrl(QUrl('ms-settings:sound'))
 
     def accept(self):
         self.core.install_expressive()

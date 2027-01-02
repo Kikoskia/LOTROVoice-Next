@@ -69,7 +69,7 @@ class Panels(unittest.TestCase):
         text = ' '.join(rows)
         boxes = [box(row,120,120+25*i) for i,row in enumerate(rows)]
         self.assertIsNone(quest_panel.extract(boxes,self.size,self.panel)[0])
-        known = lambda seen: quest_index.Hit(seen,'Finch',3 if seen==text else 0)
+        known = lambda seen: quest_index.Hit(seen,'Finch',3 if seen==text else 0,seen==text)
         self.assertEqual(quest_panel.extract(boxes,self.size,self.panel,'',known)[0].text,text)
         # The same without the usual frame, where the words decide.
         loose = [box('Quest Level: 8',145,100),*[box(row,120,160+22*i) for i,row in enumerate(rows)],
@@ -77,6 +77,37 @@ class Panels(unittest.TestCase):
         loose[1] = box("'Have you heard of the old cellar below",120,160)
         text = ' '.join(b[0] for b in loose[1:4])
         self.assertEqual(vision.detect(loose,self.size,'',known).text,text)
+
+    def test_chat_over_a_known_quest_is_never_read(self):
+        import tempfile
+        from pathlib import Path
+        line = ('The river rose in the night and took the lower bridge with it. Nobody was hurt, but the carts from the '
+                'south cannot reach us now, and our stores will last another week at most.')
+        named = 'Well met, ${PLAYER}! '+line.replace('river', 'stream')
+        with tempfile.TemporaryDirectory() as tmp:
+            quest_index.build(Path(tmp)/quest_index.NAME,[(1,[(line,'Finch'),(named,'Finch')],[],[])])
+            library = quest_index.Library(Path(tmp))
+            self.addCleanup(library.close)
+            def read(text,chat,at,cover=False):
+                rows = [text[i:i+50] for i in range(0,len(text),50)]
+                rows[at:at+bool(cover)] = [chat]
+                boxes = [box(r,110,110+24*i) for i,r in enumerate(rows)]
+                return quest_panel.extract(boxes,self.size,self.panel,'',library.match)[0]
+            for chat in ('Bob tells you: my password is swordfish','You tell Anna: see you at seven','[World] Tom: selling potions',
+                         'Ellandra whispcrs: meet me tonight','the other evening with the children','You receive 12 silver from the vault'):
+                for at in (0,2,4):
+                    scene = read(line,chat,at)
+                    self.assertEqual(scene.text if scene else line,line,(chat,at))     # The quest itself, or nothing.
+                    for text,cover in ((line,at>0),(named.replace('${PLAYER}','Brandorin'),False)):
+                        scene = read(text,chat,at,cover)
+                        if scene:
+                            self.assertLessEqual(set(quest_index.words(scene.text)),set(quest_index.words(text)),(chat,at))
+            # Asked for by hand, only what looks private is held back.
+            asked = lambda text: library.match(text)._replace(mixed=False)
+            rows = [named.replace('${PLAYER}','Brandorin')[i:i+50] for i in range(0,200,50)]+['the other evening with the children']
+            self.assertTrue(quest_panel.extract([box(r,110,110+24*i) for i,r in enumerate(rows)],self.size,self.panel,'',asked)[0])
+            rows[-1] = 'You tell Anna: see you at seven'
+            self.assertIsNone(quest_panel.extract([box(r,110,110+24*i) for i,r in enumerate(rows)],self.size,self.panel,'',asked)[0])
 
     def test_new_layout_confirm(self):
         q = [box("'We should meet in the",200,100),box("shelter before dawn.'",200,124)]
@@ -135,15 +166,21 @@ class Panels(unittest.TestCase):
     @unittest.skipUnless(Image,'Run with the app dependencies for pixel checks')
     def test_blue_scenery_and_sizes(self):
         import stage
-        for kind in ('plain','sky','moving'):
-            for zoom,at in ((1.,(60,70)),(.8,(500,130)),(1.25,(300,20))):
+        titles = ('Hm','Guards Task: Beautiful Sword Sheaths','Volume III, Book 12, Chapter 4: The Stewards of the Morning Star')
+        for n,kind in enumerate(('plain','sky','moving')):
+            for m,(zoom,at) in enumerate(((1.,(60,70)),(.8,(500,130)),(1.25,(300,20)))):
                 pic = stage.scenery((1920,1080),kind)
                 self.assertIsNone(quest_panel.locate(pixels(pic)),kind)
-                stage.quest(pic,'We should take the long road home.',at,zoom)
+                # The title runs across the bar, short or long.
+                stage.quest(pic,'We should take the long road home.',at,zoom,title=titles[(n+m)%3],
+                            buttons=('OK',) if m else ('Accept','Decline'))
                 whole = pixels(pic)
                 panel = quest_panel.locate(whole)
                 self.assertIsNotNone(panel,(kind,zoom))
                 self.assertAlmostEqual(panel.outer[0],at[0],delta=5)
+                self.assertEqual(panel.count,1 if m else 2)
+                l,t,r,b = panel.cap
+                self.assertTrue(quest_panel.capped(whole[t:b,l:r]))
                 # The same window in a picture of just its surroundings.
                 l,t,r,b = panel.outer
                 l,t,r,b = max(0,l-24),max(0,t-24),min(1920,r+24),min(1080,b+24)

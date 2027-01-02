@@ -4,17 +4,17 @@ A free Windows companion that reads quest dialogue aloud in *The Lord of the Rin
 
 ![The companion while it reads a quest](companion/screenshot.png)
 
-**[Get version 0.9.0](#get-it) · [Guide](companion/README.md) · [0BSD-licensed companion](companion/)**
+**[Get it](#get-it) · [Guide](companion/README.md) · [0BSD-licensed companion](companion/)**
 
 ## Get it
 
 For 64-bit Windows 10 and 11.
 
-1. [Download the installer](https://github.com/Kikoskia/LOTROVoice-Next/releases/download/v0.9.0-preview.1/LOTROVoice-Next-Setup.exe) and run it.
+1. Download **LOTROVoice-Next-Setup.exe** from the newest version on the [releases page](https://github.com/Kikoskia/LOTROVoice-Next/releases) and run it.
 2. Open **LOTRO Voice Next** and wait for the first start to finish.
 3. Open a quest in the game.
 
-The first start downloads about 600 MB and needs no administrator rights. Settings, cast and voices of earlier previews are kept. The installer is not signed, so Windows may ask whether you trust it. The [release](https://github.com/Kikoskia/LOTROVoice-Next/releases/tag/v0.9.0-preview.1) has checksums to compare, a ZIP for use without installing, and what is new.
+The first start downloads about 600 MB and needs no administrator rights. Settings, cast and voices of earlier previews are kept. The installer is not signed, so Windows may ask whether you trust it. Each release has checksums to compare, a ZIP for use without installing, and what is new.
 
 ## What it does
 
@@ -22,7 +22,7 @@ The first start downloads about 600 MB and needs no administrator rights. Settin
 - **Finds quests on screen** in the English client, in windowed or borderless mode, and reads each one once.
 - **Speaks with expression.** Loudness, depth, tempo and pauses follow the mood of each sentence. Cards from NVIDIA with 8 GB or more can add a voice model that acts out each line.
 - **Keeps a cast.** 53 English voices, matched to each character and easy to change.
-- **Works ahead.** It knows which lines follow in a quest and prepares them. Such a line starts one to two tenths of a second after its window opens. A line it could not see coming takes longer, because the voice has to be made first.
+- **Works ahead.** It knows which lines follow in a quest and which quests are near you, and prepares them. Such a line starts one to two tenths of a second after its window opens. A line it could not see coming takes longer, because the voice has to be made first.
 - **Stays out of the way.** It lives in the tray and keeps talking when you look at another window. When you open the next quest, the old line fades out between two words.
 
 ## Listen first
@@ -31,7 +31,7 @@ The first start downloads about 600 MB and needs no administrator rights. Settin
 
 ## Status
 
-This is an unsigned preview. Automated checks on Windows install it, run it next to a stand-in for the game and measure how long a player waits. Version 0.9.0 has not been confirmed in the live game yet, nor its expressive voice on a real graphics card. Reports from real play are the most useful contribution.
+This is an unsigned preview. Automated checks on Windows install it, run it next to a stand-in for the game and measure how long a player waits. First tests in the live game are under way. Reports from real play are the most useful contribution.
 
 ### Contributors
 

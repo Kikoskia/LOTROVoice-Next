@@ -103,10 +103,17 @@ class Tests(unittest.TestCase):
     def test_lookup(self):
         line = 'Come with us and make haste to the river before the sun goes down behind the western hills.'
         library = self.library([(1,[(line,'Fastfoot')],[],[])])
-        self.assertEqual(library.match(line.replace('haste','hastc')),(line,'Fastfoot',1))
+        self.assertEqual(library.match(line.replace('haste','hastc'))[:4],(line,'Fastfoot',1,True))
         self.assertEqual(library.match(line.replace(' the river',' the River,')).npc,'Fastfoot')
         part = line[:line.index('behind')].strip()
-        self.assertEqual(library.match(part),(part,'Fastfoot',1))
+        self.assertEqual(library.match(part)[:3],(part,'Fastfoot',1))
+
+    def test_accents_are_restored(self):
+        line = "Many Ghâsh-hai Orcs prowl the halls of Ânghumu-ru. These fire-loving enemy forces should be defeated."
+        library = self.library([(1,[(line,'')],[],[])],[(' '.join(quest_index.words('Éowyn')),'Female')])
+        self.assertEqual(library.match('Many Ghash-hai Orcs prowl the halls of Anghumu-ru. These fire-loving enemy forces should be defeated')[:3],
+                         (line,'',1))
+        self.assertEqual(library.gender('Eowyn'),'Female')
 
     def test_no_ambiguous_match(self):
         line = 'Come with us and make haste to the river before the sun goes down behind the hills.'
@@ -134,6 +141,47 @@ class Tests(unittest.TestCase):
         number = library.match(say(1)).line
         self.assertEqual([t for t,_ in library.ahead(number)],[say(2),say(3),say(4),say(6)])
         self.assertEqual(library.ahead(99),[])
+
+    def test_quests_nearby(self):
+        say = 'This is the opening of a quest about {} and it is long enough.'.format
+        library = self.library([
+            (1,[(say('a mill'),'A')],[],[],20,{7}),
+            (2,[(say('a bridge'),'B')],[],[],22,{7,8}),
+            (3,[(say('a tower'),'C')],[],[],21,{9}),
+            (4,[(say('a cave'),'D')],[],[],60,{7}),
+            (5,[(say('a feast'),'E'),(say('its guests'),'E')],[],[],-1,{7}),
+            (6,[(say('a ship'),'F')],[],[],23,{7}),
+            (7,[(say('${PLAYER}'),'G')],[],[],20,{7})])
+        number = library.match(say('a mill')).line
+        self.assertEqual(library.quests(number),[1])
+        library.known = {'PLAYER':'Brandorin'}
+        level,rows = library.around([1,2])
+        self.assertEqual(level,22)
+        # The same places first, then the same level elsewhere. Never what was done, what is far off, or later lines.
+        self.assertEqual([q for q,_,_ in rows],[6,7,5,3])
+        self.assertIn('Brandorin',rows[1][1])
+        self.assertEqual(library.around([]),(0,[]))
+        self.assertEqual(len(library.around([1,2],2)[1]),2)
+
+    def test_an_older_library_serves_until_the_new_one_is_there(self):
+        import sqlite3
+        folder = self.file.parent
+        line = 'This is the opening of a quest about a mill and it is long enough.'
+        quest_index.build(folder/quest_index.OLDER,[(1,[(line,'A')],[],[])])
+        db = sqlite3.connect(folder/quest_index.OLDER); db.execute('PRAGMA user_version=2'); db.close()
+        library = quest_index.Library(folder)
+        self.addCleanup(library.close)
+        self.assertTrue(library.ready and not library.complete)
+        self.assertEqual(library.match(line).npc,'A')
+        self.assertEqual(library.around([1]),(0,[]))
+        def install(where,*_):
+            quest_index.build(where/quest_index.NAME,[(1,[(line,'B')],[],[],5,{1})])
+        from unittest.mock import patch
+        with patch.object(quest_index,'install',install):
+            library.install()
+        self.assertTrue(library.complete)
+        self.assertEqual(library.match(line).npc,'B')
+        self.assertFalse((folder/quest_index.OLDER).exists())
 
     def test_download_integrity(self):
         self.file.write_bytes(b'wrong')

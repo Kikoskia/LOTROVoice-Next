@@ -1,4 +1,4 @@
-# LOTRO Voice Next 0.9.0 preview
+# LOTRO Voice Next 0.9.1 preview
 
 Reads English quest dialogue aloud while you play *The Lord of the Rings Online*. Every character gets a voice of their own and keeps it. Everything runs on your computer. There is no account, subscription or cloud speech service.
 
@@ -16,7 +16,11 @@ Coming from an earlier preview? Close it first. Your cast, settings and voices a
 
 - **Now** shows what the app is doing, the line being spoken and the lines before it. Switch **Listen** off to keep it quiet.
 - **Characters** lists everyone you have met. Pick a different voice, press **Try another**, or make a voice deeper or lighter. Changes are heard and saved at once. You can also add a name before meeting them. **Narrator** is the voice for text without a speaker.
-- **Settings** has the output device, pace, expression, pronunciation, shortcuts and a few helpers for unusual interfaces. The defaults are meant to be fine.
+- **Settings** has the output device with a sound test, pace, expression, pronunciation, shortcuts and a few helpers for unusual interfaces. The defaults are meant to be fine.
+
+On the quest window in the game sits a small gold button. Press it to hear the quest again, or to stop. It belongs to this app, sends nothing to the game and can be switched off in Settings.
+
+People in the game often say something aloud when you click on them. If that gets in the way, set **Wait before reading** to a few seconds, or switch on **Read only when I ask** and use the button. The voice is prepared meanwhile. The same quest is not read again by itself within half a minute, but the button always reads it.
 
 The bar at the bottom replays, pauses and stops speech and sets the volume. Closing the window keeps the app in the tray. Right-click the icon there to quit.
 
@@ -41,6 +45,8 @@ The delivery follows the text. Wording and punctuation decide the mood of each s
 
 **Expressive** is an optional voice for NVIDIA cards with at least 8 GB of memory. It runs [Qwen3-TTS 1.7B CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice), which receives directions along with each line. The app offers it when your card is suitable. It is a download of about 8 GB and needs 25 GB of free disk space while installing. It loads in the background when the app opens, and the standard voice speaks until it is ready or whenever it is too slow. Switch it off in Settings to keep that graphics memory for the game.
 
+The depth of a character applies to both voices. In Characters, **Listen** always plays the voice you will hear in the game.
+
 If a name is pronounced wrong, add it under **Settings → Pronunciation**, such as `Aelwyn` as `Ayl win`.
 
 ## How fast it is
@@ -49,13 +55,15 @@ Three things take time: finding and reading the window, speaking, and the sound 
 
 - **Reading** takes about a tenth of a second, from the window appearing to knowing its text.
 - **Speaking** is the slow part, because the voice model has to make the first sentence. On the slow machine that runs the automated checks a short line starts after about two seconds and a long opening sentence after three to five. Faster processors need less.
-- So the app works ahead. Once it knows a quest, it prepares the lines that follow, and those of the quest after it, in quiet moments. Such a line starts one to two tenths of a second after its window appears. Everything spoken is also kept on disk, so a second character hears it at once. On computers with four or more processor threads and 6 GB of free memory, a small second copy of the voice model does this work, so that it does not hold up a line you open. Together they use about 1.3 GB while you play.
+- So the app works ahead, in quiet moments. Once it knows a quest, it prepares the lines that follow, and those of the quest after it. From the last quests you read it also knows your level and area, and prepares the first words of the quests around you: a few hundred, 30 to 120 MB. How far it has come is shown under **Settings → Prepare quests near you**, where you can switch it off. A prepared line starts one to two tenths of a second after its window appears, even in a quest that you have never opened. Everything spoken is also kept on disk, so a second character hears it at once. On computers with four or more processor threads and 6 GB of free memory, a small second copy of the voice model does this work, so that it does not hold up a line you open. Together they use about 1.3 GB while you play.
+
+With the standard voice this goes on while you play, on a fraction of the processor, and can take an hour for a new area. The expressive voice needs the graphics card, so quests around you are prepared only while the game is not in front, such as before you start it.
 
 Your character's name appears in many lines. The app picks it up from the quests you read, so that those lines can be prepared as well. It is forgotten when the app closes.
 
 ## How quests are found
 
-While LOTRO is in front, the app looks at the visible game window in memory, many times a second. Most looks cover only a sliver of the screen where quest windows open, so they cost next to nothing. When a quest window appears, its text goes to the text reader that is built into Windows, and a second picture makes sure that the text had settled. Windows without the usual frame are found by the words beside their quest buttons. Chat in its default corner is masked there, and windows with private text are skipped. Nothing is captured while another program is in front.
+While LOTRO is in front, the app looks at the visible game window in memory, many times a second. Most looks cover only a sliver of the screen where quest windows open, so they cost next to nothing. When a quest window appears, its text goes to the text reader that is built into Windows, and a second picture makes sure that the text had settled. Windows without the usual frame are found by the words beside their quest buttons. Chat in its default corner is masked there, and windows with private text are skipped. If another window lies over a quest that the library knows, only the quest's own words are read, or nothing at all. Press **Read the screen now** when the app holds back a quest that you want to hear. Nothing is captured while another program is in front.
 
 The quest library comes from [LOTRO Companion](https://github.com/LotroCompanion/lotro-data/tree/b843503d2f66153d7a20493a2e45c0e8b94f8556/lore) and is checked against fixed SHA-256 hashes. It supplies speaker names, corrects reading mistakes and knows which lines come next in a quest.
 
@@ -69,14 +77,15 @@ It can still miss custom skins, partly covered windows and very short pages. Boo
 
 - **Cannot read the game.** Windows needs English (United States) with its text recognition feature, under language settings. Run the game and this app with the same user and the same privileges.
 - **Wrong speaker.** Change or forget the character in Characters. Two people with identical names share a voice.
-- **No sound.** Check the output device in Settings. The app follows when you plug in headphones or change the Windows default, and keeps trying while a device is missing.
+- **No sound.** The first page says so when Windows does not take the sound. **Settings → Test sound** plays two notes and tells whether they went through. The app follows when you plug in headphones, and uses another output when the Windows default does not work.
+- **Waiting for the game.** Quests are read only while LOTRO is the window in front. When the game runs behind other windows, the app says that LOTRO is running.
 - **The picture of the game is black.** Set LOTRO to windowed or full screen (windowed). Exclusive full screen hides the game from other programs.
 - **Expressive does not install.** Close the game and other programs that use the graphics card, update the driver and try again. Details are in `Studio-setup.log` in the data folder.
-- **Anything else.** The data folder (Settings → Open data folder) has `companion.log` and `crash.log` with errors of the program itself. They contain no dialogue.
+- **Anything else.** The data folder (Settings → Open data folder) has `companion.log` and `crash.log` with errors of the program itself. They contain no dialogue. **Settings → Copy report** collects what the app can see of the game and your sound devices, to send along with a question.
 
 ## Privacy and removal
 
-No dialogue, screenshot or name is sent anywhere. The app connects to the internet only for the downloads named above. Your data folder, `%LOCALAPPDATA%\LOTRO Voice Next`, holds the settings with the names of characters you met, spoken audio up to 512 MB, window outlines in `learning/`, and the downloads. The list of earlier lines exists only while the app is open.
+No dialogue, screenshot or name is sent anywhere. The app connects to the internet only for the downloads named above. Your data folder, `%LOCALAPPDATA%\LOTRO Voice Next`, holds the settings with the names of characters you met and the numbers of the last eight quests, the voices chosen for people nearby, spoken audio up to 1 GB, window outlines in `learning/`, and the downloads. The list of earlier lines exists only while the app is open.
 
 To remove the app use Windows Installed apps or delete the extracted folder, then delete the data folder. If you installed the add-on, remove `VoiceNext` from the LOTRO plugins folder in Documents.
 
@@ -88,7 +97,8 @@ To remove the app use Windows Installed apps or delete the extracted folder, the
 | `core.py` | Startup, settings, characters. No interface code |
 | `watcher.py` | Watches the game. Uses `screen.py`, `vision.py`, `quest_panel.py`, `quest_index.py` |
 | `narration.py`, `performance.py`, `direction.py` | Turns text into directed sentences |
-| `voice.py`, `studio.py`, `acting_worker.py` | The two voices |
+| `voice.py`, `studio.py`, `acting_worker.py`, `depth.py` | The two voices, and how deep they sound |
+| `stock.py` | Prepares the quests around the player |
 | `player.py`, `live_audio.py` | One continuous audio output |
 | `stage.py`, `fake_game.py`, `smoke.py` | The stand-in game and the full check |
 

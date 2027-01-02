@@ -34,6 +34,8 @@ class Watcher:
         self.detail = 'No scan yet'
         self.problem = ''
         self.window = None
+        self.running = False        # LOTRO has a window, though perhaps not in front.
+        self.search_next = 0.
         self.spot = None            # Where quest windows open and their title bar, as parts of the game window.
         self.asked = deque()
         self.wake = threading.Condition()
@@ -64,6 +66,9 @@ class Watcher:
         self.glance = self.last = None  # The last look, and the last reading outside of quest windows.
         self.open = False               # A quest window is in view now.
         self.visible = 0.               # When one was last in view.
+        self.framed = False             # The last dialogue stood in the usual window, so that closing it is noticed.
+        self.shown = None               # Where it stands on screen, as last reported.
+        self.opened = False             # It was closed before, so that someone else may be speaking now.
         self.whole = self.reading = 0.  # When the whole window is due for a look, and for reading.
         self.last_save = 0.
         self.dark = None
@@ -150,7 +155,19 @@ class Watcher:
             # Away from the game. Speech continues and nothing is forgotten.
             self.delay = .2
             self.report('waiting')
+            now = time.monotonic()
+            self.visible = 0
+            self.frame(None, now)
+            if now > self.search_next:
+                self.search_next = now+2
+                found = screen.running()
+                self.detail = ('LOTRO is running, but another window is in front.' if found else
+                               'No window of LOTRO was found.')
+                if found != self.running:
+                    self.running = found
+                    self.notify('watch', 'waiting')
             return
+        self.running = True
         if window != self.window:
             self.window = window
             self.reset()
@@ -172,6 +189,16 @@ class Watcher:
         """The game left the front, or this thread was replaced, while it was busy."""
         return screen.game() != window or getattr(self.mine, 'serial', self.serial) != self.serial
 
+    def frame(self, place, now):
+        """Report where the quest window is, when it has moved and when it has gone."""
+        if place is None and now-self.visible < .4:
+            return      # It may only be hidden for a moment, by a tooltip for example.
+        if place and self.shown and max(abs(a-b) for a, b in zip(place, self.shown)) < 3:
+            return
+        if place != self.shown:
+            self.shown = place
+            self.notify('quest', place)
+
     def look(self, window, kind):
         """One look: at the place where quests open, or at the whole game window."""
         now = time.monotonic()
@@ -187,8 +214,10 @@ class Watcher:
             # Only a sliver is inspected, where the title bar was the last time.
             l, t, r, b = spot[4:]
             if not quest_panel.capped(view[t-top:max(t+1, b)-top, l-left:r-left]):
+                if self.open:
+                    self.whole = 0      # Closed or moved? The next look takes in everything.
                 self.open, self.glance = False, None
-                return
+                return self.frame(None, now)
             edge = 2*MARGIN     # Without the world around the window.
             mark = crc32(view[edge:-edge:5, edge:-edge:5].tobytes())
             if mark == self.glance and self.open:
@@ -201,6 +230,8 @@ class Watcher:
             if panel:
                 self.panel(window, panel.moved(left, top), view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]],
                            kind, now)
+            else:
+                self.frame(None, now)
             return
         view = self.mine.camera.grab(x, y, width, height)
         self.whole = now+(.35 if spot else 0)
@@ -211,16 +242,23 @@ class Watcher:
             self.glance = None
             self.panel(window, panel, view[panel.body[1]:panel.body[3], panel.body[0]:panel.body[2]], kind, now)
             return
+        self.frame(None, now)
         return self.search(window, view, kind, now)
+
+    def lookup(self, kind):
+        """Asked for by hand, a quest with something lying over it is read all the same."""
+        return (lambda text: self.library.match(text)._replace(mixed=False)) if kind else self.library.match
 
     # The standard quest window.
     def panel(self, window, panel, body, kind, now):
         _, x, y, width, height = window
         if now-self.visible > .6:
             self.page = self.read = None    # It was closed in the meantime.
+            self.opened = True              # Until it has been read.
         self.visible = now
         self.whole = now+1.
         l, t, r, b = panel.outer
+        self.frame((x+l, y+t, x+r, y+b), now)
         self.spot = [max(0, l-MARGIN)/width, max(0, t-MARGIN)/height,
                      min(width, r+MARGIN)/width, min(height, b+MARGIN)/height,
                      *(v/n for v, n in zip(panel.cap, (width, height)*2))]
@@ -240,7 +278,7 @@ class Watcher:
             self.page = None
             return
         boxes = [page.box(panel.body, word) for word in words]
-        scene, reason = quest_panel.extract(boxes, (width, height), panel, screen.npc(), self.library.match)
+        scene, reason = quest_panel.extract(boxes, (width, height), panel, screen.npc(), self.lookup(kind))
         if partly and self.quest and (not scene or scene.line and scene.line == self.quest.line
                                       or not scene.line and vision.shared(scene.text, self.quest.text) > .4):
             self.detail = 'Something lies over the quest text'
@@ -250,8 +288,9 @@ class Watcher:
         def settled():
             left, top, right, bottom = panel.body
             return page.same(quest_panel.prepare(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)))
-        if self.judge(scene, reason, now, len(words), kind, settled):
-            self.read, self.quest = page, scene
+        self.framed = True
+        if self.judge(scene, reason, now, len(words), kind, settled, self.opened):
+            self.read, self.quest, self.opened = page, scene, False
         else:
             self.page = None
             self.delay = 0
@@ -279,7 +318,7 @@ class Watcher:
         words = self.mine.reader.words(page)
         if self.gone(window):
             return
-        scene = vision.detect(words, (width, height), screen.npc(), self.library.match)
+        scene = vision.detect(words, (width, height), screen.npc(), self.lookup(kind))
         reason = 'Text layout' if scene else 'No quest on screen'
 
         def settled():
@@ -292,14 +331,18 @@ class Watcher:
                 return False
             again = screen.grey(self.mine.camera.grab(x+left, y+top, right-left, bottom-top)).astype('int16')
             return float((abs(again-page[top:bottom, left:right]) > 40).mean()) < .01
-        if not self.judge(scene, reason, now, len(words), kind, settled):
+        self.framed = self.framed and not scene
+        if not self.judge(scene, reason, now, len(words), kind, settled, bool(scene and scene.named)):
             self.last = scene
             self.reading = -1       # Read again at the next look.
         else:
             self.last = None
 
-    def judge(self, scene, reason, started, words, kind, settled):
-        """Decide what a reading means. False asks for another look at once."""
+    def judge(self, scene, reason, started, words, kind, settled, certain):
+        """Decide what a reading means. False asks for another look at once.
+
+        certain: the speaker can be trusted to tell two identical greetings apart.
+        """
         manual = kind is not None
         label = kind if kind in ('quest', 'ignore') else None
         now = time.monotonic()
@@ -307,7 +350,7 @@ class Watcher:
         self.detail = f'{reason} · {words} words · {round(1000*(now-started))} ms'
         if not scene:
             return True
-        known = self.heard.find(scene.text, now) if scene.text else None
+        known = self.heard.find(scene.text, now, scene.npc if certain else '') if scene.text else None
         allowed = self.memory.decide(scene) if self.memory else scene.category == 'quest'
         if not manual and allowed and scene.text and not known:
             self.notify('sighted', (scene.text, scene.npc))     # Speech can begin to prepare.
@@ -333,6 +376,11 @@ class Watcher:
         if self.learning and not label and self.memory and (not known or now-self.last_save > 30):
             self.learn(scene, None)
         return True
+
+    @property
+    def showing(self):
+        """The quest that was read last has not been closed since, as far as can be told."""
+        return self.open or not self.framed
 
     def learn(self, scene, label):
         if not self.memory:
@@ -370,7 +418,8 @@ class Watcher:
         self.delay = .3
         raw = '\n'.join(a.text for a in rows)
         text = clean(raw)
-        if quest_panel.unsafe(raw):
+        hit = self.lookup(manual)(text)
+        if hit.mixed or quest_panel.unsafe(raw) and not hit.pure:
             self.glance = mark
             self.detail = 'Private text or another window covers the reading area'
             return
@@ -381,13 +430,16 @@ class Watcher:
                 self.delay = .04
                 return
         self.last, self.glance = None, mark
-        if len(text.split()) < 3 or not manual and self.heard.find(text, now):
+        if len(text.split()) < 3:
             return
         speaker = ''
         if self.name_region:
             speaker = speaker_name('\n'.join(a.text for a in vision.rows(self.mine.reader.words(page(self.name_region)))))
-        hit = self.library.match(text)
-        speaker = speaker or speaker_name(hit.npc) or speaker_name(screen.npc())
+        speaker = speaker or speaker_name(hit.npc)
+        if not manual and self.heard.find(hit.text, now, speaker):
+            return
+        speaker = speaker or speaker_name(screen.npc())
         rest = self.heard.fresh(hit.text, speaker, now)
+        self.framed = False
         if rest or manual:
             self.notify('dialogue', (hit.text if manual else rest, speaker, manual, now, hit.line))

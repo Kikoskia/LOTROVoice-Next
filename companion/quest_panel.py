@@ -1,5 +1,6 @@
 """Find the default two-pane quest skin before OCR. No saved templates or pixels."""
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 import re
 from statistics import median
 
@@ -70,6 +71,12 @@ def runs(line, minimum=1):
     return [(int(a), int(b)) for a, b in ends if b-a >= minimum]
 
 
+def deep_blue(view):
+    """The blue of title bars and buttons, about 20, 17, 154. Sky and water hold far more red and green."""
+    half = view[:, :, 0] >> 1
+    return (view[:, :, 0] > 78) & (view[:, :, 1] < half) & (view[:, :, 2] < half)
+
+
 def locate(view):
     """Pair a blue cap with two vertical rails, inset column seam and blue footer.
 
@@ -79,44 +86,31 @@ def locate(view):
     h, w = view.shape[:2]
     step = max(1, w//960)
     small = view[::step, ::step]
-    b = small[:, :, 0].copy()
-    blue = b > 78
+    blue = deep_blue(small)
     if not blue.any():
         return None
-    g, r = small[:, :, 1].copy(), small[:, :, 2].copy()
-    np.subtract(b, 35, out=b)       # Values that wrap around are already excluded above.
-    blue &= g < b
-    np.subtract(b, 5, out=b)
-    blue &= r < b
     minimum = max(95, int(.115*w/step))
-    # Sky, water and night scenes are blue as well, and may touch the cap from above
-    # or the sides. Its straight lower edge against the dark window gives it away.
-    lower_edge = blue[:-2] & ~blue[1:-1] & ~blue[2:]
-    rows = lower_edge.sum(axis=1)
-    tries = [y for a, e in runs(rows[1:]+rows[:-1] >= .7*minimum) for y in range(e, a, -1)]
-    tested = 0
-    for last in tries[:200]:
-        # Bridge thin gaps where the title glyphs cover the cap.
-        row = lower_edge[last-1:last+1].any(axis=0)
-        for a, e in runs(~row):
+    # The bar is brightest at its top, above the letters of the title. Below it lies the dark window.
+    wide = np.flatnonzero(blue.sum(axis=1) >= minimum)
+    green = small[:, :, 1]
+    seen, tested = [], 0
+    for y in wide.tolist():
+        row = blue[y].copy()
+        for a, e in runs(~row):     # Bridge thin gaps, such as a crack in the scenery behind a see-through window.
             if a and e < len(row) and e-a < max(4, len(row)*.012):
                 row[a:e] = True
         cap = max(runs(row, minimum), key=lambda s: s[1]-s[0], default=None)
-        if not cap:
+        if not cap or any(y-v < 40 and abs(cap[0]-m) < 4 and abs(cap[1]-n) < 4 for v, m, n in seen):
+            continue
+        seen.append((y, *cap))
+        length = (cap[1]-cap[0])*step
+        below = y+round(.07*length/step), y+round(.085*length/step)+1
+        if below[1] >= len(green) or (green[below[0]:below[1], cap[0]:cap[1]] < 66).mean() < .7:
             continue
         tested += 1
         if tested > 24:
             break
-        start, end = (x*step for x in cap)
-        length = end-start
-        # How far up does it reach? Away from the title, and not into the sky.
-        sides = np.r_[cap[0]+2:cap[0]+(cap[1]-cap[0])//6, cap[1]-(cap[1]-cap[0])//6:cap[1]-2]
-        above = blue[max(0, last-40):last+1, sides][::-1]
-        above = above[int(above.any(axis=1).argmax()):]
-        tall = int(np.median(np.where(above.all(axis=0), len(above), (~above).argmax(axis=0))))
-        if tall*step > .06*length:
-            tall = max(2, round(.0165*length/step))
-        top = max(0, last-tall+1)*step
+        top, (start, end) = y*step, (x*step for x in cap)
         mid = (start+end)//2
         if top+length*.29 >= h:
             continue
@@ -174,14 +168,13 @@ def locate(view):
             spread = last_button-first_button
             covered = spread > .30*width or bool((inside.sum(axis=1) > .115*width/step).any())
             return Panel(body, (first_button, upper, last_button, lower), 1 if spread < .14*width else 2, covered,
-                         (left, top, right, lower), (start, top, end, last*step+step))
+                         (left, top, right, lower), (start, top, end, top+step))
     return None
 
 
 def capped(strip):
     """Could this thin slice of the screen be the title bar of a quest window?"""
-    b, g, r = (strip[:, ::2, i] for i in range(3))
-    return bool(((b > 78) & (g < b-np.minimum(b, 35)) & (r < b-np.minimum(b, 40))).mean() > .35)     # The title covers some of it.
+    return bool(deep_blue(strip[:, ::2]).mean() > .5)
 
 
 INK = np.clip(255-(np.arange(256)-42)*2, 0, 255).astype(np.uint8)    # Bright neutral lettering becomes black.
@@ -221,8 +214,25 @@ def prepare(body):
     return Page(page, ink, (left-edge/scale, top-edge/scale), scale, max(len(heights), ink.shape[0]//60 if height >= 45 else 0))
 
 
+def resembles(word, *others):
+    return any(abs(len(word)-len(o)) < 3 and SequenceMatcher(None, word.casefold(), o, autojunk=False).ratio() >= .7 for o in others)
+
+
+def message(row):
+    """A line of chat between players, even with a letter or two misread."""
+    t = re.findall(r'\w+|[:,]', row)
+    for i, end in enumerate(t):
+        if end in ':,' and i >= 2:
+            if i >= 3 and (resembles(t[i-1], 'you') and resembles(t[i-2], 'tells', 'whispers')
+                           or resembles(t[i-3], 'you') and resembles(t[i-2], 'tell', 'whisper') and t[i-1][:1].isupper()):
+                return True
+            if resembles(t[i-1], 'whispers'):
+                return True
+    return False
+
+
 def unsafe(text):
-    return (vision.PRIVATE.search(text) or vision.BLOCK.search(re.sub(
+    return any(map(message, text.splitlines())) or (vision.PRIVATE.search(text) or vision.BLOCK.search(re.sub(
                 r"\b(your|our|the|my|their) (equipment|inventory)\b",r"\1 gear",text,flags=re.I))
             or any(vision.CHAT.search(s.strip()) and not re.match(r"^wanted\s*:",s.strip(),re.I)
                    for s in text.splitlines())
@@ -244,9 +254,11 @@ def extract(boxes, size, panel, target='', lookup=None):
     text = clean('\n'.join(a.text for a in body))
     text = re.sub(r'(?<=\w)- (?=[a-z])', '-', text)
     hit = lookup(text) if lookup and text else quest_index.Hit(text)
-    # Quests speak of vaults, whispers and equipment as well. What the library knows is a quest.
-    if not hit.line and unsafe('\n'.join(a.text for a in lines)):
+    # Quests speak of vaults, whispers and equipment as well. Text that is the library's own, and nothing else, may pass.
+    if not hit.pure and unsafe('\n'.join(a.text for a in lines)):
         return None, 'Blocked private text, chat or overlay'
+    if hit.mixed:
+        return None, 'Something lies over the quest text'
     if not text or len(text) > 3000 or not re.search(r'[a-zA-Z]{2}', text):
         return None, 'No readable dialogue'
     npc = speaker_name(hit.npc)

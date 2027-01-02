@@ -1,7 +1,7 @@
 """Draws stand-ins for the game, for tests and checks. Nothing here comes from the game."""
 from PIL import Image, ImageDraw, ImageFont
 
-WINDOW = dict(cap='#171795', rail='#aaaaaa', dark='#091525', line='#343434', button='#1717aa', ink='#c8c8c8')
+WINDOW = dict(rail='#8b8b8c', dark='#05080f', line='#343436', ink='#c8c8c8')
 
 
 def face(size, name='arial.ttf'):
@@ -42,24 +42,44 @@ def wrap(text, font, width):
     return [*lines, line]
 
 
-def quest(image, text, at=(60, 70), zoom=1., size=21, font='arial.ttf', skip=0, rows=99):
-    """The standard quest window, about 1000 by 740 at zoom 1. Returns the lines that show."""
+def quest(image, text, at=(60, 70), zoom=1., size=21, font='arial.ttf', skip=0, rows=99, title='Grim Tidings', buttons=('OK',)):
+    """The standard quest window, about 1000 by 740 at zoom 1. Returns the lines that show.
+
+    Colours and proportions follow the real one: a title bar that fades from blue to
+    nearly black with the name of the quest across it, silver lines, and a dark inside.
+    """
     draw = ImageDraw.Draw(image)
 
+    def place(x, y):
+        return round(at[0]+(x-60)*zoom), round(at[1]+(y-70)*zoom)
+
     def box(left, top, right, bottom, colour):
-        draw.rectangle([round(v) for v in (at[0]+(left-60)*zoom, at[1]+(top-70)*zoom,
-                                           at[0]+(right-60)*zoom, at[1]+(bottom-70)*zoom)], fill=WINDOW[colour])
-    box(60, 80, 1060, 805, 'rail')
-    box(63, 83, 1057, 802, 'dark')
-    box(180, 70, 910, 82, 'cap')
+        draw.rectangle([*place(left, top), *place(right, bottom)], fill=WINDOW.get(colour, colour))
+
+    def bar(left, top, right, bottom, words, size):
+        (x, y), (r, e) = place(left, top), place(right, bottom)
+        for i in range(y, e+1):
+            part = (i-y)/max(1, e-y)
+            draw.line((x, i, r, i), fill=(round(20*(1-part))+3, round(18*(1-part))+2, round(154-147*part**1.6)))
+        letters = face(max(8, round(size*zoom)))
+        draw.text(((x+r)//2, y+round((e-y)*.58)), words, font=letters, fill='#c9c6b4', anchor='mm')
+    box(60, 82, 1060, 805, 'rail')
+    box(62, 84, 1058, 803, 'dark')
+    for i in range(6):      # A faint glow in bands, as the game has it.
+        box(64, 130+i*112, 1056, 180+i*112, '#0a1a30')
+    box(180, 69, 910, 70, '#757499')
+    bar(180, 71, 910, 88, title.upper(), 14)
     box(76, 124, 1040, 126, 'line')
     box(716, 126, 717, 762, 'line')
     box(728, 126, 729, 762, 'line')
-    box(516, 774, 604, 786, 'button')
+    for i, words in enumerate(buttons):
+        middle = 560+round((i-(len(buttons)-1)/2)*132)
+        box(middle-51, 773, middle+51, 791, '#8a8fa8')
+        bar(middle-50, 774, middle+50, 790, words.upper(), 12)
     letters = face(size, font)
     lines = wrap(text, letters, 560*zoom)[skip:skip+rows]
     for i, line in enumerate(lines):
-        draw.text((at[0]+56*zoom, at[1]+92*zoom+i*round(size*1.42)), line, font=letters, fill=WINDOW['ink'])
+        draw.text((place(116, 162)[0], place(116, 162)[1]+i*round(size*1.42)), line, font=letters, fill=WINDOW['ink'])
     return lines
 
 

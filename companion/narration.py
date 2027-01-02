@@ -15,6 +15,7 @@ import time
 
 import direction
 from dialogue import pronounce
+from depth import Depth, shifted
 from ensemble import NAMES
 from performance import direct, speakable
 from player import Clip
@@ -83,8 +84,11 @@ class Telling:
                 request.on_play()
             narrator.tell('line', (request, span))
         with narrator.wake:         # A stop that arrives now must not be followed by sound.
-            if not self.cancelled():
-                narrator.player.add(Clip(source, pause, self.epoch, started))
+            if self.cancelled():
+                return
+            narrator.player.add(Clip(source, pause, self.epoch, started))
+        if first:
+            narrator.tell('made', request)
 
 
 class Narrator:
@@ -96,6 +100,7 @@ class Narrator:
         self.spare = deque()        # Things to do in a quiet moment.
         self.helper = None          # Who prepares those lines: 'own' for a thread of its own, 'none' for this one.
         self.guessing = None
+        self.stock = None           # Quests nearby, for when nothing else is left to do.
         self.tasks = deque()
         self.epoch = 0              # Changes when the current text is replaced.
         self.rules = {}             # Pronunciations. Applied to speech, never to the page.
@@ -138,7 +143,7 @@ class Narrator:
                 pcm = self.studio.shelved(job)
                 if not pcm:
                     return
-                telling.publish(pcm, written, pause)
+                telling.publish(shifted(pcm, telling.request.pitch), written, pause)
                 telling.beats.popleft()
             else:
                 line = telling.line
@@ -166,7 +171,7 @@ class Narrator:
     def get_help(self, early=False):
         """Start the thread that works ahead. Early means to load its engine now, while it is quiet."""
         with self.wake:
-            if self.helper is None:
+            if self.helper is None and not self.closed:
                 self.helper = 'own'
                 threading.Thread(target=self.rehearse, args=(early,), name='ahead', daemon=True).start()
 
@@ -230,17 +235,17 @@ class Narrator:
             with self.wake:
                 while not (self.closed or self.tasks or self.jobs or self.hints):
                     alone = self.later and self.helper == 'none'
-                    if (self.spare or alone) and self.leisure:
+                    if (self.spare or alone) and self.leisure or self.helper == 'none' and self.may_stock(True):
                         break
-                    self.wake.wait(.25 if self.spare or alone else None)
+                    self.wake.wait(.25 if self.spare or alone else 3 if self.helper == 'none' and self.stock else None)
                 if self.closed:
                     return
                 task = self.tasks.popleft() if self.tasks else None
                 job = self.jobs.popleft() if not task and self.jobs else None
                 hint = self.hints.popleft() if not task and not job and self.hints else None
                 chore = self.spare.popleft() if not (task or job or hint) and self.spare else None
-                guess = None
-                if not (task or job or hint or chore) and self.later and self.helper == 'none':
+                guess, idle = None, not (task or job or hint or chore) and self.helper == 'none'
+                if idle and self.later:
                     guess = self.guessing = self.later.popleft()
                 self.working = job.request if job else None
             try:
@@ -248,13 +253,19 @@ class Narrator:
                     task()
                 elif job:
                     self.perform(job)
-                elif hint and not hint.role:
+                elif hint and hint.role:
+                    self.work_ahead(hint, self.engine)
+                elif hint:
                     for line in islice(self.plan(hint), 1):
                         self.render(line, hint)
                 elif chore:
                     chore()
                 elif guess:
                     self.work_ahead(guess, self.engine, 90)     # Long ones would hold up a real line.
+                elif idle and self.may_stock(True):
+                    guess = self.guessing = self.stock.next()
+                    if guess:
+                        self.work_ahead(guess, self.engine, 90, True)
             except Exception as exc:
                 if job and job.epoch == self.epoch or task:
                     self.tell('error', str(exc))
@@ -280,38 +291,73 @@ class Narrator:
             self.step_aside()
             with suppress(Exception):
                 engine = self.engine.understudy()
+        rested = time.monotonic()
         while True:
             with self.wake:
-                while not (self.later or self.closed):
-                    if not self.wake.wait(900):
+                while not (self.later or self.closed or self.may_stock()):
+                    self.wake.wait(3 if self.stock and self.stock.waiting else 60)
+                    if time.monotonic()-rested > 900:
                         engine = None       # A long break. Give the memory back.
                 if self.closed:
                     return
-                guess = self.guessing = self.later.popleft()
+                near = not self.later
+                guess = None if near else self.later.popleft()
+                self.guessing = guess
+            if near:
+                guess = self.guessing = self.stock.next()
+                if not guess:
+                    continue
             self.step_aside()
+            rested = time.monotonic()
             if not guess.role and engine is None:
                 with suppress(Exception):       # Too little memory after all, for example.
                     engine = self.engine.understudy()
                 if engine is None:
                     with self.wake:             # Then the main thread does it, in quiet moments.
-                        self.later.appendleft(guess)
+                        if near:
+                            self.stock.back()
+                        else:
+                            self.later.appendleft(guess)
                         self.helper, self.guessing = 'none', None
                         self.wake.notify_all()
                     return
             with suppress(Exception):           # A guess that fails costs nothing. The line is made when it comes.
-                self.work_ahead(guess, engine)
+                self.work_ahead(guess, engine, near=near)
             self.guessing = None
+            if near and self.player.ready:      # Leave at least half of the time to the game.
+                with self.wake:
+                    if not (self.later or self.closed):
+                        self.wake.wait(min(5, time.monotonic()-rested))
 
-    def work_ahead(self, request, engine, longest=400):
-        """Make the first seconds of one line. The rest follows while they are being spoken."""
+    def may_stock(self, alone=False):
+        return self.stock is not None and self.stock.allowed(alone)
+
+    def prepared(self, request):
+        """The first words of this line exist already."""
+        if request.role and self.studio:
+            job, _ = next(self.beats(request), (None, None))
+            return job is None or self.studio.cached(job)
+        line = next(self.plan(request), None)
+        return line is None or self.engine.prepared(*self.words(line, request))
+
+    def work_ahead(self, request, engine, longest=400, near=False):
+        """Make the first seconds of one line. The rest follows while they are being spoken.
+
+        near: for a quest that may or may not come. It waits on disk and gives way to everything.
+        """
         def needed():
-            return self.closed or self.jobs or self.hints or self.tasks or self.working
+            return self.closed or self.jobs or self.hints or self.tasks or self.working or near and not self.stock.quiet()
         if request.role and self.studio:
             if self.studio.ready:
                 job, _ = next(self.beats(request), (None, None))
                 if job and not self.studio.cached(job):
-                    with suppress(InterruptedError, RuntimeError, TimeoutError):
+                    try:
                         self.studio.make(job, needed)
+                    except InterruptedError:
+                        if near:
+                            self.stock.back()
+                    except (RuntimeError, TimeoutError):
+                        pass
             return
         seconds = 0
         for line in self.plan(request):
@@ -320,7 +366,9 @@ class Narrator:
             words = self.words(line, request)
             if self.closed or engine is self.engine and needed() or len(words[0]) > longest or not engine.ready(request.sid):
                 return
-            seconds += len(engine.speech(*words))/48000
+            if near and needed():
+                return self.stock.back()
+            seconds += len(engine.speech(*words, hold=not near))/48000
             if seconds > 2.2:
                 return
 
@@ -355,10 +403,10 @@ class Narrator:
                     def live(stream, text=written, pause=pause, heard=heard):
                         heard.append(True)
                         telling.publish(stream, text, pause)
-                    path = self.studio.make(job, telling.cancelled, live)
+                    path = self.studio.make(job, telling.cancelled, live, Depth(telling.request.pitch))
                     pcm = read_pcm(path) if path else None
                 if pcm:
-                    telling.publish(pcm, written, pause)
+                    telling.publish(shifted(pcm, telling.request.pitch), written, pause)
             except InterruptedError:
                 return ''
             except Exception as exc:

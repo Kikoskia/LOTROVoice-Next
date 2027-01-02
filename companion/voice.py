@@ -244,7 +244,7 @@ class Shelf:
     neither a slow disk nor a virus scanner ever holds up a sentence.
     """
     ROOM = 64*1024**2
-    DISK = 512*1024**2
+    DISK = 1024**3
 
     def __init__(self, folder):
         self.folder = folder
@@ -270,6 +270,9 @@ class Shelf:
             self.later(self.renew, key)
         return pcm
 
+    def has(self, key):
+        return key in self.held or self.path(key).is_file()
+
     def hold(self, key, pcm):
         with self.lock:
             self.size += len(pcm)-len(self.held.pop(key, b''))
@@ -277,8 +280,10 @@ class Shelf:
             while self.size > self.ROOM and len(self.held) > 1:
                 self.size -= len(self.held.popitem(last=False)[1])
 
-    def put(self, key, pcm):
-        self.hold(key, pcm)
+    def put(self, key, pcm, hold=True):
+        """hold: also in memory, because it will be heard in a moment."""
+        if hold:
+            self.hold(key, pcm)
         self.later(self.store, key, pcm)
 
     def later(self, task, *values):
@@ -412,11 +417,14 @@ class Engine:
     def key(text, sid, speed=1., level=0., gap=0, pitch=0.):
         return hashlib.sha256(f'{DIGEST}|6|{level}|{gap}|{pitch}|{sid}|{speed}|{text}'.encode()).hexdigest()
 
+    def prepared(self, *line):
+        return self.shelf.has(self.key(*line))
+
     def shelved(self, *line):
         """The finished samples of a line, or None. Any thread may ask."""
         return self.shelf.get(self.key(*line))
 
-    def speech(self, text, sid, speed=1., level=0., gap=0, pitch=0.):
+    def speech(self, text, sid, speed=1., level=0., gap=0, pitch=0., hold=True):
         """16-bit samples of one line, from the shelf or freshly made."""
         if not text.strip() or not 0 <= sid < len(NAMES) or not .6 <= speed <= 1.6 or abs(pitch) > 6:
             raise ValueError('Check the voice, speed and text.')
@@ -431,7 +439,7 @@ class Engine:
         samples = master(shift(a.samples, pitch), a.sample_rate, 10**(level/20), gap)
         self.cost = .7*self.cost + .3*(perf_counter()-start)/max(.3, len(samples)/a.sample_rate)
         pcm = (samples*32767).astype('<i2').tobytes()
-        self.shelf.put(key, pcm)
+        self.shelf.put(key, pcm, hold)
         return pcm
 
     def make(self, text, sid, speed=1., level=0., gap=0, pitch=0.):

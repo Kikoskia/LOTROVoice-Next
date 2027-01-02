@@ -256,7 +256,7 @@ class Play:
 
 
 def check():
-    for leftover in ('audio', 'settings.json', 'learning'):
+    for leftover in ('audio', 'settings.json', 'planned.json', 'learning'):
         path = ROOT/leftover
         shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
     play = Play()
@@ -322,6 +322,18 @@ def check():
             play.game.clear()
             play.rest(.4)
     core.stop()
+    play.game.clear()
+    # Quests that were never opened, in the area of those above. A few are enough here.
+    _, near = core.library.around(core.prefs['trail'])
+    near = [(text, npc) for _, text, npc in near if text.isascii() and '$' not in text and len(text) < 420][:5]
+    core.stock.rows, core.stock.stale = [(0, *row) for row in near], False
+    pump(lambda: not core.stock.rows and not core.narrator.guessing and core.narrator.resting, 120, 'quests nearby')
+    for text, npc in near:
+        waits.setdefault('a quest nearby, never opened', []).append(listen(text, play.game.quest(text)))
+        core.stop()
+        play.rest(.3)
+        play.game.clear()
+        play.rest(.5)
     for kind, found in waits.items():
         print(f'From window to voice, {kind}: {" ".join(f"{1000*w:.0f}" for w in found)} ms, median {1000*statistics.median(found):.0f} ms')
     assert statistics.median(waits['a predicted line']) < .35
@@ -384,7 +396,7 @@ def soak(seconds):
     play.pump(lambda: core.narrator.resting, 120, 'working ahead')
     idle = time.process_time(), time.monotonic()
     play.rest(6)
-    print(f'{100*(time.process_time()-idle[0])/(time.monotonic()-idle[1]):.0f}% of one core while only watching')
+    print(f'{100*(time.process_time()-idle[0])/(time.monotonic()-idle[1]):.0f}% of one core while watching and preparing quests nearby')
     assert after[0] <= before[0]+3
     play.close()
     faulthandler.cancel_dump_traceback_later()

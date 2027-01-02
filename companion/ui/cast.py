@@ -37,6 +37,7 @@ class Cast(QWidget):
         left.setLayout(column(self.search, self.new, self.list, gap=10))
 
         self.face, self.title, self.about = Portrait(60), Elided('title'), Elided('muted')
+        self.voice_label = label('Voice')
         self.voice = Choice('Voice', [], None, self.choose)
         self.voice.setMaxVisibleItems(16)
         self.listen = button('Listen', self.audition, 'primary')
@@ -54,10 +55,9 @@ class Cast(QWidget):
         self.remove = button('Forget', self.forget, 'plain', 'Remove from this list. Meeting them again starts fresh.')
         self.detail = card(
             row(self.face, column(self.title, self.about, gap=2), gap=18), rule(),
-            label('Voice'), self.voice, self.try_text, row(self.listen, self.other, None),
+            self.actor_label, self.actor, self.voice_label, self.voice, self.try_text, row(self.listen, self.other, None),
             row(label('Depth'), None, self.depth_text), self.depth,
-            row(label('Deeper', 'small'), None, label('Lighter', 'small')),
-            self.actor_label, self.actor, None, row(self.reset, self.remove, None), gap=13, pad=26)
+            row(label('Deeper', 'small'), None, label('Lighter', 'small')), None, row(self.reset, self.remove, None), gap=13, pad=26)
         self.detail.layout().itemAt(0).layout().setStretch(1, 1)
         head = column(label('Characters', 'title'),
                       label('Voices are given out automatically and kept. Change any of them here.', 'muted', True), gap=3)
@@ -152,6 +152,7 @@ class Cast(QWidget):
         expressive = self.core.expressive
         for item in (self.actor, self.actor_label):
             item.setVisible(expressive)
+        self.voice_label.setText('Standard voice, whenever the expressive one is not ready' if expressive else 'Voice')
         if expressive:
             self.actor.clear()
             for actor in ACTORS:
@@ -178,11 +179,11 @@ class Cast(QWidget):
     def choose(self, sid):
         if sid is not None and not self.filling:
             self.core.assign(self.name, sid)
-            self.core.preview(self.name, sid, text=self.sample())
+            self.core.preview(self.name, self.sample(), standard=True)
 
     def another(self):
-        sid = self.core.another(self.name)
-        self.core.preview(self.name, sid, text=self.sample())
+        self.core.another(self.name)
+        self.core.preview(self.name, self.sample())
 
     def deepen(self, _):
         self.say_depth()
@@ -190,9 +191,8 @@ class Cast(QWidget):
             self.settle.start()
 
     def keep_depth(self):
-        value = self.depth.value()/10
-        self.core.assign(self.name, pitch=value)
-        self.core.preview(self.name, self.core.character(self.name)['sid'], value, self.sample())
+        self.core.assign(self.name, pitch=self.depth.value()/10)
+        self.core.preview(self.name, self.sample())
 
     def act(self, actor):
         if not self.filling:

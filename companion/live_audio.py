@@ -36,7 +36,11 @@ def check(code):
 
 
 def devices():
-    """Use WAVE_FORMAT_QUERY to avoid selecting a broken Windows mapper."""
+    """Names and numbers of the outputs.
+
+    The entry for the Windows default (-1) is missing where that route is broken, which
+    happens on some computers. Asking with WAVE_FORMAT_QUERY finds out without a sound.
+    """
     mm = c.WinDLL('winmm')
     fmt = Format(1,1,24000,48000,2,16,0)
     result = {}
@@ -47,7 +51,27 @@ def devices():
         if not mm.waveOutGetDevCapsW(c.c_size_t(i),caps,84):
             name = caps.raw[8:72].decode('utf-16-le','replace').split('\0')[0]
             result[f'{i+1} · {name}'] = i
-    return result or {'Windows default':-1}
+    return result
+
+
+def route(name, found, preferred):
+    """Which outputs to try, best first: the chosen one, what Windows prefers, then any other."""
+    plain = (name or '').split(' · ',1)[-1]
+    chosen = [i for label,i in found.items() if name and label.split(' · ',1)[-1]==plain]
+    default = [i for i in (-1,preferred) if i in found.values()]
+    return list(dict.fromkeys([*chosen,*default,*found.values()]))
+
+
+def open_output(name):
+    """Open the saved device by name, because Windows renumbers devices. If it fails, open one that works."""
+    found = devices()
+    failure = OSError('Windows offers no sound output to this app.')
+    for device in route(name,found,signature(c.WinDLL('winmm'))[1]):
+        try:
+            return Output(device)
+        except OSError as exc:
+            failure = exc
+    raise failure
 
 
 def from_wav(path):
@@ -78,6 +102,7 @@ class Output:
         for name in ('waveOutPrepareHeader', 'waveOutUnprepareHeader', 'waveOutWrite'):
             getattr(mm, name).argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
         mm.waveOutReset.argtypes = mm.waveOutClose.argtypes = [c.c_void_p]
+        self.device = device
         self.depth = depth          # Blocks that may wait. Fewer react sooner, more survive a busy game.
         self.pending = collections.deque()
         self.handle = c.c_void_p()

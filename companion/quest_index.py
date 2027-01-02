@@ -13,6 +13,7 @@ import sqlite3
 import tempfile
 import threading
 from typing import NamedTuple
+import unicodedata
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -20,8 +21,10 @@ SOURCE = 'https://raw.githubusercontent.com/LotroCompanion/lotro-data/b843503d2f
 FILES = [('quests.xml', 35055123, 'd546c429c2cea2483053a824d2d07ca5f798a5abe060bab758310358235a3b81'),
          ('labels/en/quests.xml', 39869197, '7bc83e385259a187e56276a373e8d260eae1c627fae43d99a42e33d4e38c5b73'),
          ('NPCs.xml', 1082370, '661880521d1fc37bbb5acbdfa6eade6d0d8e28d81f98c3766deef19ecc688477')]
-NAME = 'quests-2.db'        # Raise the number when the layout changes.
+NAME = 'quests-3.db'        # Raise the number when the layout changes.
+OLDER = 'quests-2.db'       # Still good for recognition until the new one is there.
 VARIABLE = re.compile(r'\$\{(\w+)\}')
+RUN = 4             # Foreign words in a row that are more than a smudge or another name.
 LASTING = {'PLAYER', 'CLASS', 'RACE'}   # The same in every line, unlike a count of wolves.
 
 
@@ -29,6 +32,8 @@ class Hit(NamedTuple):
     text: str           # What was seen, repaired when the library is certain.
     npc: str = ''
     line: int = 0       # Its place in the library, or 0.
+    pure: bool = False  # Nothing in the text comes from anywhere but this line.
+    mixed: bool = False # It holds this line, and something foreign that could not be taken out.
 
 
 def fetch(entry, source=None, report=lambda fraction: None):
@@ -47,6 +52,9 @@ def fetch(entry, source=None, report=lambda fraction: None):
 
 
 def words(text):
+    """The words without case, apostrophes and accents. The text reader seldom sees the accents."""
+    if not text.isascii():
+        text = ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
     return re.findall(r'\w+', text.casefold().replace('’', '').replace("'", ''))
 
 
@@ -57,6 +65,37 @@ def tidy(text):
 
 def fingerprint(tokens):
     return int.from_bytes(hashlib.blake2b(' '.join(tokens).encode(), digest_size=7).digest(), 'big')
+
+
+def strangers(seen, line, anchors=(1, 3)):
+    """Where the seen words hold something that is not a misreading of the line, as (start, end).
+
+    A chat window over a quest adds words or replaces them by others. One odd word is
+    a name or a smudge. Two or more that look like nothing in the line are not its own.
+    """
+    found = set()
+    blocks = SequenceMatcher(None, seen, line, autojunk=False).get_matching_blocks()
+    # Small words like "the" agree by chance and would hide what lies between them, so look with and without
+    # them: anchors are the numbers of words in a row that count as agreement.
+    for least in anchors:
+        a = c = 0
+        for block in blocks:
+            if least <= block.size or block.a == len(seen):
+                x, y = ''.join(seen[a:block.a]), ''.join(line[c:block.b])
+                if block.a-a >= 2 and SequenceMatcher(None, x, y, autojunk=False).ratio() < .6:
+                    found.add((a, block.a))
+                a, c = block.a+block.size, block.b+block.size
+    return sorted(found)
+
+
+def excerpt(line, first, last):
+    """The words of a line from one position to another, with their punctuation."""
+    spots = list(re.finditer(r"\w+(?:['’]\w*)*", line))
+    if len(spots) != len(words(line)):      # Counted differently. Rather the whole than a wrong piece.
+        return line
+    start = 0 if first == 0 else spots[first].start()
+    end = len(line) if last >= len(spots)-1 else spots[last+1].start()
+    return line[start:end].strip()
 
 
 def people(data):
@@ -71,7 +110,7 @@ def people(data):
 
 
 def quests(quest_file, label_file):
-    """Yield (quest id, [(line, speaker), ...] in the order of play, ids of what follows)."""
+    """Yield (quest id, [(line, speaker), ...] in the order of play, next ids, earlier ids, level, places)."""
     labels = {}
     for _, el in ET.iterparse(label_file):
         if el.tag == 'label':
@@ -86,7 +125,9 @@ def quests(quest_file, label_file):
             if line:
                 said.append((line, part.get('npcName', '').strip()))
         yield (int(el.get('id')), said, [int(q.get('id')) for q in el.iter('nextQuest')],
-               [int(q.get('id')) for q in el.iter('prerequisite')])
+               [int(q.get('id')) for q in el.iter('prerequisite')], int(el.get('level') or 0),
+               # Maps are large areas. Without one, the name of the region in the quest log has to do.
+               {int(m.get('mapId')) for m in el.iter('map') if m.get('mapId')} or {-int(el.get('category') or 0)})
         el.clear()
 
 
@@ -98,9 +139,14 @@ def build(path, records, folk=()):
             CREATE VIRTUAL TABLE pages USING fts5(tokens, content='');
             CREATE TABLE steps(quest INTEGER, pos INTEGER, line INTEGER);
             CREATE TABLE follows(quest INTEGER, next INTEGER);
+            CREATE TABLE quests(quest INTEGER PRIMARY KEY, level INTEGER);
+            CREATE TABLE places(quest INTEGER, place INTEGER);
             CREATE TABLE people(name TEXT PRIMARY KEY, gender TEXT);''')
         ids, count = {}, 0
-        for quest, said, after, before in records:
+        for quest, said, after, before, *where in records:
+            level, places = where or (0, ())
+            db.execute('INSERT OR REPLACE INTO quests VALUES(?,?)', (quest, level))
+            db.executemany('INSERT INTO places VALUES(?,?)', ((quest, place) for place in places))
             for pos, key in enumerate(said):
                 if key not in ids:
                     ids[key] = number = len(ids)+1
@@ -114,7 +160,8 @@ def build(path, records, folk=()):
                            {*((quest, q) for q in after), *((q, quest) for q in before)})
         db.executemany('INSERT OR REPLACE INTO people VALUES(?,?)', folk)
         db.executescript('CREATE INDEX by_line ON steps(line); CREATE INDEX by_quest ON steps(quest,pos);'
-                         'CREATE INDEX by_follow ON follows(quest); CREATE INDEX by_print ON lines(print); PRAGMA user_version=2;')
+                         'CREATE INDEX by_follow ON follows(quest); CREATE INDEX by_print ON lines(print); '
+                         'CREATE INDEX by_place ON places(place); CREATE INDEX by_level ON quests(level); PRAGMA user_version=3;')
         db.commit()
         return count
 
@@ -138,8 +185,6 @@ def install(folder, notify=lambda text, fraction=None: None, local=None):
         if count < 10000:
             raise ValueError('Incomplete index')
         built.replace(folder/NAME)
-    with suppress(OSError):
-        (folder/'reference.db').unlink(missing_ok=True)
     return count
 
 
@@ -149,6 +194,7 @@ class Library:
         self.folder = Path(folder)
         self.lock = threading.Lock()
         self.db = None
+        self.complete = False   # False with the library of an earlier version, which lacks levels and places.
         self.folk = {}
         self.known = {}         # The player's own name and the like. Never written to disk.
         self.votes = {}
@@ -160,25 +206,30 @@ class Library:
 
     def open(self):
         """Use the library if it is there and whole."""
-        path = self.folder/NAME
-        if self.db is not None or not path.is_file():
-            return self.ready
-        db = None
-        try:
-            db = sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, check_same_thread=False)
-            if db.execute('PRAGMA user_version').fetchone()[0] != 2:
-                raise sqlite3.DatabaseError('older layout')
-            db.execute('PRAGMA mmap_size=67108864')
-            self.folk = dict(db.execute('SELECT name,gender FROM people'))
-            self.db = db
-        except sqlite3.Error:
-            if db:
-                db.close()
+        for name, version in ((NAME, 3), (OLDER, 2)):
+            path, db = self.folder/name, None
+            if self.db is not None or not path.is_file():
+                continue
+            try:
+                db = sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True, check_same_thread=False)
+                if db.execute('PRAGMA user_version').fetchone()[0] != version:
+                    raise sqlite3.DatabaseError('another layout')
+                db.execute('PRAGMA mmap_size=67108864')
+                self.folk = dict(db.execute('SELECT name,gender FROM people'))
+                self.db, self.complete = db, name == NAME
+            except sqlite3.Error:
+                if db:
+                    db.close()
         return self.ready
 
     def install(self, notify=lambda text, fraction=None: None, local=None):
         install(self.folder, notify, local)
+        self.close()
         self.open()
+        if self.complete:       # Nothing holds the older files open any more.
+            for name in (OLDER, 'reference.db'):
+                with suppress(OSError):
+                    (self.folder/name).unlink(missing_ok=True)
 
     def close(self):
         with self.lock:
@@ -225,48 +276,63 @@ class Library:
         query = words(visible)
         if len(query) < 7 or len(visible) < 38 or not self.ready:
             return Hit(visible)
-        same = self.ask('SELECT id,line,npc FROM lines WHERE print=? LIMIT 9', (fingerprint(query),))
-        speakers = {npc for *_, npc in same if npc}
-        if same:
-            number, line, npc = max(same, key=lambda row: bool(row[2]))
-            return Hit(line, npc if len(speakers) < 2 else '', number)      # Several people may say the same.
+        exact = self.ask('SELECT id,line,npc FROM lines WHERE print=? LIMIT 9', (fingerprint(query),))
+        speakers = {npc for *_, npc in exact if npc}
+        if exact:
+            number, line, npc = max(exact, key=lambda row: bool(row[2]))
+            return Hit(line, npc if len(speakers) < 2 else '', number, True)        # Several people may say the same.
         # Several ordered word pairs survive misreadings and changes in the player's name.
         pairs = [query[i:i+2] for i in range(len(query)-1)]
         terms = sorted(pairs, key=lambda p: -sum(map(len, p)))[:9]
         hits = self.ask('SELECT id,line,npc FROM (SELECT rowid AS n, rank AS r FROM pages WHERE pages MATCH ? '
                         'ORDER BY rank LIMIT 21) JOIN lines ON id=n ORDER BY r', (' OR '.join('"'+' '.join(p)+'"' for p in terms),))
-        ranked = []
+        ranked, covered = [], False
         bag = set(query)
         for number, line, npc in hits:
             ref = words(self.fill(line))
-            if len(ref) < .82*len(query) or len(bag & set(ref)) < .6*len(bag):
+            if len(bag & set(ref)) < .5*len(bag):
                 continue
             blocks = SequenceMatcher(None, query, ref, autojunk=False).get_matching_blocks()[:-1]
             if not blocks:
                 continue
             span = blocks[-1].b+blocks[-1].size-blocks[0].b
-            score = sum(b.size for b in blocks)/max(len(query), span)
+            same = sum(b.size for b in blocks)
+            score = same/max(len(query), span)
+            # Most of a known line with a whole piece of something else in it: a window lies over the quest.
+            covered = covered or same >= .6*len(query) and any(b-a >= RUN for a, b in strangers(query, ref, (1,)))
             if score >= .82:
                 ranked.append((score, number, line, npc))
         if not ranked or len(ranked) == 21:
-            return Hit(visible)
+            return Hit(visible, mixed=covered and not ranked)
         score = max(ranked)[0]
         near = [row for row in ranked if score-row[0] < .055]
         speakers = {npc for *_, npc in near if npc}
         if score < .88:
-            return Hit(visible)
+            return Hit(visible, mixed=covered)
         _, number, line, _ = max(near, key=lambda row: (bool(row[3]), row[0]))
         npc = next(iter(speakers), '') if len(speakers) < 2 else ''
         if len({text for _, _, text, _ in near}) > 1:
-            return Hit(visible, npc, max(near)[1] if score > .97 else 0)
+            _, number, line, _ = max(near)
+            if score <= .97:
+                return Hit(visible, npc)
+            foreign = bool(strangers(query, words(self.fill(line))))
+            return Hit(visible, npc, number, not foreign, foreign)
         self.learn(line, visible)
         line = self.fill(line)
+        if strangers(query, words(line)):
+            # Something else lies in the text. Say what the library has for this part, and only that.
+            ref = words(line)
+            blocks = SequenceMatcher(None, query, ref, autojunk=False).get_matching_blocks()[:-1]
+            own = excerpt(line, blocks[0].b, blocks[-1].b+blocks[-1].size-1)
+            if VARIABLE.search(own) or '{' in own:
+                return Hit(visible, npc, number, mixed=True)
+            return Hit(own, npc, number, True)
         # An unknown variable or a missing tail keeps what was seen.
         ref = words(line)
         if (not re.search(r'[{}\[\]<>|$@\\]', line) and len(ref) == len(query) and score >= .92
                 and SequenceMatcher(None, ' '.join(query), ' '.join(ref), autojunk=False).ratio() >= .975):
-            return Hit(line, npc, number)
-        return Hit(visible, npc, number)
+            return Hit(line, npc, number, True)
+        return Hit(visible, npc, number, True)
 
     def ahead(self, number, limit=7):
         """Lines likely to be seen after this one, soonest first, as (text, speaker)."""
@@ -282,3 +348,26 @@ class Library:
                 (line, npc), = self.ask('SELECT line,npc FROM lines WHERE id=?', (n,))
                 result.append((self.fill(line), npc))
         return result
+
+    def quests(self, number):
+        """The quests that a line belongs to."""
+        return [q for q, in self.ask('SELECT DISTINCT quest FROM steps WHERE line=? LIMIT 4', (number,))]
+
+    def around(self, quests, limit=800, reach=3):
+        """First lines of quests that someone who did these may meet next, the most likely first.
+
+        Quests in the same places come before others of a similar level. Returns the level
+        that was assumed and (quest, text, speaker) rows.
+        """
+        if not self.complete or not quests:
+            return 0, []
+        marks = ','.join('?'*len(quests))
+        levels = sorted(n for n, in self.ask(f'SELECT level FROM quests WHERE level>0 AND quest IN ({marks})', quests))
+        level = levels[len(levels)//2] if levels else 0
+        rows = self.ask(f"""SELECT s.quest, l.line, l.npc FROM quests q JOIN steps s ON s.quest=q.quest AND s.pos=0
+            JOIN lines l ON l.id=s.line LEFT JOIN (SELECT quest, count(*) AS n FROM places WHERE place IN
+                (SELECT place FROM places WHERE quest IN ({marks})) GROUP BY quest) p ON p.quest=q.quest
+            WHERE q.quest NOT IN ({marks}) AND (q.level BETWEEN ? AND ? OR p.n AND q.level<=0) AND length(l.line)>=38
+            ORDER BY p.n IS NULL, abs(q.level-?), p.n DESC, s.quest LIMIT ?""",
+                        (*quests, *quests, level-reach, level+reach, level, limit))
+        return level, [(quest, self.fill(line), npc) for quest, line, npc in rows]

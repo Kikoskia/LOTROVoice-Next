@@ -76,7 +76,7 @@ class Base(unittest.TestCase):
                 (screen, 'game', lambda: self.window),
                 (screen, 'Camera', lambda: Camera(self)),
                 (screen, 'Reader', lambda: Reader(self)),
-                (screen, 'npc', lambda: '')):
+                (screen, 'npc', lambda: ''), (screen, 'running', lambda: bool(self.window))):
             p = patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -139,6 +139,28 @@ class Startup(Base):
         opened.set()
         self.assertTrue(wait(lambda: self.count('line')))
         self.assertEqual(len(app.history), 1)
+
+    def test_stop_and_listening_off_count_during_startup(self):
+        for act, heard in ((lambda a: a.stop(), False), (lambda a: a.listen(False), False), (lambda a: None, True)):
+            opened = threading.Event()
+            self.voice.warm = lambda wanted=(): opened.wait(5)
+            self.boxes, self.events = panel(), []
+            app = self.app()
+            app.start()
+            self.assertTrue(wait(lambda: app.early))
+            act(app)
+            opened.set()
+            self.assertTrue(wait(lambda: app.voices_ready))
+            self.assertEqual(wait(lambda: self.count('line') > 0, 3 if heard else .6), heard)
+            app.close()
+
+    def test_a_quest_closed_during_startup_is_not_read_later(self):
+        app = self.app()
+        app.listening = True
+        app.event('dialogue', ('The gate is open.', '', False, time.monotonic(), 0))
+        app.watcher.framed, app.watcher.open = True, False
+        app.prepare()
+        self.assertFalse(app.history)
 
     def test_listening_can_start_switched_off(self):
         app = self.app(listen=False)
@@ -234,6 +256,152 @@ class Foresight(Base):
         self.assertFalse(self.live.narrator.later)
 
 
+class Nearby(Base):
+    """The real preparation, with a small library and an engine that answers at once."""
+    LINES = {n: (f'Quest number {n} begins like this. Then it goes on for a while longer.', f'Giver {n}') for n in range(1, 31)}
+
+    def setUp(self):
+        super().setUp()
+        self.lib = patch.object(quest_index.Library, 'around', lambda _, quests, limit=0: (
+            20, [(n, *self.LINES[n]) for n in self.LINES if n not in quests][:limit]))
+        self.lib.start()
+        self.addCleanup(self.lib.stop)
+        for name, value in (('quests', lambda _, line: [line]), ('complete', True)):
+            p = patch.object(quest_index.Library, name, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def app(self, **prefs):
+        app = super().app(**prefs)
+        del app.library.complete        # The class says it is complete.
+        return app
+
+    def openings(self, made):
+        return [t for t in made if t.startswith('Quest number')]
+
+    def test_quests_around_are_made_and_voices_stay(self):
+        self.window = None
+        app = self.app()
+        app.start()
+        self.assertTrue(wait(lambda: app.voices_ready))
+        time.sleep(.2)
+        self.assertFalse(app.stock.allowed())                   # Nobody knows yet where the player is.
+        app.follow(5)
+        self.assertTrue(wait(lambda: len(self.openings(self.voice.made)) == 29))
+        self.assertEqual(app.stock.ready, 29)
+        self.assertIn('29 quests around level 20 are ready', app.stock.describe())
+        self.assertFalse(app.characters())                      # Nobody was met by this.
+        self.assertGreater(len(set(app.stock.planned.values())), 15)    # Not everyone sounds the same.
+        chosen = dict(app.stock.planned)
+        app.close()
+        again = self.app(trail=[5])
+        self.assertEqual(again.stock.planned, chosen)
+        # On meeting one of them it is that voice, even after many others.
+        for i in range(20):
+            again.request('Good day.', f'Passer By {i}')
+        self.assertEqual(again.request(*self.LINES[9]).sid, chosen['giver 9'])
+
+    def test_it_gives_way(self):
+        self.window = None
+        app = self.app(trail=[5])
+        app.start(audio=False)
+        self.voice.hold.clear()
+        self.assertTrue(wait(lambda: app.narrator.guessing))
+        self.assertTrue(app.stock.allowed())
+        app.narrator.working = app.request('Something real.')
+        self.assertFalse(app.stock.allowed())
+        app.narrator.working = None
+        app.player.ready = True                                 # The game is in front.
+        self.assertTrue(app.stock.allowed())
+        self.assertFalse(app.stock.allowed(alone=True))         # Without an engine to spare.
+        with patch.object(core.studio, 'accelerated', lambda _: True), patch.object(app, 'studio') as gpu:
+            gpu.ready = True
+            self.assertFalse(app.stock.allowed())               # The graphics card is busy with the game.
+            app.player.ready = False
+            self.assertTrue(app.stock.allowed())
+        app.set('prepare', False)
+        self.assertFalse(app.stock.allowed())
+        self.assertIn('Off', app.stock.describe())
+        self.voice.hold.set()
+
+    def test_the_expressive_voice_prepares_as_well(self):
+        self.window = None
+        takes = []
+        with patch.object(core.studio, 'accelerated', lambda _: True):
+            app = self.app(trail=[5])
+            gpu = patch.object(app.narrator, 'studio').start()
+            self.addCleanup(patch.stopall)
+            app.studio = gpu
+            gpu.ready, gpu.state = True, 'ready'
+            gpu.cached = lambda job: job['text'] in takes
+            gpu.make = lambda job, cancelled: takes.append(job['text'])
+            app.start(audio=False)
+            self.assertTrue(wait(lambda: len(takes) == 29))
+            self.assertFalse(self.openings(self.voice.made))
+            actor = app.roles['giver 9']['actor']
+            self.assertEqual(app.request(*self.LINES[9]).role['actor'], actor)
+
+    def test_a_change_of_pace_starts_over(self):
+        self.window = None
+        app = self.app(trail=[5])
+        app.start(audio=False)
+        self.assertTrue(wait(lambda: len(self.openings(self.voice.made)) == 29))
+        count = len(self.voice.made)
+        with patch.object(self.voice, 'prepared', lambda *_: False):
+            app.set('speed', 1.1)
+            self.assertTrue(wait(lambda: len(self.voice.made) >= count+29))
+
+
+class Moment(Base):
+    """When a quest begins to be read."""
+    def start(self, **prefs):
+        app = self.app(**prefs)
+        app.start()
+        self.assertTrue(wait(lambda: app.voices_ready))
+        return app
+
+    def quest(self, app, text='The gate is open. Come inside.'):
+        app.watcher.framed = False
+        app.event('dialogue', (text, 'Mirabel', False, time.monotonic(), 0))
+
+    def test_waiting_leaves_time_for_a_greeting(self):
+        app = self.start(wait=.5)
+        began = time.monotonic()
+        self.quest(app)
+        self.assertTrue(wait(lambda: 'The gate is open.' in self.voice.made, .4))     # Its voice is made meanwhile.
+        self.assertFalse(app.history)
+        self.assertTrue(wait(lambda: self.count('line')))
+        self.assertGreater(time.monotonic()-began, .45)
+
+    def test_a_quest_closed_while_waiting_is_left_alone(self):
+        app = self.start(wait=.3)
+        self.quest(app)
+        app.watcher.framed = True       # The watcher sees an empty screen, so its window has gone.
+        time.sleep(.5)
+        self.assertFalse(app.history)
+        self.quest(app, 'Another quest that is stopped.')
+        app.stop()
+        time.sleep(.5)
+        self.assertFalse(app.history)
+
+    def test_reading_only_when_asked(self):
+        app = self.start(ask=True)
+        self.quest(app)
+        time.sleep(.3)
+        self.assertFalse(app.history)
+        self.assertEqual(app.status()[1], 'A quest is waiting')
+        app.press()
+        self.assertTrue(wait(lambda: self.count('line')))
+        app.press()                         # Once more stops it.
+        self.assertTrue(wait(lambda: not app.narrator.busy))
+        with patch.object(app.watcher, 'ask') as ask:
+            app.press()                     # And again reads what is on screen, known or not.
+            ask.assert_called_once_with('read')
+        self.quest(app, 'A quest that is closed unread.')
+        app.event('quest', None)
+        self.assertFalse(app.pending)
+
+
 class Reliability(Base):
     def test_pausing_silence_does_not_mute_the_next_quest(self):
         app = self.app()
@@ -243,6 +411,64 @@ class Reliability(Base):
         self.assertFalse(app.player.paused)
         app.dialogue('The gate is open.', '', False, time.monotonic())
         self.assertTrue(wait(lambda: self.count('line') == 1))
+
+    def test_sound_that_windows_refuses_is_shown_as_such(self):
+        open_now = []
+        class Sink:
+            def write(self, data):
+                if any(data) and not open_now:
+                    raise OSError('refused')
+                time.sleep(.001)
+            def close(self):
+                pass
+        app = self.app()
+        app.player.open_sink = Sink
+        app.start()
+        self.assertTrue(wait(lambda: app.voices_ready))
+        app.test_sound()
+        self.assertTrue(wait(lambda: app.testing == 'failed'))
+        self.assertEqual(app.status()[1], 'No sound')
+        app.stop()
+        app.speak(app.request('The gate is open.'))
+        self.assertTrue(wait(lambda: app.stage == 'made'))
+        self.assertFalse(app.current)
+        self.assertFalse(self.count('line'))
+        open_now.append(1)
+        self.assertTrue(wait(lambda: app.stage == 'played' and not app.silent))
+        app.test_sound()
+        self.assertTrue(wait(lambda: app.testing == 'passed'))
+
+    def test_the_same_greeting_from_someone_else_is_heard(self):
+        app = self.app()
+        app.start()
+        self.assertTrue(wait(lambda: app.voices_ready))
+        greeting = 'Good day to you, traveller. The road is long.'
+        for name in ('Tom Reed', 'Aldith Greenway', 'Aldith Greenvay'):     # The last one is only misread.
+            app.dialogue(greeting, name, False, time.monotonic())
+        self.assertEqual([r.name for r in app.history], ['Aldith Greenway', 'Tom Reed'])
+
+    def test_a_running_game_behind_other_windows_is_recognised(self):
+        open_windows = [False]
+        with patch.object(screen, 'running', lambda: open_windows[0]):
+            app = self.app()
+            self.window = None
+            app.start()
+            self.assertTrue(wait(lambda: app.voices_ready and app.watcher.state == 'waiting'))
+            self.assertEqual(app.status()[1], 'Waiting for the game')
+            open_windows[0], app.watcher.search_next = True, 0
+            self.assertTrue(wait(lambda: app.status()[1] == 'LOTRO is running'))
+
+    def test_the_report_holds_facts_and_no_dialogue(self):
+        app = self.app()
+        app.start()
+        self.assertTrue(wait(lambda: app.voices_ready))
+        app.assign('Tom Reed')
+        app.event('dialogue', ('The silver lantern burns tonight.', 'Tom Reed', False, time.monotonic(), 0))
+        self.assertTrue(wait(lambda: self.count('line')))
+        text = app.report('0.0')
+        self.assertIn('last look: ', text)
+        for private in ('lantern', 'Tom', 'Reed'):
+            self.assertNotIn(private, text)
 
     def test_the_device_stays_ready_while_playing(self):
         app = self.app()
@@ -347,6 +573,21 @@ class Characters(Base):
         self.assertEqual((request.sid, request.pitch), (3, .5))
         self.live.release('')
         self.assertEqual(self.live.request('The road goes on.').sid, 26)
+
+    def test_previews_sound_as_in_the_game(self):
+        with patch.object(core.studio, 'accelerated', lambda _: True):
+            app, said = self.live, []
+            app.voices_ready = True
+            app.assign('Tom Reed', pitch=-2.)
+            first = app.character('Tom Reed')['actor']
+            with patch.object(app, 'speak', lambda request, **_: said.append(request)):
+                app.preview('Tom Reed')
+                app.preview('Tom Reed', standard=True)
+                app.another('Tom Reed')
+                app.preview('Tom Reed')
+        self.assertEqual([bool(r.role) for r in said], [True, False, True])
+        self.assertEqual([r.pitch for r in said], [-2.]*3)
+        self.assertNotEqual(said[2].role['actor'], first or said[0].role['actor'])
 
     def test_looking_does_not_cast(self):
         before = json.dumps(self.live.prefs, sort_keys=True)

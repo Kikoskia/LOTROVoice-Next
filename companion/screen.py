@@ -20,6 +20,9 @@ if WINDOWS:
     kernel.OpenProcess.restype = w.HANDLE
     kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
     kernel.CloseHandle.argtypes = [w.HANDLE]
+    user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+    user.IsWindowVisible.argtypes = [w.HWND]
+    user.GetShellWindow.restype = w.HWND
     user.SetProcessDpiAwarenessContext(c.c_void_p(-4))
 else:
     user = kernel = None
@@ -29,24 +32,65 @@ CLIENTS = {'lotroclient64.exe', 'lotroclient.exe', 'lotroclient_awesomium.exe'}
 owners = {}     # Window and process id, and whether that is the game.
 
 
+def program(pid):
+    """The file name of a running program, or nothing when Windows does not tell."""
+    proc = kernel.OpenProcess(0x1000, False, pid)
+    if not proc:
+        return ''
+    try:
+        buf, size = c.create_unicode_buffer(32768), w.DWORD(32768)
+        return Path(buf.value).name.lower() if kernel.QueryFullProcessImageNameW(proc, 0, buf, c.byref(size)) else ''
+    finally:
+        kernel.CloseHandle(proc)
+
+
+def caption(hwnd):
+    buf = c.create_unicode_buffer(200)
+    user.GetWindowTextW(hwnd, buf, 200)
+    return buf.value
+
+
 def is_game(hwnd):
     pid = w.DWORD()
     user.GetWindowThreadProcessId(hwnd, c.byref(pid))
     key = hwnd, pid.value
     if key not in owners:
-        proc = kernel.OpenProcess(0x1000, False, pid.value)
-        if not proc:
-            return False
-        try:
-            buf, size = c.create_unicode_buffer(32768), w.DWORD(32768)
-            if not kernel.QueryFullProcessImageNameW(proc, 0, buf, c.byref(size)):
-                return False
-        finally:
-            kernel.CloseHandle(proc)
-        if len(owners) > 200:
+        name = program(pid.value)
+        if not name:        # Some games hide from other programs. Then the title has to do.
+            return caption(hwnd).startswith('The Lord of the Rings Online')
+        if len(owners) > 500:
             owners.clear()
-        owners[key] = Path(buf.value).name.lower() in CLIENTS
+        owners[key] = name in CLIENTS
     return owners[key]
+
+
+def running():
+    """True while LOTRO has a window anywhere, in front or not."""
+    if user is None:
+        return False
+    found = []
+
+    @c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def look(hwnd, _):
+        if user.IsWindowVisible(hwnd) and is_game(hwnd):
+            found.append(hwnd)
+        return not found
+    user.EnumWindows(look, 0)
+    return bool(found)
+
+
+def facts():
+    """What this app can see of Windows and the game, for the report in Settings."""
+    if user is None:
+        return {'Windows': 'no'}
+    def owner(hwnd):
+        pid = w.DWORD()
+        user.GetWindowThreadProcessId(hwnd, c.byref(pid))
+        return program(pid.value) or 'hidden from this app'
+    front = user.GetForegroundWindow()
+    return {'LOTRO has a window': running(), 'LOTRO is in front': bool(game()), 'program in front': owner(front) if front else 'none',
+            'sees the Windows desktop': owner(user.GetShellWindow()), 'started as administrator': bool(c.windll.shell32.IsUserAnAdmin()),
+            'screen': f'{user.GetSystemMetrics(0)} x {user.GetSystemMetrics(1)}'}
 
 
 def game():
@@ -276,6 +320,20 @@ def npc():
         return selected[1]
     except OSError:
         return ''
+
+
+def addon():
+    """How the add-on is doing: missing, silent, or the seconds since it wrote last."""
+    try:
+        if not (documents()/'Plugins'/'VoiceNext'/'VoiceNext.plugin').is_file():
+            return 'missing'
+        file = documents()/'Script.log'
+        state = file.stat()
+        with file.open('rb') as f:
+            f.seek(max(0, state.st_size-8192))
+            return max(0, round(time.time()-state.st_mtime)) if b'[LVNext]' in f.read(8192) else 'silent'
+    except OSError:
+        return 'silent'
 
 
 def install_plugin():

@@ -47,7 +47,7 @@ class Interface(unittest.TestCase):
         self.pump(.02)
         self.folder.cleanup()
 
-    def speech(self, text, sid, *_):
+    def speech(self, text, sid, *_, **__):
         self.made.append((text, sid))
         return b'\x10\x00'*12000
 
@@ -72,6 +72,49 @@ class Interface(unittest.TestCase):
         home.change_voice()
         self.assertEqual(self.window.pages.currentIndex(), 1)
         self.assertEqual(self.window.cast.title.full, 'Halbarad')
+
+    def test_the_button_sits_on_the_quest_window(self):
+        button = self.window.overlay
+        self.core.listening = True
+        self.core.event('quest', (300, 100, 1400, 900))
+        self.pump(.1)
+        self.assertTrue(button.isVisible())
+        self.assertGreater(button.x(), 300)
+        self.assertLess(button.x()+button.width(), 400)
+        self.assertEqual(button.picture, 'play')
+        self.core.dialogue('The gate is open.', '', False, time.monotonic())
+        self.pump(3, lambda: button.picture == 'stop')
+        self.assertEqual(button.picture, 'stop')
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        self.pump(1, lambda: button.picture == 'play')
+        self.assertFalse(self.core.narrator.busy)
+        self.core.event('quest', None)
+        self.pump(.1)
+        self.assertFalse(button.isVisible())
+        self.core.set('button', False)
+        self.core.event('quest', (300, 100, 1400, 900))
+        self.pump(.1)
+        self.assertFalse(button.isVisible())
+
+    def test_missing_sound_is_explained(self):
+        home, settings = self.window.home, self.window.settings
+        self.core.event('audio_error', 'Windows audio error 2')
+        self.pump(.1)
+        self.assertEqual(home.title.text(), 'No sound')
+        self.assertTrue(home.outputs.isVisible())
+        self.assertIn('error 2', home.step.text())
+        self.window.go(2)
+        self.assertIn('error 2', settings.sound_text.text())
+        self.core.test_sound()
+        self.pump(3, lambda: self.core.testing == 'passed')
+        self.pump(.1)
+        self.assertIn('took the sound', settings.sound_text.text())
+        self.window.go(0)
+        self.assertFalse(home.outputs.isVisible())
+        settings.copy_report()
+        self.assertIn('version: ', self.qt.clipboard().text())
 
     def test_a_voice_change_is_kept_and_heard(self):
         self.core.assign('Broin')
