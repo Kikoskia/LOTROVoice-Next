@@ -315,7 +315,7 @@ class Companion:
     # ---- dialogue ----------------------------------------------------------
     def repeated(self, text, name=''):
         """Already being spoken. Slightly different recognition must not restart it."""
-        return self.narrator.busy and any(r and vision.echoes(text, r.text) and not vision.another(name, r.name)
+        return self.narrator.busy and any(r and not r.sample and vision.echoes(text, r.text) and not vision.another(name, r.name)
                                           for r in (self.latest, self.current or self.narrator.working))
 
     def dialogue(self, text, name, manual, started, line=0):
@@ -324,6 +324,8 @@ class Companion:
                 self.early = text, name, manual, started, line      # Open before the voices were.
                 return
         if not manual and self.repeated(text, name):
+            if self.player.paused and not self.prefs['ask']:
+                self.hold()     # Opened once more, so it is wanted now.
             return
         monitor = self.watcher.monitor
         def heard():
@@ -347,7 +349,9 @@ class Companion:
         self.tell('state')
 
     def begin(self, request, line, manual=False):
-        self.speak(request, 'now' if manual else self.prefs['policy'])
+        # Neither something paused earlier nor a sample of a voice may keep a new quest waiting.
+        sample = self.latest and self.latest.sample
+        self.speak(request, 'now' if manual or sample or self.player.paused else self.prefs['policy'])
         self.foresee(line)
         self.follow(line)
 
@@ -368,7 +372,7 @@ class Companion:
         """The button on the quest window: read it, or be quiet."""
         if self.let_go():
             return
-        if self.narrator.busy:
+        if self.narrator.busy and not self.player.paused:
             self.stop()
         else:
             self.watcher.ask('read')
@@ -468,6 +472,7 @@ class Companion:
         """Audition a character as they will sound in the game, or with the Standard voice only."""
         said = next((r.text for r in self.history if name and r.name == name), '')
         request = self.request(text or said[:220] or GREETING, name, save=False)
+        request.sample = True
         if standard:
             request.role = None
         self.speak(request, remember=False)
@@ -700,7 +705,7 @@ class Companion:
                 return f'{type(exc).__name__} {exc}'
         watcher, state = self.watcher, self.status()
         facts = {'version': version, 'Windows': platform.platform(), 'status': f'{state[1]} ({state[2] if state[0] != "speaking" else ""})',
-                 'last look': watcher.detail, 'looks': dict(watcher.monitor.counts), 'problem': watcher.problem or self.problem or 'none',
+                 'last look': watcher.detail, 'recent readings': watcher.lately() or 'none', 'looks': dict(watcher.monitor.counts), 'problem': watcher.problem or self.problem or 'none',
                  'quest window found at': watcher.spot and [round(v, 3) for v in watcher.spot], 'fixed area': bool(watcher.region),
                  'last line': self.stage or 'none', 'sound': self.silent or 'no complaint', 'sound test': self.testing or 'not run',
                  'sound outputs': ask(live_audio.devices), 'chosen output': self.prefs.get('studio_device') or 'Windows default',

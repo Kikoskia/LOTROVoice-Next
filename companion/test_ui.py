@@ -115,6 +115,9 @@ class Interface(unittest.TestCase):
         self.assertFalse(home.outputs.isVisible())
         settings.copy_report()
         self.assertIn('version: ', self.qt.clipboard().text())
+        self.assertEqual(settings.copy.text(), 'Copied')
+        self.pump(3, lambda: settings.copy.text() == 'Copy report')
+        self.assertEqual(settings.copy.text(), 'Copy report')
         from PySide6.QtWidgets import QLabel
         self.assertIn(f'Version {self.window.version}', [item.text() for item in self.window.findChildren(QLabel)])
 

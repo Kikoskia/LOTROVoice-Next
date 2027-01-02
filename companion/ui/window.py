@@ -178,7 +178,7 @@ class Window(QWidget):
 
     def refresh(self):
         state, title, _ = self.core.status()
-        self.overlay.show_state(bool(self.core.current or self.core.narrator.busy))
+        self.overlay.show_state(bool(self.core.current or self.core.narrator.busy) and not self.core.player.paused)
         if not core_wants(self.core):
             self.overlay.hide()
         if self.isVisible() or self.fresh:

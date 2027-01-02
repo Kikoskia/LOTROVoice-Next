@@ -37,6 +37,7 @@ class Request:
     speed: float = 1.
     role: dict = None
     on_play: object = None
+    sample: bool = False    # Played from the app to hear a voice, not read from the game.
     id: int = field(default_factory=lambda: next(ids))
 
     @property

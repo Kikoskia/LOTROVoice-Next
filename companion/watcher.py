@@ -36,6 +36,7 @@ class Watcher:
         self.window = None
         self.running = False        # LOTRO has a window, though perhaps not in front.
         self.search_next = 0.
+        self.recent = deque(maxlen=6)   # The last decisions, for a report.
         self.spot = None            # Where quest windows open and their title bar, as parts of the game window.
         self.asked = deque()
         self.wake = threading.Condition()
@@ -338,7 +339,21 @@ class Watcher:
         else:
             self.last = None
 
-    def judge(self, scene, reason, started, words, kind, settled, certain):
+    def judge(self, scene, reason, started, *rest):
+        """Decide, and remember the last few decisions for a report. They hold no words of the game."""
+        good = self.decide(scene, reason, started, *rest)
+        what = ' · '.join(p for p in self.detail.split(' · ') if not p.endswith((' ms', ' words')))
+        if self.recent and self.recent[-1][1] == what:
+            self.recent.pop()
+        self.recent.append((time.monotonic(), what))
+        return good
+
+    def lately(self):
+        """The last decisions, newest first."""
+        now = time.monotonic()
+        return '; '.join(f'{what} ({now-at:.0f} s ago)' for at, what in reversed(self.recent.copy()))
+
+    def decide(self, scene, reason, started, words, kind, settled, certain):
         """Decide what a reading means. False asks for another look at once.
 
         certain: the speaker can be trusted to tell two identical greetings apart.

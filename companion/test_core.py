@@ -400,6 +400,51 @@ class Moment(Base):
         self.assertTrue(wait(lambda: self.count('line')))
         self.assertGreater(time.monotonic()-began, .45)
 
+    def test_a_forgotten_pause_does_not_silence_later_quests(self):
+        long = 'One sentence here is long enough. '*12
+        for policy in ('switch', 'queue'):
+            for text in ('Another quest entirely, and it should be heard.', long):      # A new one, and the same again.
+                with self.subTest(policy=policy, same=text == long):
+                    app = self.start(policy=policy)
+                    self.quest(app, long)
+                    self.assertTrue(wait(lambda: app.current))
+                    app.hold()
+                    self.assertEqual(app.status()[0], 'held')
+                    self.quest(app, text)
+                    self.assertTrue(wait(lambda: app.current and app.current.text.strip() == text.strip() and not app.player.paused))
+                    app.close()
+
+    def test_the_button_reads_on_after_a_pause(self):
+        app = self.start()
+        self.quest(app, 'One sentence here is long enough. '*12)
+        self.assertTrue(wait(lambda: app.current))
+        asked = []
+        with patch.object(app.watcher, 'ask', asked.append):
+            app.hold()
+            app.press()
+            self.assertEqual(asked, ['read'])
+            app.hold()
+            app.press()
+        self.assertEqual(asked, ['read'])
+        self.assertTrue(wait(lambda: not app.narrator.busy))
+
+    def test_a_sample_never_keeps_a_quest_silent(self):
+        """Listening to someone in Characters, perhaps pausing it, and then playing on."""
+        line = 'One sentence here is long enough to go on for quite a while. '*3
+        for policy in ('switch', 'queue'):
+            for paused in (False, True):
+                for text in ('Another quest entirely, and it should be heard.', line):  # Samples use the person's own words.
+                    with self.subTest(policy=policy, paused=paused, same=text == line):
+                        app = self.start(policy=policy)
+                        app.preview('Mirabel', line)
+                        self.assertTrue(wait(lambda: app.current and app.current.sample))
+                        if paused:
+                            app.hold()
+                        self.quest(app, text)
+                        self.assertTrue(wait(lambda: app.current and not app.current.sample and not app.player.paused))
+                        self.assertEqual(app.current.text.strip(), text.strip())
+                        app.close()
+
     def test_a_quest_closed_while_waiting_is_left_alone(self):
         app = self.start(wait=.3)
         self.quest(app, closed=True)

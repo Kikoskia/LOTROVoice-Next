@@ -1,7 +1,7 @@
 """Preferences. Everything here already works with its default."""
 import threading
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPushButton, QWidget
 
@@ -160,6 +160,10 @@ class Settings(QWidget):
         plug.setStretch(0, 1)
 
         self.copy = button('Copy report', self.copy_report)
+        self.copied = QTimer(self)
+        self.copied.setSingleShot(True)
+        self.copied.setInterval(2000)
+        self.copied.timeout.connect(lambda: self.copy.setText('Copy report'))
         body = QWidget()
         body.setLayout(column(
             column(label('Settings', 'title'), label('Changes apply at once.', 'muted'), gap=3),
@@ -280,6 +284,7 @@ class Settings(QWidget):
     def copy_report(self):
         QApplication.clipboard().setText(self.core.report(self.host.version))
         self.copy.setText('Copied')
+        self.copied.start()
 
     def drama(self, value):
         self.depth_text.setText(f'{value}%')

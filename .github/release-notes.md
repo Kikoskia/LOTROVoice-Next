@@ -1,4 +1,4 @@
-Version 0.9.2 repairs the installer, which could not open the app on current versions of Windows.
+Version 0.9.2 repairs the installer, which could not open the app on current versions of Windows, and no longer stays silent after speech was paused.
 
 ### Install
 
@@ -9,10 +9,14 @@ The app is not signed, so Windows may ask whether you trust it. Compare the down
 ### Fixed
 
 - "uv trampoline failed to spawn Python child process" when the installer opened the app. The installer passed on a restriction that kept the app from its own Python. Shortcuts were not affected.
+- Speech that was paused and forgotten kept later quests silent, and so could a voice sample paused in Characters. A new quest is now always read.
+- A quest was skipped while a sample in Characters was using its words
+- **Copy report** kept saying "Copied"
 - When that Python is missing or out of reach, the app now sets it up again instead of showing an error
 
 ### New
 
+- **Copy report** includes the last few readings, without any of their words, so that it shows why a quest stayed silent
 - **The version** stands at the bottom left of the window
 - **The installer notices when the app is still open**, so that the old version does not simply go on running
 
